@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ModMetadata
+	xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+>
+	<ModID>stationeers-delightful-diegetics</ModID>
+	<Name>Delightful Diegetics</Name>
+	<Author>Snowy</Author>
+	<Version>0.0.0</Version>
+	<Description>[h1]Delightful Diegetics[/h1]
+
+		Replaces 2D HUD elements and popups with diegetic in-world UI and sensory health feedback.
+
+		[h2]Features[/h2]
+		[list]
+		[*][b]HUD Presets:[/b] Choose from None, Basic, Normal, Immersive, or Custom, plus optional contextual auto-hide for hands and clothing strips (hold Alt to reveal).
+		[*][b]Helmet Visor &amp; Biometrics HUD:[/b] Projects suit status, alerts, and comms onto the 3D helmet visor. Craft a Sensor Processing Unit (Biometrics) in the Electronics Printer for world telemetry and compass overlays on Sensor Lenses.
+		[*][b]Stationpedia Cartridge:[/b] Craftable tablet cartridge for browsing Stationpedia in-world, with an optional toggle to disable the 2D F1 window outside tutorials.
+		[*][b]Inline Screen Input &amp; Modals:[/b] Type directly into in-world Console and Tablet screens, and replace vanilla input/confirmation popups with UIKit modals.
+		[*][b]Sensory Feedback:[/b] Progressive audio and visual health/damage cues with independent presets and accessibility toggles (tinnitus, camera motion, and flashes).
+		[/list]
+
+		[h2]Optional Mod Support[/h2]
+		[list]
+		[*][b]Stationpedia Ascended:[/b] Renders extended pages, categories, and data on the tablet Stationpedia cartridge.
+		[*][b]Player Communications:[/b] Shows live voice range (Whisper / Normal / Shout) on the visor COMMS panel.
+		[*][b]BetterChatUI:[/b] Yields unhelmeted chat subtitles to BetterChatUI to avoid duplicates while keeping the visor COMMS feed when helmeted.
+		[/list]
+
+		[h2]Configuration[/h2]
+		Presets and toggles are configured on first launch or via StationeersLaunchPad's mod config menu.
+
+		[h2]Requirements[/h2]
+		Requires [url=https://github.com/StationeersLaunchPad/StationeersLaunchPad]StationeersLaunchPad[/url] (and BepInEx) and [b][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3849296913]Interactive Screen LOD[/url][/b] ([code]interactive-screen-lod[/code]). Subscribing on Steam alone will not load this mod.
+
+		[h2]Bug Reports &amp; Contributions[/h2]
+		Source code, bug reports, and pull requests are welcome on [url=https://github.com/AelitaStyles/stationeers-delightful-diegetics]GitHub[/url].
+
+		[h2]Audio Credits[/h2]
+		Cold-boot POST audio adapted (trimmed and faded) from [url=https://freesound.org/people/magedu/sounds/262223/]Freesound #262223[/url] by magedu ([url=https://creativecommons.org/licenses/by/4.0/]CC BY 4.0[/url]). See GitHub README for full asset credits.
+
+		[b]AI Disclosure:[/b] Designed and tested by me with human-made assets; AI is only used for C# coding assistance and every line is reviewed. If it breaks, yell at me and I'll fix it.
+	</Description>
+	<ChangeLog>
+		[h3]Version 0.0.0:[/h3]
+		[list]
+		[*]Initial development release
+		[/list]
+	</ChangeLog>
+	<Tags>
+		<Tag>Mod</Tag>
+	</Tags>
+	<DependsOn ModID="interactive-screen-lod" />
+	<OrderAfter ModID="interactive-screen-lod" />
+</ModMetadata>

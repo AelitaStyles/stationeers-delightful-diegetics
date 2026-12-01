@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+	<PropertyGroup>
+		<ModID>stationeers-delightful-diegetics</ModID>
+		<AssemblyName>DelightfulDiegetics</AssemblyName>
+		<Description>Diegetic UI and physical world-space feedback improvements for Stationeers.</Description>
+
+		<!-- Optional: Set this if Stationeers is not found automatically (Steam root, Stationeers folder, or Managed folder). -->
+		<StationeersDirectory></StationeersDirectory>
+	</PropertyGroup>
+</Project>
