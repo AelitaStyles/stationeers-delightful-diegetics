@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
+using DelightfulDiegetics.Compat;
 using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using Assets.Scripts.Objects;
 using Assets.Scripts.UI;
-using DelightfulDiegetics.Compat;
 using UnityEngine;
 
 namespace DelightfulDiegetics.Cartridges;

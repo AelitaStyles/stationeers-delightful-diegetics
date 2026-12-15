@@ -27,14 +27,6 @@ internal static class CommsModCompat {
 		}
 	}
 
-	/// <summary>Whether <c>Player Communications</c> (<c>StationeersPlayerCommunications</c>) is loaded.</summary>
-	public static bool HasPlayerCommunications {
-		get {
-			EnsureProbed();
-			return _pcmInstanceProp != null && _getVoiceModeMethod != null;
-		}
-	}
-
 	/// <summary>
 	/// Queries the active voice mode label (e.g. <c>NORMAL</c>, <c>WHISPER</c>, <c>SHOUT</c>) from
 	/// <c>Player Communications</c>, returning <c>false</c> when the mod is absent or uninitialised.
@@ -54,6 +46,14 @@ internal static class CommsModCompat {
 		} catch {
 			return false;
 		}
+	}
+
+	/// <summary>Resets cached reflection handles on prefab teardown or plugin shutdown.</summary>
+	public static void Reset() {
+		_assemblyProbe.Reset();
+		_hasBetterChatUi = false;
+		_pcmInstanceProp = null;
+		_getVoiceModeMethod = null;
 	}
 
 	/// <summary>

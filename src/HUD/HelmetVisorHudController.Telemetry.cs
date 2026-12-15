@@ -4,541 +4,207 @@
 using Assets.Scripts;
 using Assets.Scripts.Atmospherics;
 using Assets.Scripts.GridSystem;
-using Assets.Scripts.Inventory;
 using Assets.Scripts.Objects.Clothing;
 using Assets.Scripts.Objects.Clothing.Suits;
-using Assets.Scripts.Objects.Electrical;
 using Assets.Scripts.Objects.Entities;
 using Assets.Scripts.Objects.Items;
 using Assets.Scripts.UI;
 using CharacterCustomisation;
-using DelightfulDiegetics.Sensory;
+using Stationeers.ModKit;
+using Stationeers.SensoryKit;
 using Stationeers.UiKit;
 using UnityEngine;
 
 namespace DelightfulDiegetics.HUD;
 
 /// <summary>
-/// Biometric, suit, atmosphere, and power telemetry polling partial for <see cref="HelmetVisorHudController"/>.
+/// Suit hardware and external world atmosphere telemetry partial for <see cref="HelmetVisorHudController"/>.
 /// </summary>
 internal sealed partial class HelmetVisorHudController {
-	/// <summary>
-	/// Drives the live-sweeping ECG heart-rate oscilloscope and BPM/status badge, locked to the same
-	/// physiological BPM model as <see cref="SensoryStateTracker"/> (or the Droid system bus clock).
-	/// </summary>
-	private void UpdateEcgMonitor(Human human, float solarEmIntensity) {
-		if (_ui.EcgMonitor == null || human == null) return;
-
-		bool robot = human.SpeciesClass == SpeciesClass.Robot;
-		bool zrilian = human.SpeciesClass == SpeciesClass.Zrilian;
-		VisorEcgMonitor.WaveformMode waveMode = robot
-			? VisorEcgMonitor.WaveformMode.Robot
-			: zrilian
-				? VisorEcgMonitor.WaveformMode.Zrilian
-				: VisorEcgMonitor.WaveformMode.Human;
-		float damage = PlayerStateHelper.GetPeakOrganDamageRatio(human);
-		bool flatline = human.IsDead || damage >= 0.999f;
-
-		float targetBpm;
-		float waveAmplitude = 1f;
-		float busNoise = 0f;
-		bool droidWarn = false;
-		bool droidCrit = false;
-		bool syncedFromSensory = false;
-
-		if (flatline) {
-			targetBpm = 0f;
-		} else if (robot) {
-			targetBpm = ComputeRobotBusTelemetry(human, damage, solarEmIntensity, out waveAmplitude, out busNoise, out droidWarn, out droidCrit);
-		} else {
-			SensorySnapshot snap = SensoryFeedbackController.CurrentSnapshot;
-			if (snap.Valid && !snap.IsRobot) {
-				_currentBpm = snap.LiveBpm;
-				targetBpm = snap.LiveBpm;
-				syncedFromSensory = true;
-			} else {
-				targetBpm = PlayerStateHelper.ComputeOrganicTargetBpm(human, _smoothedVelocity.magnitude);
-			}
-		}
-
-		if (!WorldManager.IsGamePaused) {
-			float dt = Time.unscaledDeltaTime;
-			if (!syncedFromSensory) {
-				_currentBpm = PlayerStateHelper.StepBpm(_currentBpm, targetBpm, dt, flatline);
-			}
-			_ui.EcgMonitor.Tick(dt, _currentBpm, flatline, waveMode, waveAmplitude, busNoise);
-		}
-
-		float warnHigh = zrilian ? 102f : 118f;
-		float critHigh = zrilian ? 132f : 148f;
-		float warnLow = zrilian ? 32f : 56f;
-		float critLow = zrilian ? 24f : 48f;
-
-		bool criticalRate = robot ? droidCrit : (_currentBpm > critHigh || (!flatline && _currentBpm < critLow));
-		bool warningRate = robot ? droidWarn : (_currentBpm > warnHigh || (!flatline && _currentBpm < warnLow));
-		Color ecgCol = flatline || damage > 0.55f || criticalRate
-			? VisorHudBuilder.CriticalRed
-			: damage > 0.05f || warningRate
-				? VisorHudBuilder.WarningOrange
-				: VisorHudBuilder.AmberPrimary;
-
-		if (_ui.EcgImage != null) _ui.EcgImage.color = ecgCol;
-
-		UpdateBioStatusBadgeCycle(human, robot, zrilian, flatline, damage, ecgCol);
-	}
+	private static readonly string AmberPrimaryUnitHex = ToUnitHex(VisorHudBuilder.AmberPrimary);
+	private static readonly string AmberSecondaryUnitHex = ToUnitHex(VisorHudBuilder.AmberSecondary);
+	private static readonly string WarningOrangeUnitHex = ToUnitHex(VisorHudBuilder.WarningOrange);
+	private static readonly string CriticalRedUnitHex = ToUnitHex(VisorHudBuilder.CriticalRed);
+	private static readonly string P1GreenPrimaryUnitHex = ToUnitHex(VisorHudBuilder.P1GreenPrimary);
 
 	/// <summary>
-	/// Computes the Droid system bus frequency, brownout amplitude sag, and damage/EMP noise level.
+	/// Returns <c>true</c> if <paramref name="suit"/> is a <see cref="SuitBase"/> with a dedicated coolant canister slot
+	/// distinct from its air and waste tank slots.
 	/// </summary>
-	private float ComputeRobotBusTelemetry(
-		Human human,
-		float damage,
-		float solarEmIntensity,
-		out float waveAmplitude,
-		out float busNoise,
-		out bool droidWarn,
-		out bool droidCrit
-	) {
-		waveAmplitude = 1f;
-		busNoise = 0f;
-		droidWarn = false;
-		droidCrit = false;
-
-		StatusUpdates su = StatusUpdates.Instance;
-		bool onCapacitor = PlayerStateHelper.IsDroidOnReserveCapacitor(human);
-		float robotBat = PlayerStateHelper.GetPrimaryPowerRatio(human);
-		float cellDmg = PlayerStateHelper.GetDroidBatteryDamageRatio(human);
-		float submersion = PlayerStateHelper.GetDroidLiquidSubmersion(human);
-		float actuatorLoad = Mathf.Clamp01(_smoothedVelocity.magnitude / 6.5f) * 34f;
-
-		Atmosphere worldAtmos = human.WorldAtmosphere;
-		float tempC = worldAtmos != null && worldAtmos.PressureGassesAndLiquids.ToFloat() > 0.5f
-			? worldAtmos.Temperature.ToFloat() - 273.15f
-			: 20f;
-		float thermalLoad = 0f;
-		if (PlayerStateHelper.IsStatusActive(su?.TemperatureLowCritical) || tempC < -30f) {
-			thermalLoad = 32f;
-			droidWarn = true;
-		} else if (PlayerStateHelper.IsStatusActive(su?.TemperatureLowWarning) || tempC < 0f) {
-			thermalLoad = 18f;
-		} else if (PlayerStateHelper.IsStatusActive(su?.TemperatureHighCritical) || tempC > 80f) {
-			thermalLoad = 36f;
-			droidCrit = true;
-		} else if (PlayerStateHelper.IsStatusActive(su?.TemperatureHighWarning) || tempC > 55f) {
-			thermalLoad = 20f;
-			droidWarn = true;
+	private static bool HasDedicatedCoolantSlot(ISuit suit, out SuitBase suitBase) {
+		if (suit is SuitBase sb
+			&& sb.HasCoolantTankSlot
+			&& sb.CoolantTankSlot != null
+			&& !ReferenceEquals(sb.CoolantTankSlot, sb.AirTankSlot)
+			&& !ReferenceEquals(sb.CoolantTankSlot, sb.WasteTankSlot)) {
+			suitBase = sb;
+			return true;
 		}
-
-		float targetBpm;
-		if (onCapacitor) {
-			targetBpm = 24f;
-			waveAmplitude = 0.34f;
-			busNoise = Mathf.Max(busNoise, 0.55f);
-			droidCrit = true;
-		} else if (robotBat < 0.20f) {
-			float brownout = 1f - (robotBat / 0.20f);
-			targetBpm = Mathf.Lerp(58f, 34f, brownout);
-			waveAmplitude = Mathf.Lerp(0.95f, 0.52f, brownout);
-			if (robotBat < 0.10f) droidCrit = true;
-			else droidWarn = true;
-		} else {
-			targetBpm = Mathf.Clamp(64f + actuatorLoad + thermalLoad, 60f, 132f);
-		}
-
-		float stun = human.DamageState != null ? human.DamageState.Stun : 0f;
-		if (damage > 0.05f) {
-			busNoise = Mathf.Max(busNoise, Mathf.Lerp(0.22f, 0.90f, damage));
-			if (damage > 0.50f) droidCrit = true;
-			else droidWarn = true;
-		}
-		if (cellDmg > 0.08f) {
-			busNoise = Mathf.Max(busNoise, Mathf.Lerp(0.20f, 0.75f, cellDmg));
-			if (cellDmg > 0.55f) droidCrit = true;
-			else droidWarn = true;
-		}
-		if (submersion > 0.08f) {
-			busNoise = Mathf.Max(busNoise, Mathf.Lerp(0.25f, 0.70f, submersion));
-			droidWarn = true;
-		}
-		if (stun > 0.5f) {
-			busNoise = Mathf.Max(busNoise, Mathf.Lerp(0.35f, 0.95f, Mathf.Clamp01(stun / 50f)));
-			droidWarn = true;
-		}
-		if (solarEmIntensity > 0.01f) {
-			busNoise = Mathf.Max(busNoise, 0.30f * solarEmIntensity);
-		}
-		return targetBpm;
-	}
-
-	/// <summary>
-	/// Alternates the ECG numeric badge between live BPM/SYS and active biometric/diagnostic status pills.
-	/// </summary>
-	private void UpdateBioStatusBadgeCycle(Human human, bool robot, bool zrilian, bool flatline, float damage, Color ecgCol) {
-		_bioStatusCycles.Clear();
-		if (robot && !flatline) {
-			bool onCapacitor = PlayerStateHelper.IsDroidOnReserveCapacitor(human);
-			float robotBat = PlayerStateHelper.GetPrimaryPowerRatio(human);
-			if (onCapacitor) {
-				_bioStatusCycles.Add(("CAP", "0%", VisorHudBuilder.CriticalRed, true));
-			} else if (PlayerStateHelper.IsUsingHandheldAuxBattery(human)) {
-				bool crit = robotBat < 0.12f;
-				_bioStatusCycles.Add(("AUX", $"{Mathf.RoundToInt(robotBat * 100f)}%", crit ? VisorHudBuilder.CriticalRed : VisorHudBuilder.WarningOrange, crit));
-			} else if (robotBat < 0.20f) {
-				bool crit = robotBat < 0.10f;
-				_bioStatusCycles.Add(("PWR", $"{Mathf.RoundToInt(robotBat * 100f)}%", crit ? VisorHudBuilder.CriticalRed : VisorHudBuilder.WarningOrange, crit));
-			}
-			float cellDmg = PlayerStateHelper.GetDroidBatteryDamageRatio(human);
-			if (cellDmg > 0.08f) {
-				bool crit = cellDmg > 0.55f;
-				int cellHp = Mathf.RoundToInt((1f - cellDmg) * 100f);
-				_bioStatusCycles.Add(("CELL", $"{cellHp}%", crit ? VisorHudBuilder.CriticalRed : VisorHudBuilder.WarningOrange, crit));
-			}
-			if (damage > 0.05f) {
-				bool crit = damage > 0.50f;
-				_bioStatusCycles.Add(("DMG", $"{Mathf.RoundToInt(damage * 100f)}%", crit ? VisorHudBuilder.CriticalRed : VisorHudBuilder.WarningOrange, crit));
-			}
-			if (PlayerStateHelper.GetDroidLiquidSubmersion(human) > 0.10f) {
-				_bioStatusCycles.Add(("SHORT", "LIQ", VisorHudBuilder.WarningOrange, false));
-			}
-			if (human.DamageState != null && human.DamageState.Stun > 0.5f) {
-				bool crit = human.DamageState.Stun > 40f;
-				_bioStatusCycles.Add(("EMP", $"{(int)human.DamageState.Stun}%", crit ? VisorHudBuilder.CriticalRed : VisorHudBuilder.WarningOrange, crit));
-			}
-			Atmosphere worldAtmos = human.WorldAtmosphere;
-			if (worldAtmos != null && worldAtmos.PressureGassesAndLiquids.ToFloat() > 0.5f) {
-				float tempC = worldAtmos.Temperature.ToFloat() - 273.15f;
-				if (tempC < -30f || tempC > 75f) {
-					bool crit = tempC < -60f || tempC > 95f;
-					_bioStatusCycles.Add(("THRM", $"{tempC:0}°", crit ? VisorHudBuilder.CriticalRed : VisorHudBuilder.WarningOrange, crit));
-				}
-			}
-		} else if (!robot && !flatline && human.DamageState != null) {
-			if (damage > 0.05f) {
-				int hpPct = Mathf.RoundToInt((1f - damage) * 100f);
-				bool crit = damage > 0.55f;
-				_bioStatusCycles.Add(("HP", $"{hpPct}%", crit ? VisorHudBuilder.CriticalRed : VisorHudBuilder.WarningOrange, crit));
-			}
-			if (human.OxygenQuality < 0.5f || human.DamageState.Oxygen > 5f) {
-				bool crit = human.DamageState.Oxygen > 35f || GetAlertSeverity("OXYGEN") >= 2;
-				_bioStatusCycles.Add(("HYP", zrilian ? "H2" : "O2", crit ? VisorHudBuilder.CriticalRed : VisorHudBuilder.WarningOrange, crit));
-			}
-			if (human.DamageState.Toxic > 0.5f) {
-				bool crit = human.DamageState.Toxic > 40f;
-				_bioStatusCycles.Add(("TOX", $"{(int)human.DamageState.Toxic}%", crit ? VisorHudBuilder.CriticalRed : VisorHudBuilder.WarningOrange, crit));
-			}
-			if (human.DamageState.Radiation > 0.5f) {
-				bool crit = human.DamageState.Radiation > 40f;
-				_bioStatusCycles.Add(("RAD", $"{(int)human.DamageState.Radiation}%", crit ? VisorHudBuilder.CriticalRed : VisorHudBuilder.WarningOrange, crit));
-			}
-			if (human.DamageState.Stun > 0.5f) {
-				bool crit = human.DamageState.Stun > 40f;
-				_bioStatusCycles.Add(("STUN", $"{(int)human.DamageState.Stun}%", crit ? VisorHudBuilder.CriticalRed : VisorHudBuilder.WarningOrange, crit));
-			}
-		}
-
-		// Sort critical statuses ahead of warnings while preserving relative order.
-		if (_bioStatusCycles.Count > 1) {
-			for (int i = 1; i < _bioStatusCycles.Count; i++) {
-				var cur = _bioStatusCycles[i];
-				int j = i - 1;
-				while (j >= 0 && !_bioStatusCycles[j].IsCritical && cur.IsCritical) {
-					_bioStatusCycles[j + 1] = _bioStatusCycles[j];
-					j--;
-				}
-				_bioStatusCycles[j + 1] = cur;
-			}
-		}
-
-		// Preempt the cycle immediately when a new status appears or escalates to critical.
-		int preemptSlot = -1;
-		for (int i = 0; i < _bioStatusCycles.Count; i++) {
-			string key = _bioStatusCycles[i].Label;
-			int sev = _bioStatusCycles[i].IsCritical ? 2 : 1;
-			_lastBioStatusSeverity.TryGetValue(key, out int prevSev);
-			if (sev > prevSev && preemptSlot < 0) {
-				preemptSlot = i + 1;
-			}
-		}
-		_lastBioStatusSeverity.Clear();
-		for (int i = 0; i < _bioStatusCycles.Count; i++) {
-			_lastBioStatusSeverity[_bioStatusCycles[i].Label] = _bioStatusCycles[i].IsCritical ? 2 : 1;
-		}
-
-		int totalSlots = 1 + _bioStatusCycles.Count;
-		if (_bioStatusCycles.Count == 0) {
-			_bioCycleIndex = 0;
-			_bioCycleTimer = 0f;
-		} else if (preemptSlot > 0) {
-			_bioCycleIndex = preemptSlot;
-			_bioCycleTimer = 0f;
-		} else {
-			if (_bioCycleIndex >= totalSlots) {
-				_bioCycleIndex = 0;
-				_bioCycleTimer = 0f;
-			}
-			if (!WorldManager.IsGamePaused) {
-				_bioCycleTimer += Time.unscaledDeltaTime;
-				if (_bioCycleTimer >= 1.35f) {
-					_bioCycleTimer = 0f;
-					_bioCycleIndex = (_bioCycleIndex + 1) % totalSlots;
-				}
-			}
-		}
-
-		if (_bioCycleIndex > 0) {
-			var mod = _bioStatusCycles[_bioCycleIndex - 1];
-			if (_ui.EcgBpmBadgeBg != null) _ui.EcgBpmBadgeBg.color = mod.Color;
-			if (_ui.EcgBpmValue != null) {
-				_ui.EcgBpmValue.fontSize = VisorHudBuilder.FontSecondary;
-				_ui.EcgBpmValue.text = mod.SubLabel;
-				_ui.EcgBpmValue.color = VisorHudBuilder.DarkInk;
-			}
-			if (_ui.EcgBpmUnit != null) {
-				_ui.EcgBpmUnit.text = mod.Label;
-				_ui.EcgBpmUnit.color = VisorHudBuilder.DarkInk;
-			}
-		} else {
-			if (_ui.EcgBpmBadgeBg != null) _ui.EcgBpmBadgeBg.color = Color.clear;
-			if (_ui.EcgBpmValue != null) {
-				_ui.EcgBpmValue.fontSize = robot ? VisorHudBuilder.FontSecondary : VisorHudBuilder.FontPrimary;
-				_ui.EcgBpmValue.text = flatline
-					? "---"
-					: robot
-						? $"{Mathf.RoundToInt((1f - damage) * 100f)}%"
-						: $"{Mathf.RoundToInt(_currentBpm)}";
-				_ui.EcgBpmValue.color = ecgCol;
-			}
-			if (_ui.EcgBpmUnit != null) {
-				_ui.EcgBpmUnit.text = robot ? "SYS" : "BPM";
-				_ui.EcgBpmUnit.color = ecgCol == VisorHudBuilder.AmberPrimary ? VisorHudBuilder.AmberSecondary : ecgCol;
-			}
-		}
-	}
-
-	/// <summary>
-	/// Returns the active severity (0 = none, 1 = warning, 2 = critical) for canonical alert <paramref name="familyKey"/>.
-	/// </summary>
-	private int GetAlertSeverity(string familyKey) =>
-		_currentAlertSeverity.TryGetValue(familyKey, out int sev) ? sev : 0;
-
-	/// <summary>
-	/// Updates the contextual EVA jetpack flight brackets (vertical speed rail, velocity, thrust, and propellant).
-	/// Fades in smoothly only while the jetpack is actively engaged.
-	/// </summary>
-	private void UpdateFlightTelemetry(Human human, bool helmetActive) {
-		if (_ui.FlightRoot == null || _ui.FlightGroup == null) return;
-
-		Jetpack jetpack = null;
-		bool jetpackActive = helmetActive
-			&& human != null
-			&& human.TryGetJetpack(out jetpack)
-			&& jetpack != null
-			&& jetpack.JetPackActivate;
-
-		float targetAlpha = jetpackActive ? 1f : 0f;
-		_flightAlpha = Mathf.MoveTowards(_flightAlpha, targetAlpha, Time.unscaledDeltaTime * FlightFadeSpeed);
-
-		if (_flightAlpha <= 0.001f) {
-			if (_ui.FlightRoot.activeSelf) {
-				_ui.FlightRoot.SetActive(false);
-			}
-			return;
-		}
-
-		if (!_ui.FlightRoot.activeSelf) {
-			_ui.FlightRoot.SetActive(true);
-		}
-		_ui.FlightGroup.alpha = _flightAlpha;
-
-		if (human == null) return;
-
-		float vSpeed = _smoothedVelocity.y;
-		float totalSpeed = _smoothedVelocity.magnitude;
-		float halfRail = VisorHudBuilder.FlightRailHeight * 0.5f;
-		float caretY = Mathf.Clamp(vSpeed / FlightMaxVSpeed, -1f, 1f) * halfRail;
-		if (_ui.FlightVSpeedCaret != null) {
-			Vector2 cp = _ui.FlightVSpeedCaret.anchoredPosition;
-			cp.y = caretY;
-			_ui.FlightVSpeedCaret.anchoredPosition = cp;
-		}
-
-		if (_ui.FlightVSpeedText != null) {
-			_ui.FlightVSpeedText.text = vSpeed > 0.05f
-				? $"+{vSpeed:0.0}"
-				: vSpeed < -0.05f
-					? $"{vSpeed:0.0}"
-					: "0.0";
-		}
-		if (_ui.FlightSpeedText != null) {
-			_ui.FlightSpeedText.text = FormatValueWithUnit($"{totalSpeed:0.0}", "m/s", VisorHudBuilder.AmberSecondary, unitSizePct: 82);
-		}
-
-		UpdateFlightVelocityVector(totalSpeed);
-
-		if (jetpack != null) {
-			float heightEff = human.MovementController != null ? Mathf.Clamp01(human.MovementController.HeightEfficiency) : 1f;
-			float thrustRatio = Mathf.Clamp01(jetpack.OutputSetting * heightEff);
-			int thrustPct = Mathf.RoundToInt(thrustRatio * 100f);
-			if (_ui.FlightThrustText != null) {
-				_ui.FlightThrustText.text = $"{thrustPct}%";
-				_ui.FlightThrustText.color = heightEff < 0.55f
-					? VisorHudBuilder.WarningOrange
-					: VisorHudBuilder.AmberPrimary;
-			}
-
-			Color propCol = VisorHudBuilder.AmberPrimary;
-			string propLabel = "--";
-			if (jetpack.IsGasPowered) {
-				if (jetpack.PropellentSlot != null
-					&& jetpack.PropellentSlot.Contains(out GasCanister propCan)
-					&& propCan.InternalAtmosphere != null) {
-					float kPa = propCan.InternalAtmosphere.PressureGassesAndLiquids.ToFloat();
-					propCol = kPa < 500f
-						? VisorHudBuilder.CriticalRed
-						: kPa < 1500f
-							? VisorHudBuilder.WarningOrange
-							: VisorHudBuilder.AmberPrimary;
-					Color propTextCol = propCol != VisorHudBuilder.AmberPrimary ? propCol : VisorHudBuilder.AmberSecondary;
-					propLabel = FormatValueWithUnit($"{kPa * 0.001f:0.0}", "MPa", propTextCol, unitSizePct: 82);
-				} else {
-					propLabel = "EMPTY";
-					propCol = VisorHudBuilder.CriticalRed;
-				}
-			} else if (jetpack is JetpackElectric elecJet && elecJet.Battery != null) {
-				float batRatio = Mathf.Clamp01(elecJet.Battery.PowerRatio);
-				propLabel = $"{Mathf.RoundToInt(batRatio * 100f)}%";
-				propCol = batRatio < 0.10f
-					? VisorHudBuilder.CriticalRed
-					: batRatio < 0.25f
-						? VisorHudBuilder.WarningOrange
-						: VisorHudBuilder.AmberPrimary;
-			}
-
-			if (_ui.FlightPropFill != null) {
-				_ui.FlightPropFill.sizeDelta = new Vector2(3.5f, Mathf.Max(1f, VisorHudBuilder.FlightRailHeight * thrustRatio));
-			}
-			if (_ui.FlightPropFillImage != null) _ui.FlightPropFillImage.color = propCol;
-			if (_ui.FlightThrusterIcon != null) _ui.FlightThrusterIcon.color = propCol;
-			if (_ui.FlightPropText != null) {
-				_ui.FlightPropText.text = propLabel;
-				_ui.FlightPropText.color = propCol != VisorHudBuilder.AmberPrimary ? propCol : VisorHudBuilder.AmberSecondary;
-			}
-		}
-	}
-
-	/// <summary>
-	/// Projects the player's 3D velocity vector into camera space to position a prograde or retrograde
-	/// flight-path marker on the visor canvas while moving under jetpack thrust.
-	/// </summary>
-	private void UpdateFlightVelocityVector(float totalSpeed) {
-		if (_ui.FlightVectorRect == null || _ui.FlightVectorIcon == null) return;
-
-		Camera cam = Camera.main;
-		float visibility = Mathf.Clamp01((totalSpeed - 0.25f) / 0.75f);
-		if (cam == null || visibility <= 0.01f) {
-			_ui.FlightVectorIcon.color = Color.clear;
-			return;
-		}
-
-		Vector3 localDir = cam.transform.InverseTransformDirection(_smoothedVelocity / totalSpeed);
-		bool retrograde = localDir.z < -0.15f;
-		Vector3 projDir = retrograde ? -localDir : localDir;
-
-		float halfFovRad = cam.fieldOfView * 0.5f * Mathf.Deg2Rad;
-		float halfHeight = _ui.Host.ReferenceHeight * 0.5f;
-		float focal = halfHeight / Mathf.Max(0.1f, Mathf.Tan(halfFovRad));
-		float z = Mathf.Max(0.25f, projDir.z);
-		Vector2 screenPos = new(projDir.x / z * focal, projDir.y / z * focal);
-		if (screenPos.magnitude > FlightVectorMaxRadius) {
-			screenPos = screenPos.normalized * FlightVectorMaxRadius;
-		}
-
-		_ui.FlightVectorRect.anchoredPosition = screenPos;
-		_ui.FlightVectorIcon.sprite = retrograde ? VisorIconSprites.Retrograde : VisorIconSprites.Prograde;
-		Color baseCol = retrograde ? VisorHudBuilder.WarningOrange : VisorHudBuilder.AmberPrimary;
-		_ui.FlightVectorIcon.color = new Color(baseCol.r, baseCol.g, baseCol.b, visibility * 0.85f);
+		suitBase = null;
+		return false;
 	}
 
 	/// <summary>
 	/// Updates the bottom-left Suit hardware telemetry block: internal atmos on line 1 plus a single
 	/// horizontal status strip on line 2 (Battery pips, Air &amp; Waste pressures, and Filter when low/empty).
 	/// </summary>
-	private void UpdateSuitTelemetry(ISuit suit) {
-		if (suit == null) return;
+	private void UpdateSuitTelemetry(ISuit suit, bool budgetMode = false) {
+		if (suit == null || !suit.AsThing.IsAlive()) return;
+		Color nominalPrimary = budgetMode ? VisorHudBuilder.P1GreenPrimary : VisorHudBuilder.AmberPrimary;
+		bool hasCoolantSlot = HasDedicatedCoolantSlot(suit, out SuitBase coolantSuit);
 
-		Atmosphere internalAtmos = suit.InternalAtmosphere;
-		if (internalAtmos != null) {
-			float kPa = internalAtmos.PressureGassesAndLiquids.ToFloat();
-			float tempC = internalAtmos.Temperature.ToFloat() - 273.15f;
-			StatusUpdates su = StatusUpdates.Instance;
-			bool zrilian = _appliedSpecies == SpeciesClass.Zrilian;
+		if (IsColdBootCalibrating) {
+			UpdateSuitColdBoot(suit, hasCoolantSlot);
+			return;
+		}
 
-			Color pCol = kPa < 20f || kPa > 250f
-				|| PlayerStateHelper.IsStatusActive(su?.PressureLowCritical)
-				|| PlayerStateHelper.IsStatusActive(su?.PressureHighCritical)
-				? VisorHudBuilder.CriticalRed
-				: kPa < 50f || kPa > 150f
-					|| PlayerStateHelper.IsStatusActive(su?.PressureLowWarning)
-					|| PlayerStateHelper.IsStatusActive(su?.PressureHighWarning)
-					? VisorHudBuilder.WarningOrange
-					: VisorHudBuilder.AmberPrimary;
+		UpdateSuitInternalAtmos(suit, nominalPrimary);
 
-			float lowCrit = zrilian ? -18f : 0f;
-			float lowWarn = zrilian ? -5f : 10f;
-			float highWarn = zrilian ? 62f : 38f;
-			float highCrit = zrilian ? 76f : 50f;
+		bool isEmergencySuit = PlayerStateHelper.IsEmergencySuit(suit);
+		bool slotlessEmergency = isEmergencySuit && !suit.Battery.IsAlive() && !suit.AirTank.IsAlive() && !suit.WasteTank.IsAlive();
 
-			Color tCol = tempC < lowCrit || tempC > highCrit
-				|| PlayerStateHelper.IsStatusActive(su?.TemperatureLowCritical)
-				|| PlayerStateHelper.IsStatusActive(su?.TemperatureHighCritical)
-				? VisorHudBuilder.CriticalRed
-				: tempC < lowWarn || tempC > highWarn
-					|| PlayerStateHelper.IsStatusActive(su?.TemperatureLowWarning)
-					|| PlayerStateHelper.IsStatusActive(su?.TemperatureHighWarning)
-					? VisorHudBuilder.WarningOrange
-					: VisorHudBuilder.AmberPrimary;
+		if (_ui.SuitStripRow != null && _ui.SuitStripRow.activeSelf == slotlessEmergency) {
+			_ui.SuitStripRow.SetActive(!slotlessEmergency);
+		}
+		if (_ui.EmergencyIntegrityRow != null && _ui.EmergencyIntegrityRow.activeSelf != slotlessEmergency) {
+			_ui.EmergencyIntegrityRow.SetActive(slotlessEmergency);
+		}
 
-			_ui.SuitPressure.color = pCol;
-			_ui.SuitPressure.text = FormatValueWithUnit($"{kPa:0}", "kPa", pCol, unitSizePct: 72);
-			_ui.SuitTemp.color = tCol;
-			_ui.SuitTemp.text = FormatValueWithUnit($"{tempC:0}", "°C", tCol, unitSizePct: 74, spaceBeforeUnit: false);
+		if (slotlessEmergency) {
+			UpdateEmergencyIntegrityStrip(suit, nominalPrimary);
 		} else {
+			UpdateSuitHardwareStrip(suit, nominalPrimary);
+		}
+
+		UpdateSuitCoolantAndFilter(suit, hasCoolantSlot, coolantSuit, isEmergencySuit);
+	}
+
+	/// <summary>
+	/// Displays placeholder dashes and the 5-pip lamp test on the suit block during cold boot.
+	/// </summary>
+	private void UpdateSuitColdBoot(ISuit suit, bool hasCoolantSlot) {
+		_ui.SuitPressure.color = VisorHudBuilder.AmberSecondary;
+		_ui.SuitPressure.text = FormatValueWithUnit("---", "kPa", VisorHudBuilder.AmberSecondary, unitSizePct: 72);
+		_ui.SuitTemp.color = VisorHudBuilder.AmberSecondary;
+		_ui.SuitTemp.text = FormatValueWithUnit("---", "°C", VisorHudBuilder.AmberSecondary, unitSizePct: 74, spaceBeforeUnit: false);
+		_ui.BatteryItem.SetPips(ColdBootLampTestRatio, VisorHudBuilder.AmberPrimary);
+		_ui.AirItem.SetText("---", VisorHudBuilder.AmberSecondary);
+
+		if (suit.HasWasteTankSlot) {
+			_ui.WasteItem.Root.SetActive(true);
+			_ui.WasteItem.SetText("---", VisorHudBuilder.AmberSecondary);
+		} else if (_ui.WasteItem.Root.activeSelf) {
+			_ui.WasteItem.Root.SetActive(false);
+		}
+
+		if (hasCoolantSlot) {
+			_ui.CoolantItem.Root.SetActive(true);
+			_ui.CoolantItem.SetText("---", VisorHudBuilder.AmberSecondary);
+		} else if (_ui.CoolantItem.Root.activeSelf) {
+			_ui.CoolantItem.Root.SetActive(false);
+		}
+
+		if (_ui.FilterItem.Root.activeSelf) {
+			_ui.FilterItem.Root.SetActive(false);
+		}
+	}
+
+	/// <summary>
+	/// Updates the suit internal pressure and temperature readouts.
+	/// </summary>
+	private void UpdateSuitInternalAtmos(ISuit suit, Color nominalPrimary) {
+		Atmosphere internalAtmos = suit.InternalAtmosphere;
+		if (internalAtmos == null) {
 			_ui.SuitPressure.color = VisorHudBuilder.CriticalRed;
 			_ui.SuitPressure.text = FormatValueWithUnit("--", "kPa", VisorHudBuilder.CriticalRed, unitSizePct: 72);
 			_ui.SuitTemp.color = VisorHudBuilder.CriticalRed;
 			_ui.SuitTemp.text = FormatValueWithUnit("--", "°C", VisorHudBuilder.CriticalRed, unitSizePct: 74, spaceBeforeUnit: false);
+			return;
 		}
 
-		// Battery (percentage -> 5 pips)
-		float batRatio = suit.Battery != null ? Mathf.Clamp01(suit.Battery.PowerRatio) : 0f;
+		float kPa = internalAtmos.PressureGassesAndLiquids.ToFloat();
+		float tempC = internalAtmos.Temperature.ToFloat() - 273.15f;
+		StatusUpdates su = StatusUpdates.Instance;
+		bool zrilian = _appliedSpecies == SpeciesClass.Zrilian;
+
+		Color pCol = kPa < 20f || kPa > 250f
+			|| PlayerStateHelper.IsStatusActive(su?.PressureLowCritical)
+			|| PlayerStateHelper.IsStatusActive(su?.PressureHighCritical)
+			? VisorHudBuilder.CriticalRed
+			: kPa < 50f || kPa > 150f
+				|| PlayerStateHelper.IsStatusActive(su?.PressureLowWarning)
+				|| PlayerStateHelper.IsStatusActive(su?.PressureHighWarning)
+				? VisorHudBuilder.WarningOrange
+				: nominalPrimary;
+
+		float lowCrit = zrilian ? -18f : 0f;
+		float lowWarn = zrilian ? -5f : 10f;
+		float highWarn = zrilian ? 62f : 38f;
+		float highCrit = zrilian ? 76f : 50f;
+
+		Color tCol = tempC < lowCrit || tempC > highCrit
+			|| PlayerStateHelper.IsStatusActive(su?.TemperatureLowCritical)
+			|| PlayerStateHelper.IsStatusActive(su?.TemperatureHighCritical)
+			? VisorHudBuilder.CriticalRed
+			: tempC < lowWarn || tempC > highWarn
+				|| PlayerStateHelper.IsStatusActive(su?.TemperatureLowWarning)
+				|| PlayerStateHelper.IsStatusActive(su?.TemperatureHighWarning)
+				? VisorHudBuilder.WarningOrange
+				: nominalPrimary;
+
+		_ui.SuitPressure.color = pCol;
+		_ui.SuitPressure.text = FormatValueWithUnit($"{kPa:0}", "kPa", pCol, unitSizePct: 72);
+		_ui.SuitTemp.color = tCol;
+		_ui.SuitTemp.text = FormatValueWithUnit($"{tempC:0}", "°C", tCol, unitSizePct: 74, spaceBeforeUnit: false);
+	}
+
+	/// <summary>
+	/// Updates the garment integrity pip bar for slotless emergency suits.
+	/// </summary>
+	private void UpdateEmergencyIntegrityStrip(ISuit suit, Color nominalPrimary) {
+		float dmgRatio = suit.AsThing.DamageState != null ? Mathf.Clamp01(suit.AsThing.DamageState.TotalRatio) : 0f;
+		float integrityRatio = Mathf.Clamp01(1f - dmgRatio);
+		int intPct = Mathf.Clamp(Mathf.RoundToInt(integrityRatio * 100f), 0, 100);
+		Color intCol = intPct < 15
+			? VisorHudBuilder.CriticalRed
+			: intPct < 40
+				? VisorHudBuilder.WarningOrange
+				: nominalPrimary;
+		_ui.EmergencyIntegrityItem?.SetPips(integrityRatio, intCol);
+		if (_ui.EmergencyIntegrityLabel != null) {
+			_ui.EmergencyIntegrityLabel.color = intCol;
+			_ui.EmergencyIntegrityLabel.text = $"{intPct}%";
+		}
+	}
+
+	/// <summary>
+	/// Updates the battery pips, air canister pressure, and waste canister pressure strip.
+	/// </summary>
+	private void UpdateSuitHardwareStrip(ISuit suit, Color nominalPrimary) {
+		float batRatio = suit.Battery.IsAlive() ? Mathf.Clamp01(suit.Battery.PowerRatio) : 0f;
 		Color batCol = batRatio < 0.10f
 			? VisorHudBuilder.CriticalRed
 			: batRatio < 0.25f
 				? VisorHudBuilder.WarningOrange
-				: VisorHudBuilder.AmberPrimary;
+				: nominalPrimary;
 		_ui.BatteryItem.SetPips(batRatio, batCol);
 
-		// Breathing air tank (pressure -> direct number with subordinate unit)
-		bool airPresent = suit.AirTank != null && suit.AirTank.InternalAtmosphere != null;
+		bool airPresent = suit.AirTank.IsAlive() && suit.AirTank.InternalAtmosphere != null;
 		if (airPresent) {
 			float airKpa = suit.AirTank.InternalAtmosphere.PressureGassesAndLiquids.ToFloat();
 			Color airCol = airKpa < 500f
 				? VisorHudBuilder.CriticalRed
 				: airKpa < 1500f
 					? VisorHudBuilder.WarningOrange
-					: VisorHudBuilder.AmberPrimary;
-			string airText = airKpa >= 1000f
-				? FormatValueWithUnit($"{airKpa * 0.001f:0.0}", "MPa", airCol, unitSizePct: 78)
-				: FormatValueWithUnit($"{airKpa:0}", "kPa", airCol, unitSizePct: 78);
-			_ui.AirItem.SetText(airText, airCol);
+					: nominalPrimary;
+			_ui.AirItem.SetText(FormatPressure(airKpa, airCol, unitSizePct: 78), airCol);
 		} else {
 			_ui.AirItem.SetText("--", VisorHudBuilder.CriticalRed);
 		}
 
-		// Waste tank (pressure -> direct number with subordinate unit)
 		if (suit.HasWasteTankSlot) {
 			_ui.WasteItem.Root.SetActive(true);
-			if (suit.WasteTank != null && suit.WasteTank.InternalAtmosphere != null) {
+			if (suit.WasteTank.IsAlive() && suit.WasteTank.InternalAtmosphere != null) {
 				float wasteKpa = suit.WasteTank.InternalAtmosphere.PressureGassesAndLiquids.ToFloat();
 				float maxWaste = suit.WasteMaxPressure.ToFloat();
 				float wasteRatio = maxWaste > 0.01f ? wasteKpa / maxWaste : 0f;
@@ -546,34 +212,29 @@ internal sealed partial class HelmetVisorHudController {
 					? VisorHudBuilder.CriticalRed
 					: wasteRatio > 0.65f
 						? VisorHudBuilder.WarningOrange
-						: VisorHudBuilder.AmberPrimary;
-				string wasteText = wasteKpa >= 1000f
-					? FormatValueWithUnit($"{wasteKpa * 0.001f:0.0}", "MPa", wasteCol, unitSizePct: 78)
-					: FormatValueWithUnit($"{wasteKpa:0}", "kPa", wasteCol, unitSizePct: 78);
-				_ui.WasteItem.SetText(wasteText, wasteCol);
+						: nominalPrimary;
+				_ui.WasteItem.SetText(FormatPressure(wasteKpa, wasteCol, unitSizePct: 78), wasteCol);
 			} else {
 				_ui.WasteItem.SetText("--", VisorHudBuilder.WarningOrange);
 			}
 		} else if (_ui.WasteItem.Root.activeSelf) {
 			_ui.WasteItem.Root.SetActive(false);
 		}
+	}
 
-		// HARM Suit / coolant-equipped suit canister temperature readout (AmberSecondary when nominal so cabin temp leads)
-		bool hasCoolantSlot = suit is SuitBase suitBase
-			&& suitBase.HasCoolantTankSlot
-			&& suitBase.CoolantTankSlot != null
-			&& !ReferenceEquals(suitBase.CoolantTankSlot, suitBase.AirTankSlot)
-			&& !ReferenceEquals(suitBase.CoolantTankSlot, suitBase.WasteTankSlot);
+	/// <summary>
+	/// Updates the coolant canister temperature and low/empty filter warning indicators.
+	/// </summary>
+	private void UpdateSuitCoolantAndFilter(ISuit suit, bool hasCoolantSlot, SuitBase coolantSuit, bool isEmergencySuit) {
 		if (hasCoolantSlot) {
-			SuitBase sb = (SuitBase)suit;
 			_ui.CoolantItem.Root.SetActive(true);
-			GasCanister coolant = sb.CoolantTank;
-			if (coolant != null && !coolant.IsBroken && coolant.InternalAtmosphere != null
+			GasCanister coolant = coolantSuit.CoolantTank;
+			if (coolant.IsAlive() && !coolant.IsBroken && coolant.InternalAtmosphere != null
 				&& coolant.InternalAtmosphere.TotalMoles.ToFloat() > 0.001f) {
 				float coolC = coolant.InternalAtmosphere.Temperature.ToFloat() - 273.15f;
-				Color coolCol = sb.IsCoolantCritical()
+				Color coolCol = coolantSuit.IsCoolantCritical()
 					? VisorHudBuilder.CriticalRed
-					: sb.IsCoolantWarning()
+					: coolantSuit.IsCoolantWarning()
 						? VisorHudBuilder.WarningOrange
 						: VisorHudBuilder.AmberSecondary;
 				_ui.CoolantItem.SetText(FormatValueWithUnit($"{coolC:0}", "°C", coolCol, unitSizePct: 78, spaceBeforeUnit: false), coolCol);
@@ -584,8 +245,7 @@ internal sealed partial class HelmetVisorHudController {
 			_ui.CoolantItem.Root.SetActive(false);
 		}
 
-		// Filter warning item (only when low or empty)
-		bool showFilter = suit.EmptyFilter || suit.LowFilter;
+		bool showFilter = (!isEmergencySuit || suit.HasFilters) && (suit.EmptyFilter || suit.LowFilter);
 		_ui.FilterItem.Root.SetActive(showFilter);
 		if (showFilter) {
 			_ui.FilterItem.SetText(
@@ -596,93 +256,31 @@ internal sealed partial class HelmetVisorHudController {
 	}
 
 	/// <summary>
-	/// Swaps species-appropriate icons (applying complexity-aware optical heights and shared stacked slot widths)
-	/// and section headers for Human (O2/CO2), Zrilian (H2/N2O), or Robot/Droid (Diagnostics + Battery/LogicChip).
-	/// </summary>
-	private void ApplySpeciesIcons(Human human) {
-		if (human == null || _ui == null) return;
-		SpeciesClass species = human.SpeciesClass;
-		if (species == _appliedSpecies) return;
-		_appliedSpecies = species;
-
-		bool isZrilian = species == SpeciesClass.Zrilian;
-		bool isRobot = species == SpeciesClass.Robot;
-
-		if (_ui.BiometricsHeader != null) {
-			_ui.BiometricsHeader.text = isRobot ? "DIAGNOSTICS" : "BIOMETRICS";
-		}
-		if (_ui.AirItem != null) {
-			_ui.AirItem.SetIcon(isZrilian ? VisorIconSprites.AirH2 : VisorIconSprites.AirO2, opticalHeight: 15.5f);
-		}
-		if (_ui.WasteItem != null) {
-			_ui.WasteItem.SetIcon(
-				isZrilian ? VisorIconSprites.WasteN2O : VisorIconSprites.WasteCO2,
-				opticalHeight: isZrilian ? 15.0f : 16.5f
-			);
-		}
-		if (isRobot) {
-			_ui.FoodItem?.SetIcon(VisorIconSprites.Battery, opticalHeight: 14.5f, minSlotWidth: 15.5f);
-			_ui.WaterItem?.SetIcon(VisorIconSprites.LogicChip, opticalHeight: 15.5f, minSlotWidth: 15.5f);
-		} else {
-			_ui.FoodItem?.SetIcon(VisorIconSprites.Food, opticalHeight: 15.0f, minSlotWidth: 13.0f);
-			_ui.WaterItem?.SetIcon(VisorIconSprites.Water, opticalHeight: 13.0f, minSlotWidth: 13.0f);
-		}
-	}
-
-	/// <summary>
-	/// Updates the single-line Biometrics/Diagnostics row (ECG + Food/Water pips, or Droid Battery/Chassis pips).
-	/// </summary>
-	private void UpdateBiometricsTelemetry(Human human) {
-		if (human == null) return;
-
-		if (human.SpeciesClass == SpeciesClass.Robot) {
-			float damageRatio = PlayerStateHelper.GetPeakOrganDamageRatio(human);
-			float robotBat = human.RobotBattery != null ? Mathf.Clamp01(human.RobotBattery.PowerRatio) : 0f;
-			bool usingAux = PlayerStateHelper.IsUsingHandheldAuxBattery(human);
-			float integrity = 1f - damageRatio;
-			Color batCol = robotBat < 0.10f
-				? VisorHudBuilder.CriticalRed
-				: (robotBat < 0.25f || usingAux)
-					? VisorHudBuilder.WarningOrange
-					: VisorHudBuilder.AmberPrimary;
-			Color chCol = damageRatio > 0.50f
-				? VisorHudBuilder.CriticalRed
-				: damageRatio > 0.05f
-					? VisorHudBuilder.WarningOrange
-					: VisorHudBuilder.AmberPrimary;
-
-			_ui.FoodItem.Root.SetActive(true);
-			_ui.WaterItem.Root.SetActive(true);
-			_ui.FoodItem.SetPips(robotBat, batCol);
-			_ui.WaterItem.SetPips(integrity, chCol);
-			return;
-		}
-
-		float foodRatio = Mathf.Clamp01(human.NutritionRatio);
-		float waterRatio = Mathf.Clamp01(human.HydrationRatio);
-		Color foodCol = foodRatio < 0.15f
-			? VisorHudBuilder.CriticalRed
-			: foodRatio < 0.30f
-				? VisorHudBuilder.WarningOrange
-				: VisorHudBuilder.AmberPrimary;
-		Color waterCol = waterRatio < 0.15f
-			? VisorHudBuilder.CriticalRed
-			: waterRatio < 0.30f
-				? VisorHudBuilder.WarningOrange
-				: VisorHudBuilder.AmberPrimary;
-
-		_ui.FoodItem.Root.SetActive(true);
-		_ui.WaterItem.Root.SetActive(true);
-		_ui.FoodItem.SetPips(foodRatio, foodCol);
-		_ui.WaterItem.SetPips(waterRatio, waterCol);
-	}
-
-	/// <summary>
 	/// Updates the bottom-right external world pressure, temperature (calm amber while within the
 	/// worn suit's operating envelope, shifting orange/red only near or past suit limits), the
 	/// line-integrated <c>NOMINAL</c> / <c>EVA</c> / <c>DANGER</c> pill, and the mission clock.
 	/// </summary>
 	private void UpdateExternalTelemetry(Human human, ISuit suit, GasMask closedEvaHelmet) {
+		if (IsColdBootCalibrating) {
+			if (_ui.ExternalClock != null) {
+				_ui.ExternalClock.text = "<size=84%><color=#FFA62EB4>SYNC</color></size>  --:--";
+			}
+			if (!_ui.ExternalTemp.gameObject.activeSelf) {
+				_ui.ExternalTemp.gameObject.SetActive(true);
+			}
+			_ui.ExternalPressure.color = VisorHudBuilder.AmberSecondary;
+			_ui.ExternalTemp.color = VisorHudBuilder.AmberSecondary;
+			_ui.ExternalPressure.text = FormatValueWithUnit("---", "kPa", VisorHudBuilder.AmberSecondary, unitSizePct: 72);
+			_ui.ExternalTemp.text = FormatValueWithUnit("---", "°C", VisorHudBuilder.AmberSecondary, unitSizePct: 74, spaceBeforeUnit: false);
+			if (_ui.ExternalStatusLabel != null && _ui.ExternalStatusBg != null) {
+				_ui.ExternalStatusLabel.text = "POST";
+				_ui.ExternalStatusLabel.color = VisorHudBuilder.DarkInk;
+				_ui.ExternalStatusBg.color = VisorHudBuilder.AmberDim;
+				if (_ui.ExternalRuleLeft != null) _ui.ExternalRuleLeft.color = VisorHudBuilder.AmberDim;
+			}
+			return;
+		}
+
 		if (_ui.ExternalClock != null) {
 			uint day = WorldManager.DaysPast + 1;
 			float tod = Mathf.Repeat(OrbitalSimulation.TimeOfDay, 1f);
@@ -692,12 +290,12 @@ internal sealed partial class HelmetVisorHudController {
 			_ui.ExternalClock.text = $"<size=84%><color=#FFA62EB4>DAY {day}</color></size>  {hours:00}:{minutes:00}";
 		}
 
-		bool robot = human != null && human.SpeciesClass == SpeciesClass.Robot;
-		bool zrilian = human != null && human.SpeciesClass == SpeciesClass.Zrilian;
+		bool robot = human.IsAlive() && human.SpeciesClass == SpeciesClass.Robot;
+		bool zrilian = human.IsAlive() && human.SpeciesClass == SpeciesClass.Zrilian;
 		bool sealedEva = robot || (suit != null && closedEvaHelmet != null);
 		GetSuitEnvelope(suit, closedEvaHelmet, robot, out float warnP, out float critP, out float warnLowT, out float critLowT, out float warnHighT, out float critHighT);
 
-		Atmosphere worldAtmos = human?.WorldAtmosphere;
+		Atmosphere worldAtmos = human.IsAlive() ? human.WorldAtmosphere : null;
 		bool isVacuum = worldAtmos == null || worldAtmos.PressureGassesAndLiquids.ToFloat() < 0.1f;
 
 		int pSev = 0; // 0 = within spec, 1 = approaching limit, 2 = exceeding limit
@@ -738,9 +336,7 @@ internal sealed partial class HelmetVisorHudController {
 			Color tCol = SeverityToTextColor(tSev);
 			_ui.ExternalPressure.color = pCol;
 			_ui.ExternalTemp.color = tCol;
-			_ui.ExternalPressure.text = kPa >= 1000f
-				? FormatValueWithUnit($"{kPa * 0.001f:0.0}", "MPa", pCol, unitSizePct: 72)
-				: FormatValueWithUnit($"{kPa:0}", "kPa", pCol, unitSizePct: 72);
+			_ui.ExternalPressure.text = FormatPressure(kPa, pCol, unitSizePct: 72);
 			_ui.ExternalTemp.text = FormatValueWithUnit($"{tempC:0}", "°C", tCol, unitSizePct: 74, spaceBeforeUnit: false);
 			unsuitedSafe = robot
 				? (tempC >= -30f && tempC <= 65f)
@@ -824,6 +420,14 @@ internal sealed partial class HelmetVisorHudController {
 				: VisorHudBuilder.AmberPrimary;
 
 	/// <summary>
+	/// Formats a pressure reading in kPa, switching automatically to MPa at 1000 kPa and above.
+	/// </summary>
+	private static string FormatPressure(float kPa, Color baseColor, int unitSizePct) =>
+		kPa >= 1000f
+			? FormatValueWithUnit($"{kPa * 0.001f:0.0}", "MPa", baseColor, unitSizePct)
+			: FormatValueWithUnit($"{kPa:0}", "kPa", baseColor, unitSizePct);
+
+	/// <summary>
 	/// Formats a primary/secondary numeric readout with a smaller, softer unit suffix so hero numerals lead visually.
 	/// </summary>
 	private static string FormatValueWithUnit(
@@ -833,11 +437,28 @@ internal sealed partial class HelmetVisorHudController {
 		int unitSizePct = 74,
 		bool spaceBeforeUnit = true
 	) {
-		Color unitCol = new(baseColor.r, baseColor.g, baseColor.b, baseColor.a * 0.78f);
-		string hex = ColorUtility.ToHtmlStringRGBA(unitCol);
+		string hex = GetUnitHex(baseColor);
 		string sep = spaceBeforeUnit ? " " : string.Empty;
 		return $"{value}{sep}<size={unitSizePct}%><color=#{hex}>{unit}</color></size>";
 	}
+
+	/// <summary>
+	/// Returns the cached RGBA hex string for softened unit labels matching the visor palette.
+	/// </summary>
+	private static string GetUnitHex(Color baseColor) {
+		if (baseColor == VisorHudBuilder.AmberPrimary) return AmberPrimaryUnitHex;
+		if (baseColor == VisorHudBuilder.AmberSecondary) return AmberSecondaryUnitHex;
+		if (baseColor == VisorHudBuilder.WarningOrange) return WarningOrangeUnitHex;
+		if (baseColor == VisorHudBuilder.CriticalRed) return CriticalRedUnitHex;
+		if (baseColor == VisorHudBuilder.P1GreenPrimary) return P1GreenPrimaryUnitHex;
+		return ToUnitHex(baseColor);
+	}
+
+	/// <summary>
+	/// Formats a colour with 78% alpha into an RGBA HTML hex string for TMP rich-text unit tags.
+	/// </summary>
+	private static string ToUnitHex(Color baseColor) =>
+		ColorUtility.ToHtmlStringRGBA(new Color(baseColor.r, baseColor.g, baseColor.b, baseColor.a * 0.78f));
 
 	/// <summary>
 	/// Updates the flush solid <c>NOMINAL</c> / <c>EVA</c> / <c>DANGER</c> status tab and divider rule.

@@ -9,35 +9,42 @@
 	<Version>0.0.0</Version>
 	<Description>[h1]Delightful Diegetics[/h1]
 
-		Replaces 2D HUD elements and popups with diegetic in-world UI and sensory health feedback.
+		Replaces 2D HUD panels and popups with in-world UI and sensory health feedback.
 
 		[h2]Features[/h2]
 		[list]
-		[*][b]HUD Presets:[/b] Choose from None, Basic, Normal, Immersive, or Custom, plus optional contextual auto-hide for hands and clothing strips (hold Alt to reveal).
-		[*][b]Helmet Visor &amp; Biometrics HUD:[/b] Projects suit status, alerts, and comms onto the 3D helmet visor. Craft a Sensor Processing Unit (Biometrics) in the Electronics Printer for world telemetry and compass overlays on Sensor Lenses.
-		[*][b]Stationpedia Cartridge:[/b] Craftable tablet cartridge for browsing Stationpedia in-world, with an optional toggle to disable the 2D F1 window outside tutorials.
-		[*][b]Inline Screen Input &amp; Modals:[/b] Type directly into in-world Console and Tablet screens, and replace vanilla input/confirmation popups with UIKit modals.
-		[*][b]Sensory Feedback:[/b] Progressive audio and visual health/damage cues with independent presets and accessibility toggles (tinnitus, camera motion, and flashes).
+		[*][b]Fabricator Monitors:[/b] Direct 3D screens on survival printers replacing the 2D recipe popup, with custom MkI CRT fascias, DLC filtering, and continuous print queuing when materials are missing.
+		[*][b]Console Circuitboards &amp; Motherboards:[/b] Redesigned live and config screens for Gas Display, Power Control, Hash Display, Graph Display, Door Control, Mode Control, Solar Control, Air Control, Airlock Control, and Advanced Airlock Control (compatible with Large Consoles and Modular Consoles Reloaded). Split-pane terminal screens for Sorter, Logic, Comms, Map, Rocket, and Programmable Chip motherboards, including an in-world IC10 editor with menu bar, syntax highlighting, #include libraries, optimising minifier, and an Open/Save As/Backups file browser with folders. Includes optional safe interior-default airlock cancel and Emergency Override.
+		[*][b]Handheld Labeller &amp; Utility Cartridges:[/b] Monochrome LCD and zoom-in editing on the Labeller (renames and logic values), plus redesigned screens with Alt-zoom for Atmos Analyser, Network Analyser, Configuration, Deep Miner, Tracker, Access Controller, Ore Scanner, and craftable Medical cartridges.
+		[*][b]Cable &amp; Pipe Analyser LCDs:[/b] Live monochrome LCD readouts on Cable, Gas Pipe, and Liquid Pipe Analysers with optional tooltip suppression in Immersive/Custom presets.
+		[*][b]HUD Presets:[/b] None, Basic, Normal, Immersive, or Custom, plus optional auto-hide for hands and clothing strips (hold Alt to show).
+		[*][b]Helmet Visor &amp; Biometrics HUD:[/b] Suit telemetry, warnings, and comms on the 3D helmet visor. Craft a Sensor Processing Unit (Biometrics) in the Electronics Printer for world telemetry and compass overlays on Sensor Lenses.
+		[*][b]Stationpedia Cartridge:[/b] Craftable tablet cartridge for browsing Stationpedia in-world, with an optional toggle to disable F1 outside tutorials.
+		[*][b]Inline Input &amp; Popups:[/b] Type directly into Console and Tablet screens, and replace vanilla input and confirmation popups with cleaner matching dialogues.
+		[*][b]Sensory Feedback:[/b] Health and damage audio/visual cues with presets and accessibility toggles (tinnitus, camera motion, flashes).
 		[/list]
 
 		[h2]Optional Mod Support[/h2]
 		[list]
-		[*][b]Stationpedia Ascended:[/b] Renders extended pages, categories, and data on the tablet Stationpedia cartridge.
-		[*][b]Player Communications:[/b] Shows live voice range (Whisper / Normal / Shout) on the visor COMMS panel.
-		[*][b]BetterChatUI:[/b] Yields unhelmeted chat subtitles to BetterChatUI to avoid duplicates while keeping the visor COMMS feed when helmeted.
+		[*][b]Stationpedia Ascended:[/b] Renders extended pages and categories on the tablet cartridge.
+		[*][b]Player Communications:[/b] Displays voice range (Whisper / Normal / Shout) on the visor COMMS panel.
+		[*][b]BetterChatUI:[/b] Yields unhelmeted chat subtitles to BetterChatUI while keeping the visor COMMS feed when helmeted.
+		[*][b]CCTV:[/b] Renders CCTV camera feeds full-bleed with readable header overlays and config screens.
+		[*][b]Signage:[/b] Edits plain 1x1 and 1x2 Signage text signs directly on the Labeller LCD while yielding icon, flag, station, strip, and picture signs to Signage's pickers.
+		[*][b]StationeersIC10Editor:[/b] Automatically switches the IC10 motherboard to a clean launcher screen when StationeersIC10Editor is installed.
 		[/list]
 
 		[h2]Configuration[/h2]
-		Presets and toggles are configured on first launch or via StationeersLaunchPad's mod config menu.
+		Configure on first launch or via StationeersLaunchPad's mod config menu.
 
 		[h2]Requirements[/h2]
-		Requires [url=https://github.com/StationeersLaunchPad/StationeersLaunchPad]StationeersLaunchPad[/url] (and BepInEx) and [b][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3849296913]Interactive Screen LOD[/url][/b] ([code]interactive-screen-lod[/code]). Subscribing on Steam alone will not load this mod.
+		Requires [url=https://github.com/StationeersLaunchPad/StationeersLaunchPad]StationeersLaunchPad[/url] (BepInEx) and [b][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3849296913]Interactive Screen LOD[/url][/b]. Subscribing on Steam alone will not load this mod.
 
 		[h2]Bug Reports &amp; Contributions[/h2]
-		Source code, bug reports, and pull requests are welcome on [url=https://github.com/AelitaStyles/stationeers-delightful-diegetics]GitHub[/url].
+		Source, issues, and PRs on [url=https://github.com/AelitaStyles/stationeers-delightful-diegetics]GitHub[/url].
 
 		[h2]Audio Credits[/h2]
-		Cold-boot POST audio adapted (trimmed and faded) from [url=https://freesound.org/people/magedu/sounds/262223/]Freesound #262223[/url] by magedu ([url=https://creativecommons.org/licenses/by/4.0/]CC BY 4.0[/url]). See GitHub README for full asset credits.
+		POST beep adapted from [url=https://freesound.org/people/magedu/sounds/262223/]Freesound #262223[/url] by magedu ([url=https://creativecommons.org/licenses/by/4.0/]CC BY 4.0[/url]). Full credits in the GitHub README.
 
 		[b]AI Disclosure:[/b] Designed and tested by me with human-made assets; AI is only used for C# coding assistance and every line is reviewed. If it breaks, yell at me and I'll fix it.
 	</Description>

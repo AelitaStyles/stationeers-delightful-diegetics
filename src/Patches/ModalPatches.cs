@@ -31,12 +31,15 @@ internal static class ModalPatches {
 	private static readonly FieldInfo InputOnCancelField = AccessTools.Field(typeof(InputWindow), "OnCancel");
 
 	/// <summary>
-	/// Resets static <see cref="InputWindow"/> state and delegates on world teardown or plugin unload.
+	/// Resets static <see cref="InputWindow"/> and <see cref="PromptPanel"/> state on world teardown or plugin unload.
 	/// </summary>
 	public static void ResetState() {
 		InputWindow.InputState = InputPanelState.None;
 		InputOnSubmitField?.SetValue(null, null);
 		InputOnCancelField?.SetValue(null, null);
+		if (PromptPanel.Instance != null) {
+			PromptPanel.Instance.IsActive = false;
+		}
 	}
 
 	/// <summary>
@@ -105,7 +108,8 @@ internal static class ModalPatches {
 		UnityAction confirmAction,
 		string cancelText,
 		UnityAction cancelAction,
-		bool isEscapable
+		bool isEscapable,
+		Action onClosed = null
 	) {
 		bool hasCancel = !string.IsNullOrEmpty(cancelText);
 		bool isDelete = IsDeleteDialog(title, confirmText, cancelText, null);
@@ -126,6 +130,7 @@ internal static class ModalPatches {
 			},
 			OnClosed = () => {
 				if (PromptPanel.Instance != null) PromptPanel.Instance.IsActive = false;
+				onClosed?.Invoke();
 			}
 		});
 	}
@@ -284,6 +289,7 @@ internal static class ModalPatches {
 		typeof(bool),
 		typeof(bool)
 	)]
+	/// <summary>Redirects single-button <c>PromptPanel.Show</c> calls to the UIKit confirmation modal.</summary>
 	private static class PromptPanelShow1Patch {
 		/// <summary>
 		/// Pushes the prompt request onto <see cref="ConfirmModal"/> and skips the vanilla panel.
@@ -326,6 +332,7 @@ internal static class ModalPatches {
 		typeof(UnityAction),
 		typeof(bool)
 	)]
+	/// <summary>Redirects two-button <c>PromptPanel.Show</c> calls to the UIKit confirmation modal.</summary>
 	private static class PromptPanelShow2Patch {
 		/// <summary>
 		/// Pushes the prompt request onto <see cref="ConfirmModal"/> and skips the vanilla panel.
@@ -378,6 +385,7 @@ internal static class ModalPatches {
 		) {
 			if (!ShouldIntercept()) return true;
 
+			bool closed = false;
 			__instance.IsActive = true;
 			PushPrompt(
 				title,
@@ -386,9 +394,10 @@ internal static class ModalPatches {
 				confirmButtonAction,
 				cancelButtonText,
 				cancelButtonAction,
-				isEscapable
+				isEscapable,
+				onClosed: () => closed = true
 			);
-			__result = UniTask.WaitUntil(() => __instance == null || !__instance.IsActive);
+			__result = UniTask.WaitUntil(() => closed || __instance == null);
 			return false;
 		}
 	}
@@ -425,6 +434,7 @@ internal static class ModalPatches {
 		typeof(Action<string, string>),
 		typeof(int)
 	)]
+	/// <summary>Redirects delegate-backed <c>InputWindow.ShowInputPanel</c> calls to the UIKit text prompt.</summary>
 	private static class InputWindowShowDelegatePatch {
 		/// <summary>
 		/// Opens the UIKit single-line input modal and wires <paramref name="onConfirm"/>.
@@ -459,6 +469,7 @@ internal static class ModalPatches {
 		typeof(TMP_InputField.ContentType),
 		typeof(int)
 	)]
+	/// <summary>Redirects basic <c>InputWindow.ShowInputPanel</c> calls to the UIKit text prompt.</summary>
 	private static class InputWindowShowBasicPatch {
 		/// <summary>
 		/// Opens the UIKit single-line input modal with the requested limit and content type.
@@ -499,6 +510,7 @@ internal static class ModalPatches {
 		typeof(string),
 		typeof(int)
 	)]
+	/// <summary>Redirects multiline <c>InputWindow.ShowInputPanel</c> calls to the UIKit text prompt.</summary>
 	private static class InputWindowShowMultiLinePatch {
 		/// <summary>
 		/// Opens the UIKit multi-line input modal.
@@ -537,6 +549,7 @@ internal static class ModalPatches {
 		typeof(TMP_InputField.ContentType),
 		typeof(int)
 	)]
+	/// <summary>Redirects <c>Thing</c>-renaming <c>InputWindow.ShowInputPanel</c> calls to the UIKit text prompt.</summary>
 	private static class InputWindowShowThingPatch {
 		/// <summary>
 		/// Opens the UIKit input modal while running the vanilla target lifetime waiter.
@@ -583,6 +596,7 @@ internal static class ModalPatches {
 		typeof(TMP_InputField.ContentType),
 		typeof(int)
 	)]
+	/// <summary>Redirects source-backed <c>Thing</c> <c>InputWindow.ShowInputPanel</c> calls to the UIKit text prompt.</summary>
 	private static class InputWindowShowThingSourcePatch {
 		/// <summary>
 		/// Opens the UIKit input modal (multi-line for signs) while running the vanilla target/source waiter.
@@ -630,6 +644,7 @@ internal static class ModalPatches {
 		typeof(TMP_InputField.ContentType),
 		typeof(int)
 	)]
+	/// <summary>Redirects <c>ISetable</c> numeric <c>InputWindow.ShowInputPanel</c> calls to the UIKit text prompt.</summary>
 	private static class InputWindowShowSetablePatch {
 		/// <summary>
 		/// Opens the UIKit input modal while running the vanilla setable/source waiter.

@@ -1,59 +1,78 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
+using Assets.Scripts;
 using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Items;
 using DelightfulDiegetics.Cartridges;
+using DelightfulDiegetics.Prefabs;
 using HarmonyLib;
 using UnityEngine;
 
 namespace DelightfulDiegetics.Patches;
 
 /// <summary>
-/// Suppresses cloned <see cref="ConfigCartridge"/> behaviour on <c>CartridgeStationpedia</c>
-/// and routes scan, scroll, and tablet mount callbacks to <see cref="StationpediaCartridgeBehaviour"/>.
+/// Suppresses cloned <see cref="ConfigCartridge"/> behaviour on <c>CartridgeStationpedia</c> and
+/// <c>CartridgeMedical</c>, and routes scan, scroll, update, and tablet mount callbacks to
+/// <see cref="StationpediaCartridgeBehaviour"/> and <see cref="CartridgeScreenHost"/>.
 /// </summary>
 internal static class CartridgePatches {
 	/// <summary>
-	/// Skips <see cref="ConfigCartridge.OnMainTick"/> for Stationpedia cartridges.
+	/// Skips <see cref="ConfigCartridge.OnMainTick"/> for custom cloned cartridges.
 	/// </summary>
 	[HarmonyPatch(typeof(ConfigCartridge), nameof(ConfigCartridge.OnMainTick))]
 	private static class ConfigCartridgeMainTickPatch {
 		/// <summary>
-		/// Returns <c>false</c> to suppress the vanilla tick on Stationpedia cartridges.
+		/// Returns <c>false</c> to suppress the vanilla tick on custom cloned cartridges.
 		/// </summary>
 		[HarmonyPrefix]
 		private static bool Prefix(ConfigCartridge __instance) {
-			return !StationpediaCartridgeBehaviour.TryGet(__instance, out _);
+			return !StationpediaCartridgeBehaviour.TryGet(__instance, out _)
+				&& !MedicalCartridgePrefabBuilder.IsMedicalCartridge(__instance);
 		}
 	}
 
 	/// <summary>
-	/// Skips <see cref="ConfigCartridge.OnScreenUpdate"/> for Stationpedia cartridges.
+	/// Skips <see cref="ConfigCartridge.OnScreenUpdate"/> for custom cloned cartridges.
 	/// </summary>
 	[HarmonyPatch(typeof(ConfigCartridge), nameof(ConfigCartridge.OnScreenUpdate))]
 	private static class ConfigCartridgeScreenUpdatePatch {
 		/// <summary>
-		/// Returns <c>false</c> to suppress the vanilla screen update on Stationpedia cartridges.
+		/// Returns <c>false</c> to suppress the vanilla screen update on custom cloned cartridges.
 		/// </summary>
 		[HarmonyPrefix]
 		private static bool Prefix(ConfigCartridge __instance) {
-			return !StationpediaCartridgeBehaviour.TryGet(__instance, out _);
+			if (StationpediaCartridgeBehaviour.TryGet(__instance, out _)) {
+				return false;
+			}
+			if (MedicalCartridgePrefabBuilder.IsMedicalCartridge(__instance)) {
+				if (!GameManager.IsBatchMode
+					&& GameManager.IsMainThread
+					&& __instance != null
+					&& __instance.Tablet != null
+					&& !CartridgeScreenHost.TryGet(__instance, out _)) {
+					CartridgeScreenHost.EnsureAttached(__instance);
+				}
+				return false;
+			}
+			return true;
 		}
 	}
 
 	/// <summary>
-	/// Overrides the secondary name shown in tablet UI for Stationpedia cartridges.
+	/// Overrides the secondary name shown in tablet UI for custom cloned cartridges.
 	/// </summary>
 	[HarmonyPatch(typeof(Cartridge), nameof(Cartridge.GetSecondaryNameText))]
 	private static class CartridgeSecondaryNamePatch {
 		/// <summary>
-		/// Sets the secondary label to <c>Stationpedia</c> for Stationpedia cartridges.
+		/// Sets the secondary label for Stationpedia and Medical cartridges.
 		/// </summary>
 		[HarmonyPostfix]
 		private static void Postfix(Cartridge __instance, ref string __result) {
 			if (StationpediaCartridgeBehaviour.TryGet(__instance, out _)) {
 				__result = "Stationpedia";
+			} else if (MedicalCartridgePrefabBuilder.IsMedicalCartridge(__instance)) {
+				__result = "Medical";
 			}
 		}
 	}
@@ -118,13 +137,16 @@ internal static class CartridgePatches {
 		/// </summary>
 		[HarmonyPrefix]
 		private static bool Prefix(Cartridge __instance, Vector2 scrollDelta) {
-			if (!StationpediaCartridgeBehaviour.TryGet(__instance, out StationpediaCartridgeBehaviour behaviour)) {
-				return true;
+			if (StationpediaCartridgeBehaviour.TryGet(__instance, out StationpediaCartridgeBehaviour behaviour)) {
+				if (scrollDelta != Vector2.zero) {
+					behaviour.HandleScroll(scrollDelta);
+				}
+				return false;
 			}
-			if (scrollDelta != Vector2.zero) {
-				behaviour.HandleScroll(scrollDelta);
+			if (CartridgeScreenHost.TryGet(__instance, out CartridgeScreenHost host) && host.HandleScroll(scrollDelta)) {
+				return false;
 			}
-			return false;
+			return true;
 		}
 	}
 
@@ -140,7 +162,9 @@ internal static class CartridgePatches {
 		private static void Postfix(Cartridge __instance) {
 			if (StationpediaCartridgeBehaviour.TryGet(__instance, out StationpediaCartridgeBehaviour behaviour)) {
 				behaviour.OnInsertedInTablet();
+				return;
 			}
+			CartridgeScreenHost.EnsureAttached(__instance);
 		}
 	}
 
@@ -156,6 +180,34 @@ internal static class CartridgePatches {
 		private static void Postfix(Cartridge __instance) {
 			if (StationpediaCartridgeBehaviour.TryGet(__instance, out StationpediaCartridgeBehaviour behaviour)) {
 				behaviour.OnRemovedFromTablet();
+				return;
+			}
+			CartridgeScreenHost.NotifyRemoved(__instance);
+		}
+	}
+
+	/// <summary>
+	/// Ensures utility cartridge overlays attach and refresh when <see cref="Cartridge.OnScreenUpdate"/> runs.
+	/// </summary>
+	[HarmonyPatch(typeof(Cartridge), nameof(Cartridge.OnScreenUpdate))]
+	private static class CartridgeScreenUpdatePatch {
+		/// <summary>Marks an attached utility cartridge host dirty, or attaches one on the main thread.</summary>
+		[HarmonyPostfix]
+		private static void Postfix(Cartridge __instance) {
+			if (GameManager.IsBatchMode || ReferenceEquals(__instance, null)) {
+				return;
+			}
+			if (!GameManager.IsMainThread) {
+				CartridgeScreenHost.NotifyDirty(__instance);
+				return;
+			}
+			if (__instance == null || StationpediaCartridgeBehaviour.TryGet(__instance, out _)) {
+				return;
+			}
+			if (CartridgeScreenHost.TryGet(__instance, out CartridgeScreenHost host)) {
+				host.MarkDirty();
+			} else if (__instance.Tablet != null) {
+				CartridgeScreenHost.EnsureAttached(__instance);
 			}
 		}
 	}

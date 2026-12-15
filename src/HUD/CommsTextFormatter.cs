@@ -79,4 +79,22 @@ internal static class CommsTextFormatter {
 		string senderHex = isLocal ? "#FFAE36CC" : "#FFB63EFF";
 		return $"<b><color={senderHex}><noparse>{cleanSender}</noparse></color></b>  <noparse>{cleanText}</noparse>";
 	}
+
+	/// <summary>
+	/// Formats the live inline chat compose buffer with a blinking insertion caret wrapped safely in <c>&lt;noparse&gt;</c>.
+	/// </summary>
+	public static string FormatComposeLine(string rawText, int caretPos, bool showCaret, bool visorStyle) {
+		string safe = StripNoParseCloseTags(rawText ?? string.Empty);
+		int clampedCaret = Math.Max(0, Math.Min(caretPos, safe.Length));
+		string before = safe.Substring(0, clampedCaret);
+		string after = safe.Substring(clampedCaret);
+
+		if (visorStyle) {
+			string cursor = showCaret ? "<color=#FFB63EFF>▌</color>" : "<color=#FFB63E00>▌</color>";
+			return $"<b><color=#FFB63EE0>TX &gt;</color></b>  <noparse>{before}</noparse>{cursor}<noparse>{after}</noparse>";
+		}
+
+		string subCursor = showCaret ? "<color=#F6B46AFF>▌</color>" : "<color=#F6B46A00>▌</color>";
+		return $"<b><color=#F6B46AE8>SAY &gt;</color></b>  <noparse>{before}</noparse>{subCursor}<noparse>{after}</noparse>";
+	}
 }

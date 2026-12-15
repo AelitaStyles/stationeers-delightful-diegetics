@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
+using DelightfulDiegetics.HUD;
+using Stationeers.SensoryKit;
 using System;
 using System.Collections.Generic;
 using Assets.Scripts;
@@ -10,10 +12,9 @@ using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Clothing;
 using Assets.Scripts.Objects.Entities;
 using Assets.Scripts.UI;
-using DelightfulDiegetics.HUD;
-using DelightfulDiegetics.Sensory;
 using HarmonyLib;
 using Sound;
+using Stationeers.ModKit;
 using UnityEngine;
 
 namespace DelightfulDiegetics.Patches;
@@ -47,14 +48,18 @@ internal static class SuitAlertAudioPatches {
 	/// </summary>
 	private sealed class SuitVoiceFollower : MonoBehaviour {
 		public Transform Target;
+		public AudioSource Source;
 
 		/// <summary>
-		/// Tracks the speaking suit's world position each frame.
+		/// Tracks the speaking suit's world position while playback is active, then clears the reference.
 		/// </summary>
 		private void LateUpdate() {
-			if (Target != null) {
-				transform.position = Target.position;
+			if (Target == null) return;
+			if (Source != null && !Source.isPlaying) {
+				Target = null;
+				return;
 			}
+			transform.position = Target.position;
 		}
 	}
 
@@ -102,7 +107,7 @@ internal static class SuitAlertAudioPatches {
 		carriedByPlayer = false;
 
 		Human human = InventoryManager.ParentHuman;
-		if (human == null) return false;
+		if (!human.IsAlive()) return false;
 
 		Vector3 playerPos = human.Position;
 		var playerAtmos = human.WorldAtmosphere;
@@ -113,13 +118,13 @@ internal static class SuitAlertAudioPatches {
 		foreach (ISuit candidate in LiveSuits) {
 			if (candidate is UnityEngine.Object unitySuit && unitySuit == null) continue;
 			if (!PlayerStateHelper.IsSuitPowered(candidate) || ReferenceEquals(candidate, human.Suit)) continue;
-			if (candidate.AsThing is not DynamicThing suitThing || suitThing.BeingDestroyed) continue;
+			if (candidate.AsThing is not DynamicThing suitThing || !suitThing.IsAlive()) continue;
 
 			Thing rootParent = suitThing.RootParent;
 			bool onLocalPlayer = ReferenceEquals(rootParent, human);
 
-			// Ignore suits worn by remote players.
-			if (!onLocalPlayer && suitThing.ParentSlot?.Parent is Human) continue;
+			// Ignore suits worn or carried by remote players.
+			if (!onLocalPlayer && rootParent is Human) continue;
 
 			Thing anchorThing = rootParent != null ? rootParent : suitThing;
 			Transform anchor = anchorThing.ThingTransform;
@@ -130,7 +135,7 @@ internal static class SuitAlertAudioPatches {
 
 			if (!onLocalPlayer) {
 				var suitAtmos = suitThing.WorldAtmosphere;
-				if (playerAtmos != null && suitAtmos != null && !ReferenceEquals(playerAtmos, suitAtmos)) {
+				if (!ReferenceEquals(playerAtmos, suitAtmos)) {
 					continue;
 				}
 			}
@@ -147,62 +152,45 @@ internal static class SuitAlertAudioPatches {
 	}
 
 	/// <summary>
+	/// Evaluates <paramref name="predicate"/> across all environmental atmospheric <see cref="StatusUpdate"/> slots.
+	/// </summary>
+	private static bool TryMatchEnvironmentalUpdate(StatusUpdates mgr, Func<StatusUpdate, bool> predicate, bool criticalOnly = false) {
+		if (mgr == null) return false;
+		if (predicate(mgr.PressureLowCritical)
+			|| predicate(mgr.PressureHighCritical)
+			|| predicate(mgr.TemperatureLowCritical)
+			|| predicate(mgr.TemperatureHighCritical)
+			|| predicate(mgr.ToxinsCritical)
+			|| predicate(mgr.OxygenCritical)) {
+			return true;
+		}
+		if (criticalOnly) return false;
+		return predicate(mgr.PressureLowWarning)
+			|| predicate(mgr.PressureHighWarning)
+			|| predicate(mgr.TemperatureLowWarning)
+			|| predicate(mgr.TemperatureHighWarning)
+			|| predicate(mgr.ToxinsWarning)
+			|| predicate(mgr.OxygenWarning);
+	}
+
+	/// <summary>
 	/// Returns <c>true</c> if <paramref name="update"/> is an environmental atmospheric hazard alert
 	/// rather than a player biometric or worn-gear alert.
 	/// </summary>
-	private static bool IsEnvironmentalStatusUpdate(StatusUpdate update) {
-		StatusUpdates mgr = StatusUpdates.Instance;
-		if (mgr == null || update == null) return false;
-
-		return ReferenceEquals(update, mgr.PressureLowWarning)
-			|| ReferenceEquals(update, mgr.PressureLowCritical)
-			|| ReferenceEquals(update, mgr.PressureHighWarning)
-			|| ReferenceEquals(update, mgr.PressureHighCritical)
-			|| ReferenceEquals(update, mgr.TemperatureLowWarning)
-			|| ReferenceEquals(update, mgr.TemperatureLowCritical)
-			|| ReferenceEquals(update, mgr.TemperatureHighWarning)
-			|| ReferenceEquals(update, mgr.TemperatureHighCritical)
-			|| ReferenceEquals(update, mgr.ToxinsWarning)
-			|| ReferenceEquals(update, mgr.ToxinsCritical)
-			|| ReferenceEquals(update, mgr.OxygenWarning)
-			|| ReferenceEquals(update, mgr.OxygenCritical);
-	}
+	private static bool IsEnvironmentalStatusUpdate(StatusUpdate update) =>
+		update != null && TryMatchEnvironmentalUpdate(StatusUpdates.Instance, u => ReferenceEquals(update, u));
 
 	/// <summary>
 	/// Returns <c>true</c> if <paramref name="clip"/> belongs to an environmental atmospheric hazard alert.
 	/// </summary>
-	private static bool IsEnvironmentalAlertClip(AudioClip clip) {
-		StatusUpdates mgr = StatusUpdates.Instance;
-		if (mgr == null || clip == null) return false;
-
-		return ReferenceEquals(clip, mgr.PressureLowWarning?.AudioAlert)
-			|| ReferenceEquals(clip, mgr.PressureLowCritical?.AudioAlert)
-			|| ReferenceEquals(clip, mgr.PressureHighWarning?.AudioAlert)
-			|| ReferenceEquals(clip, mgr.PressureHighCritical?.AudioAlert)
-			|| ReferenceEquals(clip, mgr.TemperatureLowWarning?.AudioAlert)
-			|| ReferenceEquals(clip, mgr.TemperatureLowCritical?.AudioAlert)
-			|| ReferenceEquals(clip, mgr.TemperatureHighWarning?.AudioAlert)
-			|| ReferenceEquals(clip, mgr.TemperatureHighCritical?.AudioAlert)
-			|| ReferenceEquals(clip, mgr.ToxinsWarning?.AudioAlert)
-			|| ReferenceEquals(clip, mgr.ToxinsCritical?.AudioAlert)
-			|| ReferenceEquals(clip, mgr.OxygenWarning?.AudioAlert)
-			|| ReferenceEquals(clip, mgr.OxygenCritical?.AudioAlert);
-	}
+	private static bool IsEnvironmentalAlertClip(AudioClip clip) =>
+		clip != null && TryMatchEnvironmentalUpdate(StatusUpdates.Instance, u => u != null && ReferenceEquals(clip, u.AudioAlert));
 
 	/// <summary>
 	/// Returns <c>true</c> if any environmental critical <see cref="StatusUpdate"/> is currently flashing.
 	/// </summary>
-	private static bool HasActiveEnvironmentalCritical() {
-		StatusUpdates mgr = StatusUpdates.Instance;
-		if (mgr == null) return false;
-
-		return mgr.PressureLowCritical?._lastFlashState == true
-			|| mgr.PressureHighCritical?._lastFlashState == true
-			|| mgr.TemperatureLowCritical?._lastFlashState == true
-			|| mgr.TemperatureHighCritical?._lastFlashState == true
-			|| mgr.ToxinsCritical?._lastFlashState == true
-			|| mgr.OxygenCritical?._lastFlashState == true;
-	}
+	private static bool HasActiveEnvironmentalCritical() =>
+		TryMatchEnvironmentalUpdate(StatusUpdates.Instance, u => u != null && u._lastFlashState, criticalOnly: true);
 
 	/// <summary>
 	/// Returns a persistent 3D spatialised <see cref="AudioSource"/> positioned at <paramref name="suitTransform"/>
@@ -219,6 +207,7 @@ internal static class SuitAlertAudioPatches {
 			_unwornVoiceSource.maxDistance = 22f;
 			_unwornVoiceSource.dopplerLevel = 0f;
 			_unwornVoiceFollower = _unwornVoiceHost.AddComponent<SuitVoiceFollower>();
+			_unwornVoiceFollower.Source = _unwornVoiceSource;
 		}
 
 		if (template2DSource != null) {
@@ -236,17 +225,31 @@ internal static class SuitAlertAudioPatches {
 	/// <summary>
 	/// Registers live <see cref="SuitBase"/> instances so unworn powered suits can emit environmental alerts.
 	/// </summary>
+	private static void RegisterLiveSuit(ISuit suit) {
+		if (!GameManager.IsBatchMode && suit?.AsThing is Thing thing && thing != null && !thing.IsCursor && thing.gameObject.scene.IsValid()) {
+			LiveSuits.Add(suit);
+		}
+	}
+
+	/// <summary>
+	/// Deregisters a destroyed suit from the live suit registry.
+	/// </summary>
+	private static void UnregisterLiveSuit(ISuit suit) {
+		if (suit != null) {
+			LiveSuits.Remove(suit);
+		}
+	}
+
+	/// <summary>
+	/// Registers live <see cref="SuitBase"/> instances on spawn.
+	/// </summary>
 	[HarmonyPatch(typeof(SuitBase), nameof(SuitBase.Awake))]
 	private static class SuitBaseAwakePatch {
 		/// <summary>
 		/// Adds the spawned suit to the live suit registry.
 		/// </summary>
 		[HarmonyPostfix]
-		private static void Postfix(SuitBase __instance) {
-			if (!GameManager.IsBatchMode && __instance != null && !__instance.IsCursor) {
-				LiveSuits.Add(__instance);
-			}
-		}
+		private static void Postfix(SuitBase __instance) => RegisterLiveSuit(__instance);
 	}
 
 	/// <summary>
@@ -258,11 +261,7 @@ internal static class SuitAlertAudioPatches {
 		/// Removes the destroyed suit from the live suit registry.
 		/// </summary>
 		[HarmonyPrefix]
-		private static void Prefix(SuitBase __instance) {
-			if (__instance != null) {
-				LiveSuits.Remove(__instance);
-			}
-		}
+		private static void Prefix(SuitBase __instance) => UnregisterLiveSuit(__instance);
 	}
 
 	/// <summary>
@@ -274,11 +273,7 @@ internal static class SuitAlertAudioPatches {
 		/// Adds the spawned suit to the live suit registry.
 		/// </summary>
 		[HarmonyPostfix]
-		private static void Postfix(Suit __instance) {
-			if (!GameManager.IsBatchMode && __instance != null && !__instance.IsCursor) {
-				LiveSuits.Add(__instance);
-			}
-		}
+		private static void Postfix(Suit __instance) => RegisterLiveSuit(__instance);
 	}
 
 	/// <summary>
@@ -290,11 +285,7 @@ internal static class SuitAlertAudioPatches {
 		/// Removes the destroyed suit from the live suit registry.
 		/// </summary>
 		[HarmonyPrefix]
-		private static void Prefix(Suit __instance) {
-			if (__instance != null) {
-				LiveSuits.Remove(__instance);
-			}
-		}
+		private static void Prefix(Suit __instance) => UnregisterLiveSuit(__instance);
 	}
 
 	/// <summary>

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using Assets.Scripts.Networking;
+using DelightfulDiegetics.Boards;
 using DelightfulDiegetics.Networking.Messages;
 using LaunchPadBooster;
 using LaunchPadBooster.Networking;
@@ -14,35 +15,35 @@ namespace DelightfulDiegetics.Networking;
 /// </summary>
 internal static class DiegeticsNetwork {
 	/// <summary>
-	/// Configures required networking, Major.Minor version validation, and custom network messages
-	/// on the booster mod instance.
+	/// Configures required networking, Major.Minor version validation, join-prefix config sync,
+	/// and custom network messages on the booster mod instance.
 	/// </summary>
 	public static void Register(Mod mod) {
 		mod.Networking.Required = true;
-		mod.Networking.VersionValidator = new MajorMinorVersionValidator(DelightfulDiegeticsPlugin.PluginVersion);
+		mod.Networking.VersionValidator = VersionValidators.SameMinor(mod);
+		mod.Networking.JoinPrefixSerializer = new DiegeticsJoinPrefixSerializer();
 		mod.Networking.RegisterMessage<CartridgeInspectMessage>();
-		mod.Networking.RegisterMessage<SensoryAudioMessage>();
+		mod.Networking.RegisterMessage<AirlockPresetMessage>();
 	}
 
 	/// <summary>
-	/// Broadcasts an external sensory audio cue for <paramref name="entityId"/> to multiplayer peers.
+	/// Syncs server-authoritative gameplay settings (such as <see cref="DiegeticsConfig.SafeAirlockCancel"/>)
+	/// to joining multiplayer clients.
 	/// </summary>
-	public static void SendSensoryAudio(long entityId, SensoryCueKind cueKind, byte variant, float pitch, float volume) {
-		if (entityId <= 0 || cueKind == SensoryCueKind.None) return;
-		if (!NetworkManager.IsClient && !NetworkManager.IsServer) return;
+	private sealed class DiegeticsJoinPrefixSerializer : IJoinPrefixSerializer {
+		/// <inheritdoc />
+	public void SerializeJoinPrefix(RocketBinaryWriter writer) {
+			writer.WriteBoolean(DiegeticsConfig.SafeAirlockCancel?.Value ?? true);
+			AirlockCrewPresets.SerializeJoinSnapshot(writer);
+		}
 
-		SensoryAudioMessage msg = new() {
-			EntityId = entityId,
-			CueKind = cueKind,
-			Variant = variant,
-			PitchByte = SensoryAudioMessage.EncodePitch(pitch),
-			VolumeByte = SensoryAudioMessage.EncodeVolume(volume)
-		};
-
-		if (NetworkManager.IsServer) {
-			msg.SendAll(-1);
-		} else {
-			msg.SendToHost();
+		/// <inheritdoc />
+	public void DeserializeJoinPrefix(RocketBinaryReader reader) {
+			bool safeAirlockCancel = reader.ReadBoolean();
+			if (NetworkManager.IsClient) {
+				DiegeticsConfig.SetServerSafeAirlockCancelOverride(safeAirlockCancel);
+			}
+			AirlockCrewPresets.DeserializeJoinSnapshot(reader);
 		}
 	}
 
@@ -58,10 +59,20 @@ internal static class DiegeticsNetwork {
 			IsInspecting = isInspecting
 		};
 
-		if (NetworkManager.IsServer) {
-			msg.SendAll(-1);
-		} else {
-			msg.SendToHost();
-		}
+		msg.SendToPeers();
+	}
+
+	/// <summary>
+	/// Broadcasts an Airlock circuitboard's <see cref="AirlockCrewPreset"/> selection to multiplayer peers.
+	/// </summary>
+	public static void SendAirlockPreset(long boardId, AirlockCrewPreset preset) {
+		if (boardId <= 0) return;
+		if (!NetworkManager.IsClient && !NetworkManager.IsServer) return;
+
+		AirlockPresetMessage msg = new() {
+			BoardId = boardId,
+			Preset = (byte)preset
+		};
+		msg.SendToPeers();
 	}
 }

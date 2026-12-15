@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
+using DelightfulDiegetics.Compat;
 using System;
 using System.Collections.Generic;
 using System.Text;
 using Assets.Scripts.Atmospherics;
 using Assets.Scripts.UI;
-using DelightfulDiegetics.Compat;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
@@ -19,13 +19,17 @@ namespace DelightfulDiegetics.Cartridges;
 /// Stationpedia Ascended operational details, recipes, combustion reactions, category links,
 /// and expandable device metadata) into a tablet scroll container.
 /// </summary>
-internal sealed class StationpediaPageRenderer {
+internal sealed partial class StationpediaPageRenderer {
 	private static readonly Color HeroBacklightColor = UiTheme.WithAlpha(UiTheme.Rgb(165, 175, 190), 0.18f);
 
 	private readonly RectTransform _bodyContent;
 	private readonly Dictionary<string, RectTransform> _tocAnchors;
 	private readonly Action<string> _onOpenPage;
 	private readonly Action<string> _onScrollToAnchor;
+	private bool _isWide;
+	private bool _isTall;
+
+	private int GridColumns => _isWide ? 3 : 2;
 
 	/// <summary>
 	/// Initialises a page renderer targeting <paramref name="bodyContent"/>.
@@ -40,6 +44,12 @@ internal sealed class StationpediaPageRenderer {
 		_tocAnchors = tocAnchors;
 		_onOpenPage = onOpenPage;
 		_onScrollToAnchor = onScrollToAnchor;
+	}
+
+	/// <summary>Updates layout flags for wide (2x1) and tall (1x2) console screens.</summary>
+	public void SetViewportMetrics(bool isWide, bool isTall) {
+		_isWide = isWide;
+		_isTall = isTall;
 	}
 
 	/// <summary>
@@ -79,13 +89,13 @@ internal sealed class StationpediaPageRenderer {
 
 		if (extractedLinks.Count > 0) {
 			Transform linkBody = ScreenBuilder.CreateCollapsibleSection(_bodyContent, _bodyContent, "REFERENCED PAGES", defaultExpanded: false);
-			StationpediaUiWidgets.AddLinkChips(linkBody, extractedLinks, _onOpenPage);
+			StationpediaUiWidgets.AddLinkChips(linkBody, extractedLinks, _onOpenPage, columns: GridColumns);
 		}
 
 		RenderMetadataAndPropertiesGrid(page, ascended);
 
 		if (PhaseChangeChartWidget.SupportsGas(page.GasType)) {
-			PhaseChangeChartWidget.Create(_bodyContent, page.GasType);
+			PhaseChangeChartWidget.Create(_bodyContent, page.GasType, isWide: _isWide, isTall: _isTall);
 		}
 
 		if (ascended != null && ascended.GenerateToc && ascended.OperationalDetails.Count > 0) {
@@ -126,10 +136,26 @@ internal sealed class StationpediaPageRenderer {
 	}
 
 	/// <summary>
-	/// Renders the centred icon and bold page title at the top of the detail view.
+	/// Renders the icon and bold page title at the top of the detail view
+	/// (compact horizontal header on wide 2x1 consoles, centred stack otherwise).
 	/// </summary>
 	private void RenderCentredHeroHeader(StationpediaPage page, string title) {
 		Sprite icon = StationpediaDataAdapter.ResolvePageIcon(page);
+		if (_isWide) {
+			GameObject heroRow = ScreenBuilder.CreateRow(_bodyContent, "WideHeroRow", height: icon != null ? 54f : 30f, spacing: 12f);
+			if (icon != null) {
+				CreateHeroIconStage(heroRow.transform, icon, stageWidth: 56f, stageHeight: 54f, iconSize: 46f);
+			}
+			TextMeshProUGUI wideTitle = UiPrimitives.CreateLabel(heroRow.transform, title, 20f, ScreenTheme.TextPrimary, FontStyles.Bold);
+			wideTitle.alignment = TextAlignmentOptions.MidlineLeft;
+			wideTitle.enableWordWrapping = true;
+			wideTitle.raycastTarget = false;
+			LayoutElement wideLe = wideTitle.gameObject.AddComponent<LayoutElement>();
+			wideLe.flexibleWidth = 1f;
+			wideLe.preferredHeight = icon != null ? 54f : 30f;
+			return;
+		}
+
 		if (icon != null) {
 			GameObject iconRow = ScreenBuilder.CreateRow(_bodyContent, "HeroIconRow", height: 66f, spacing: 0f);
 			HorizontalLayoutGroup hlg = iconRow.GetComponent<HorizontalLayoutGroup>();
@@ -137,30 +163,7 @@ internal sealed class StationpediaPageRenderer {
 			hlg.childControlWidth = false;
 			hlg.childForceExpandWidth = false;
 
-			GameObject stageGo = UiPrimitives.CreateChild(iconRow.transform, "HeroIconStage", typeof(RectTransform), typeof(LayoutElement));
-			UiPrimitives.SetFixedSize(stageGo.GetComponent<LayoutElement>(), 78f, 66f);
-
-			GameObject glowGo = UiPrimitives.CreateChild(stageGo.transform, "HeroBacklight", typeof(RectTransform), typeof(Image));
-			RectTransform glowRt = glowGo.GetComponent<RectTransform>();
-			glowRt.anchorMin = new Vector2(0.5f, 0.5f);
-			glowRt.anchorMax = new Vector2(0.5f, 0.5f);
-			glowRt.pivot = new Vector2(0.5f, 0.5f);
-			glowRt.sizeDelta = new Vector2(78f, 78f);
-			Image glowImg = glowGo.GetComponent<Image>();
-			glowImg.sprite = ScreenAssets.RadialGlow;
-			glowImg.color = HeroBacklightColor;
-			glowImg.raycastTarget = false;
-
-			GameObject iconGo = UiPrimitives.CreateChild(stageGo.transform, "HeroIcon", typeof(RectTransform), typeof(Image));
-			RectTransform iconRt = iconGo.GetComponent<RectTransform>();
-			iconRt.anchorMin = new Vector2(0.5f, 0.5f);
-			iconRt.anchorMax = new Vector2(0.5f, 0.5f);
-			iconRt.pivot = new Vector2(0.5f, 0.5f);
-			iconRt.sizeDelta = new Vector2(54f, 54f);
-			Image img = iconGo.GetComponent<Image>();
-			img.sprite = icon;
-			img.preserveAspect = true;
-			img.raycastTarget = false;
+			CreateHeroIconStage(iconRow.transform, icon, stageWidth: 78f, stageHeight: 66f, iconSize: 54f);
 		}
 
 		TextMeshProUGUI titleTxt = UiPrimitives.CreateLabel(_bodyContent, title, 17f, ScreenTheme.TextPrimary, FontStyles.Bold);
@@ -171,6 +174,34 @@ internal sealed class StationpediaPageRenderer {
 		le.flexibleWidth = 1f;
 
 		ScreenBuilder.CreateSpacer(_bodyContent, 4f);
+	}
+
+	/// <summary>Creates a framed square stage displaying an article's hero item icon.</summary>
+	private static void CreateHeroIconStage(Transform parent, Sprite icon, float stageWidth, float stageHeight, float iconSize) {
+		GameObject stageGo = UiPrimitives.CreateChild(parent, "HeroIconStage", typeof(RectTransform), typeof(LayoutElement));
+		UiPrimitives.SetFixedSize(stageGo.GetComponent<LayoutElement>(), stageWidth, stageHeight);
+
+		GameObject glowGo = UiPrimitives.CreateChild(stageGo.transform, "HeroBacklight", typeof(RectTransform), typeof(Image));
+		RectTransform glowRt = glowGo.GetComponent<RectTransform>();
+		glowRt.anchorMin = new Vector2(0.5f, 0.5f);
+		glowRt.anchorMax = new Vector2(0.5f, 0.5f);
+		glowRt.pivot = new Vector2(0.5f, 0.5f);
+		glowRt.sizeDelta = new Vector2(stageWidth, stageWidth);
+		Image glowImg = glowGo.GetComponent<Image>();
+		glowImg.sprite = ScreenAssets.RadialGlow;
+		glowImg.color = HeroBacklightColor;
+		glowImg.raycastTarget = false;
+
+		GameObject iconGo = UiPrimitives.CreateChild(stageGo.transform, "HeroIcon", typeof(RectTransform), typeof(Image));
+		RectTransform iconRt = iconGo.GetComponent<RectTransform>();
+		iconRt.anchorMin = new Vector2(0.5f, 0.5f);
+		iconRt.anchorMax = new Vector2(0.5f, 0.5f);
+		iconRt.pivot = new Vector2(0.5f, 0.5f);
+		iconRt.sizeDelta = new Vector2(iconSize, iconSize);
+		Image img = iconGo.GetComponent<Image>();
+		img.sprite = icon;
+		img.preserveAspect = true;
+		img.raycastTarget = false;
 	}
 
 	/// <summary>
@@ -227,14 +258,16 @@ internal sealed class StationpediaPageRenderer {
 			padding: new RectOffset(0, 0, 2, 4)
 		);
 
-		ScreenListBuilder.CreateTwoColumnGrid(
+		int maxInlineChars = _isWide ? 32 : 28;
+		ScreenListBuilder.CreateMultiColumnGrid(
 			propGroup.transform,
 			items,
+			columns: GridColumns,
 			"PropRow",
 			rowHeight: 20f,
 			spacing: 6f,
 			(row, item) => AddPropertyCell(row, item.label, item.value, ascended, item.propKey),
-			isWide: item => (item.label.Length + item.value.Length + 2) > 28
+			isWide: item => (item.label.Length + item.value.Length + 2) > maxInlineChars
 		);
 	}
 
@@ -287,20 +320,38 @@ internal sealed class StationpediaPageRenderer {
 	/// </summary>
 	private void RenderManufactureCardsSection(StationpediaPage page) {
 		if (page.HowToBuild == null || page.HowToBuild.Count == 0) return;
-		Transform body = ScreenBuilder.CreateCollapsibleSection(_bodyContent, _bodyContent, "HOW TO MANUFACTURE", defaultExpanded: true);
-
+		List<StationBuildCostInsert> valid = new(page.HowToBuild.Count);
 		for (int i = 0; i < page.HowToBuild.Count; i++) {
-			StationBuildCostInsert b = page.HowToBuild[i];
-			if (b == null) continue;
+			if (page.HowToBuild[i] != null) valid.Add(page.HowToBuild[i]);
+		}
+		if (valid.Count == 0) return;
+
+		Transform body = ScreenBuilder.CreateCollapsibleSection(_bodyContent, _bodyContent, "HOW TO MANUFACTURE", defaultExpanded: true);
+		bool pairColumns = _isWide && valid.Count >= 2;
+		Transform currentPair = null;
+
+		for (int i = 0; i < valid.Count; i++) {
+			StationBuildCostInsert b = valid[i];
+			Transform cardParent = body;
+			if (pairColumns) {
+				if ((i % 2) == 0) {
+					GameObject pairGo = UiPrimitives.CreateChild(body, $"RecipePair_{i}", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+					UiPrimitives.ConfigureHorizontalLayout(pairGo.GetComponent<HorizontalLayoutGroup>(), spacing: 8f);
+					pairGo.GetComponent<LayoutElement>().flexibleWidth = 1f;
+					currentPair = pairGo.transform;
+				}
+				cardParent = currentPair;
+			}
 
 			GameObject card = UiPrimitives.CreateChild(
-				body,
+				cardParent,
 				$"RecipeCard_{i}",
 				typeof(RectTransform),
 				typeof(Image),
 				typeof(HorizontalLayoutGroup),
 				typeof(LayoutElement)
 			);
+			card.GetComponent<LayoutElement>().flexibleWidth = 1f;
 			Image cardBg = UiPrimitives.ConfigureSlicedImage(
 				card.GetComponent<Image>(),
 				ScreenAssets.FlatFill,
@@ -353,6 +404,10 @@ internal sealed class StationpediaPageRenderer {
 				AddLinkedMutedText(textCol.transform, details, lineSpacing: 18f, paragraphSpacing: 22f, nonLinkClick);
 			}
 		}
+
+		if (pairColumns && (valid.Count % 2) == 1 && currentPair != null) {
+			ScreenListBuilder.CreateGridSpacer(currentPair);
+		}
 	}
 
 	/// <summary>
@@ -362,14 +417,31 @@ internal sealed class StationpediaPageRenderer {
 	/// </summary>
 	private void RenderBuildStatesSection(StationpediaPage page) {
 		if (page.BuildStates == null || page.BuildStates.Count == 0) return;
-		Transform body = ScreenBuilder.CreateCollapsibleSection(_bodyContent, _bodyContent, "BUILD STATES", defaultExpanded: true);
-
+		List<StationBuildCostInsert> valid = new(page.BuildStates.Count);
 		for (int i = 0; i < page.BuildStates.Count; i++) {
-			StationBuildCostInsert s = page.BuildStates[i];
-			if (s == null) continue;
+			if (page.BuildStates[i] != null) valid.Add(page.BuildStates[i]);
+		}
+		if (valid.Count == 0) return;
+
+		Transform body = ScreenBuilder.CreateCollapsibleSection(_bodyContent, _bodyContent, "BUILD STATES", defaultExpanded: true);
+		bool pairColumns = _isWide && valid.Count >= 2;
+		Transform currentPair = null;
+
+		for (int i = 0; i < valid.Count; i++) {
+			StationBuildCostInsert s = valid[i];
+			Transform cardParent = body;
+			if (pairColumns) {
+				if ((i % 2) == 0) {
+					GameObject pairGo = UiPrimitives.CreateChild(body, $"StatePair_{i}", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+					UiPrimitives.ConfigureHorizontalLayout(pairGo.GetComponent<HorizontalLayoutGroup>(), spacing: 8f);
+					pairGo.GetComponent<LayoutElement>().flexibleWidth = 1f;
+					currentPair = pairGo.transform;
+				}
+				cardParent = currentPair;
+			}
 
 			GameObject card = UiPrimitives.CreateChild(
-				body,
+				cardParent,
 				$"BuildStateCard_{i}",
 				typeof(RectTransform),
 				typeof(Image),
@@ -421,6 +493,10 @@ internal sealed class StationpediaPageRenderer {
 				ScreenDisplayBuilder.CreateWrappedText(textCol.transform, "Initial placement", ScreenTheme.TextMuted, fontSize: 12f);
 			}
 		}
+
+		if (pairColumns && (valid.Count % 2) == 1 && currentPair != null) {
+			ScreenListBuilder.CreateGridSpacer(currentPair);
+		}
 	}
 
 	/// <summary>
@@ -435,301 +511,6 @@ internal sealed class StationpediaPageRenderer {
 		}
 		if (trimmed.IndexOf("<link=", StringComparison.OrdinalIgnoreCase) >= 0) {
 			ScreenDisplayBuilder.AttachLinkHandler(txt, _onOpenPage, nonLinkClick);
-		}
-	}
-
-	/// <summary>
-	/// Renders a collapsible 2-column grid of gas, ore, or fermentation sources.
-	/// </summary>
-	private void RenderFoundInSection(string header, List<StationFoundInInsert> primary, List<StationFoundInInsert> secondary = null) {
-		List<StationFoundInInsert> combined = new();
-		if (primary != null) combined.AddRange(primary);
-		if (secondary != null) combined.AddRange(secondary);
-		if (combined.Count == 0) return;
-
-		Transform body = ScreenBuilder.CreateCollapsibleSection(_bodyContent, _bodyContent, header, defaultExpanded: true);
-		ScreenListBuilder.CreateTwoColumnGrid(body, combined, "FoundRow", rowHeight: 22f, spacing: 6f, AddFoundInCell);
-	}
-
-	/// <summary>
-	/// Renders a single source name and quantity cell inside a Found In grid row.
-	/// </summary>
-	private static void AddFoundInCell(Transform rowParent, StationFoundInInsert item) {
-		if (item == null) {
-			ScreenListBuilder.CreateGridSpacer(rowParent);
-			return;
-		}
-		string text = string.IsNullOrWhiteSpace(item.QuantityOfThing)
-			? item.NameOfThing ?? string.Empty
-			: $"{item.NameOfThing}  <color=#F2F4F7>{item.QuantityOfThing}</color>";
-		TextMeshProUGUI lbl = UiPrimitives.CreateLabel(rowParent, text, 12f, ScreenTheme.TextPrimary);
-		lbl.enableWordWrapping = false;
-		lbl.overflowMode = TextOverflowModes.Ellipsis;
-		lbl.raycastTarget = false;
-		LayoutElement le = lbl.gameObject.AddComponent<LayoutElement>();
-		le.minWidth = 0f;
-		le.preferredWidth = 0f;
-		le.flexibleWidth = 1f;
-		le.preferredHeight = 22f;
-	}
-
-	/// <summary>
-	/// Simulates and renders combustion reaction cards with auto-ignition and flame temperatures.
-	/// </summary>
-	private void RenderCombustionSection(StationpediaPage page) {
-		if (page.CombustionInserts == null || page.CombustionInserts.Count == 0) return;
-		Transform body = ScreenBuilder.CreateCollapsibleSection(_bodyContent, _bodyContent, "COMBUSTION", defaultExpanded: true);
-
-		for (int i = 0; i < page.CombustionInserts.Count; i++) {
-			StationCombustionInsert c = page.CombustionInserts[i];
-			if (c == null || !Combustion.TryGetResult(c.FuelType, c.OxidiserType, out CombustionResult res)) {
-				continue;
-			}
-
-			TemperatureKelvin fuelTemp = GetCombustionSampleTemp(c.FuelType);
-			TemperatureKelvin oxTemp = GetCombustionSampleTemp(c.OxidiserType);
-
-			Mole fuelMole = new(c.FuelType, res.FuelMoleCount, IdealGas.Energy(fuelTemp, Mole.SpecificHeat(c.FuelType), res.FuelMoleCount));
-			Mole oxMole = new(c.OxidiserType, res.OxidiserMoleCount, IdealGas.Energy(oxTemp, Mole.SpecificHeat(c.OxidiserType), res.OxidiserMoleCount));
-			GasMixture outMix = res.RunCombustion(fuelMole, oxMole, 1.0, out _, out _, out _);
-
-			List<string> outParts = new();
-			if (res.Outputs != null) {
-				for (int o = 0; o < res.Outputs.Length; o++) {
-					double outMols = res.Outputs[o].Quantity.ToDouble();
-					if (outMols > 0.001) {
-						outParts.Add($"<b>{outMols:0.#}x {FormatGasName(res.Outputs[o].GasType)}</b>");
-					}
-				}
-			}
-
-			double autoIgnC = (fuelMole.AutoIgnitionTemperature + oxMole.AutoIgnitionOffset - Chemistry.Temperature.ZeroDegrees).ToDouble();
-			double flameC = (outMix.Temperature - Chemistry.Temperature.ZeroDegrees).ToDouble();
-			string flameStr = flameC >= 1000.0 ? $"{flameC / 1000.0:0.00} k°C" : $"{flameC:0} °C";
-			string ignStr = $"{autoIgnC:0} °C";
-
-			GameObject card = UiPrimitives.CreateChild(
-				body,
-				$"CombustionCard_{i}",
-				typeof(RectTransform),
-				typeof(Image),
-				typeof(VerticalLayoutGroup),
-				typeof(LayoutElement)
-			);
-			UiPrimitives.ConfigureSlicedImage(card.GetComponent<Image>(), ScreenAssets.FlatFill, ScreenTheme.LcdBlack, raycastTarget: false);
-			UiPrimitives.ConfigureVerticalLayout(card.GetComponent<VerticalLayoutGroup>(), spacing: 6f, padding: new RectOffset(12, 12, 10, 10));
-
-			double fuelMols = res.FuelMoleCount.ToDouble();
-			double oxMols = res.OxidiserMoleCount.ToDouble();
-			string reaction = $"<b>{fuelMols:0.#}x {FormatGasName(c.FuelType)}</b> + <b>{oxMols:0.#}x {FormatGasName(c.OxidiserType)}</b>  ->  {string.Join(" + ", outParts)}";
-			string temps = $"<color=#9498A0>Auto Ignition:</color> <color=#FFA040>{ignStr}</color>    <color=#9498A0>Output:</color> <color=#FFA040>{flameStr}</color>";
-			TextMeshProUGUI reactionTxt = ScreenDisplayBuilder.CreateWrappedText(card.transform, reaction, ScreenTheme.TextPrimary, fontSize: 12f);
-			reactionTxt.lineSpacing = 22f;
-			ScreenDisplayBuilder.CreateWrappedText(card.transform, temps, ScreenTheme.TextMuted, fontSize: 12f);
-		}
-	}
-
-	/// <summary>
-	/// Returns the standard simulation temperature for a combustion reactant (boiling point for liquids, 20 °C for gases).
-	/// </summary>
-	private static TemperatureKelvin GetCombustionSampleTemp(Chemistry.GasType gasType) {
-		return Mole.MatterState(gasType) == AtmosphereHelper.MatterState.Liquid
-			? Mole.BoilingPoint(gasType)
-			: Chemistry.Temperature.TwentyDegrees;
-	}
-
-	/// <summary>
-	/// Inserts spaces into PascalCase <see cref="Chemistry.GasType"/> enum names (e.g. <c>CarbonDioxide</c> to <c>Carbon Dioxide</c>).
-	/// </summary>
-	private static string FormatGasName(Chemistry.GasType gasType) {
-		string raw = gasType.ToString();
-		StringBuilder sb = new(raw.Length + 4);
-		for (int i = 0; i < raw.Length; i++) {
-			char ch = raw[i];
-			if (i > 0 && char.IsUpper(ch) && !char.IsUpper(raw[i - 1])) {
-				sb.Append(' ');
-			}
-			sb.Append(ch);
-		}
-		return sb.ToString();
-	}
-
-	/// <summary>
-	/// Renders all vanilla custom category lists referenced by <see cref="StationpediaPage.PageCustomCategories"/>
-	/// (e.g. Ores, Ingots, Fabricators, Gases, Atmospherics, Electronics, Structures).
-	/// </summary>
-	private void RenderCustomCategoriesSection(StationpediaPage page) {
-		if (page.PageCustomCategories == null || page.PageCustomCategories.Count == 0 || Stationpedia.DataHandler == null) {
-			return;
-		}
-
-		for (int i = 0; i < page.PageCustomCategories.Count; i++) {
-			string customCat = page.PageCustomCategories[i];
-			if (string.IsNullOrWhiteSpace(customCat)) continue;
-			if (!Stationpedia.DataHandler._listDictionary.TryGetValue(customCat, out Dictionary<string, List<StationCategoryInsert>> groups) || groups == null) {
-				continue;
-			}
-
-			foreach (KeyValuePair<string, List<StationCategoryInsert>> kv in groups) {
-				if (kv.Value == null || kv.Value.Count == 0) continue;
-				string heading = string.IsNullOrWhiteSpace(kv.Key) ? customCat.ToUpperInvariant() : kv.Key.ToUpperInvariant();
-				RenderCategoryGridSection(heading, kv.Value, maxItems: int.MaxValue);
-			}
-		}
-	}
-
-	/// <summary>
-	/// Renders a collapsible 2-column grid of related item or kit link cards.
-	/// </summary>
-	private void RenderCategoryGridSection(string header, List<StationCategoryInsert> items, int maxItems = 30) {
-		if (items == null || items.Count == 0) return;
-		Transform body = ScreenBuilder.CreateCollapsibleSection(_bodyContent, _bodyContent, header, defaultExpanded: true);
-		ScreenListBuilder.CreateTwoColumnGrid(body, items, "GridRow", rowHeight: 30f, spacing: 5f, AddCategoryInsertCard, maxItems: maxItems);
-	}
-
-	/// <summary>
-	/// Renders a single clickable card for a <see cref="StationCategoryInsert"/> item.
-	/// </summary>
-	private void AddCategoryInsertCard(Transform rowParent, StationCategoryInsert item) {
-		if (item == null || string.IsNullOrWhiteSpace(item.NameOfThing)) {
-			ScreenListBuilder.CreateGridSpacer(rowParent);
-			return;
-		}
-		string targetKey = item.PageLink;
-		Action click = !string.IsNullOrWhiteSpace(targetKey) ? () => _onOpenPage(targetKey) : null;
-		ScreenListBuilder.CreateGridCard(rowParent, item.NameOfThing, item.InsertImage, click);
-	}
-
-	/// <summary>
-	/// Renders a collapsible table of contents linking to each top-level operational detail anchor.
-	/// </summary>
-	private void RenderToc(AscendedDeviceInfo ascended) {
-		Transform body = ScreenBuilder.CreateCollapsibleSection(
-			_bodyContent,
-			_bodyContent,
-			string.IsNullOrWhiteSpace(ascended.TocTitle) ? "CONTENTS" : ascended.TocTitle.ToUpperInvariant(),
-			defaultExpanded: false
-		);
-		for (int i = 0; i < ascended.OperationalDetails.Count; i++) {
-			AscendedOperationalDetail d = ascended.OperationalDetails[i];
-			if (string.IsNullOrWhiteSpace(d.Title)) continue;
-			string anchorKey = !string.IsNullOrWhiteSpace(d.TocId) ? d.TocId : d.Title;
-			Button btn = ScreenListBuilder.CreateItem(body, d.Title, ScreenAssets.ChevronRight, () => _onScrollToAnchor(anchorKey), height: 24f, iconColor: ScreenTheme.TextMuted);
-			TextMeshProUGUI lbl = btn.GetComponentInChildren<TextMeshProUGUI>();
-			if (lbl != null) lbl.fontSize = 12f;
-		}
-	}
-
-	/// <summary>
-	/// Recursively renders an <see cref="AscendedOperationalDetail"/> block and records its TOC anchor.
-	/// </summary>
-	private void RenderOperationalDetail(Transform parent, AscendedOperationalDetail detail, int depth) {
-		if (detail == null) return;
-
-		string title = string.IsNullOrWhiteSpace(detail.Title) ? "Details" : detail.Title;
-		string anchorKey = !string.IsNullOrWhiteSpace(detail.TocId) ? detail.TocId : title;
-
-		Transform bodyTransform;
-		if (detail.Collapsible) {
-			bool defaultExpanded = depth == 0;
-			var (paneRect, paneBody) = ScreenBuilder.CreateCollapsiblePane(
-				parent,
-				_bodyContent,
-				title,
-				defaultExpanded: defaultExpanded,
-				nested: depth > 0
-			);
-			_tocAnchors[anchorKey] = paneRect;
-			bodyTransform = paneBody;
-		} else {
-			ScreenBuilder.CreateSpacer(parent, 4f);
-			TextMeshProUGUI hdr = ScreenBuilder.CreateSectionHeader(parent, title.ToUpperInvariant(), ScreenTheme.TextPrimary);
-			_tocAnchors[anchorKey] = hdr.rectTransform;
-
-			GameObject bodyContainer = UiPrimitives.CreateChild(
-				parent,
-				"OpDetailBody",
-				typeof(RectTransform),
-				typeof(VerticalLayoutGroup),
-				typeof(LayoutElement)
-			);
-			UiPrimitives.ConfigureVerticalLayout(
-				bodyContainer.GetComponent<VerticalLayoutGroup>(),
-				spacing: 8f,
-				padding: new RectOffset(depth > 0 ? 12 : 4, 4, 6, 10)
-			);
-			bodyTransform = bodyContainer.transform;
-		}
-
-		List<(string key, string label)> links = new();
-		if (!string.IsNullOrWhiteSpace(detail.Description)) StationpediaUiWidgets.AddRichBlock(bodyTransform, detail.Description, links, _onOpenPage);
-		if (!string.IsNullOrWhiteSpace(detail.ImageFile)) StationpediaUiWidgets.AddEmbeddedImage(bodyTransform, detail.ImageFile);
-		for (int i = 0; i < detail.Items.Count; i++) StationpediaUiWidgets.AddRichBlock(bodyTransform, $"- {detail.Items[i]}", links, _onOpenPage);
-		for (int i = 0; i < detail.Steps.Count; i++) StationpediaUiWidgets.AddRichBlock(bodyTransform, $"{i + 1}. {detail.Steps[i]}", links, _onOpenPage);
-		if (detail.Table.Count > 0) ScreenDisplayBuilder.CreateTable(bodyTransform, detail.Table);
-		if (links.Count > 0) StationpediaUiWidgets.AddLinkChips(bodyTransform, links, _onOpenPage);
-
-		for (int i = 0; i < detail.Children.Count; i++) {
-			RenderOperationalDetail(bodyTransform, detail.Children[i], depth + 1);
-		}
-	}
-
-	/// <summary>
-	/// Renders the collapsible inventory slots section with optional Ascended slot descriptions.
-	/// </summary>
-	private void RenderSlotsSection(StationpediaPage page, AscendedDeviceInfo ascended) {
-		if (page.SlotInserts == null || page.SlotInserts.Count == 0) return;
-		Transform body = ScreenBuilder.CreateCollapsibleSection(_bodyContent, _bodyContent, "SLOTS", defaultExpanded: true);
-		for (int i = 0; i < page.SlotInserts.Count; i++) {
-			StationSlotsInsert slot = page.SlotInserts[i];
-			if (slot == null) continue;
-			string label = $"{slot.SlotIndex}: {slot.SlotName}";
-			string detail = StationpediaAscendedCompat.ResolveFieldDetail(ascended, AscendedFieldKind.Slot, slot.SlotName)
-				?? StationpediaAscendedCompat.ResolveFieldDetail(ascended, AscendedFieldKind.Slot, slot.SlotType);
-			ScreenDisplayBuilder.CreateExpandableMetricRow(body, _bodyContent, label, slot.SlotType ?? string.Empty, detail);
-		}
-	}
-
-	/// <summary>
-	/// Renders a collapsible logic variables, modes, or connections section with optional Ascended details.
-	/// </summary>
-	private void RenderLogicSection(string header, List<StationLogicInsert> items, AscendedDeviceInfo ascended, AscendedFieldKind kind) {
-		if (items == null || items.Count == 0) return;
-		Transform body = ScreenBuilder.CreateCollapsibleSection(_bodyContent, _bodyContent, header, defaultExpanded: true);
-		for (int i = 0; i < items.Count; i++) {
-			StationLogicInsert item = items[i];
-			if (item == null || string.IsNullOrWhiteSpace(item.LogicName)) continue;
-			string detail = StationpediaAscendedCompat.ResolveFieldDetail(ascended, kind, item.LogicName);
-			ScreenDisplayBuilder.CreateExpandableMetricRow(body, _bodyContent, item.LogicName, item.LogicAccessTypes ?? string.Empty, detail);
-		}
-	}
-
-	/// <summary>
-	/// Renders the collapsible device memory and instruction opcodes section.
-	/// </summary>
-	private void RenderInstructionsSection(StationpediaPage page, AscendedDeviceInfo ascended) {
-		if (page.LogicInstructions == null || page.LogicInstructions.Count == 0) return;
-		Transform body = ScreenBuilder.CreateCollapsibleSection(_bodyContent, _bodyContent, "MEMORY / INSTRUCTIONS", defaultExpanded: false);
-		for (int i = 0; i < page.LogicInstructions.Count; i++) {
-			StationInstruction inst = page.LogicInstructions[i];
-			if (inst == null || string.IsNullOrWhiteSpace(inst.Text)) continue;
-			string detail = StationpediaAscendedCompat.ResolveFieldDetail(ascended, AscendedFieldKind.Memory, inst.Text)
-				?? inst.Info;
-			ScreenDisplayBuilder.CreateExpandableMetricRow(body, _bodyContent, inst.Text, inst.Index ?? string.Empty, detail);
-		}
-	}
-
-	/// <summary>
-	/// Renders the collapsible structure versions and tiers section.
-	/// </summary>
-	private void RenderVersionsSection(StationpediaPage page, AscendedDeviceInfo ascended) {
-		if (page.StructVersionInsert == null || page.StructVersionInsert.Count == 0) return;
-		Transform body = ScreenBuilder.CreateCollapsibleSection(_bodyContent, _bodyContent, "VERSIONS / TIERS", defaultExpanded: false);
-		for (int i = 0; i < page.StructVersionInsert.Count; i++) {
-			StationStructureVersionInsert ver = page.StructVersionInsert[i];
-			if (ver == null || string.IsNullOrWhiteSpace(ver.StructureVersion)) continue;
-			string detail = StationpediaAscendedCompat.ResolveFieldDetail(ascended, AscendedFieldKind.Version, ver.StructureVersion);
-			ScreenDisplayBuilder.CreateExpandableMetricRow(body, _bodyContent, ver.StructureVersion, ver.BuildTimeMultiplier ?? string.Empty, detail);
 		}
 	}
 }

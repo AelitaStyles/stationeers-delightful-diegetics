@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
-using System;
 using DelightfulDiegetics.HUD;
+using System;
 using Xunit;
 
 namespace DelightfulDiegetics.Tests;
@@ -57,5 +57,17 @@ public sealed class CommsTextFormatterTests {
 
 		Assert.Contains("<color=#FFAE36CC><noparse>COMMS</noparse></color>", blank);
 		Assert.Contains("<color=#FFAE36CC><noparse>COMMS</noparse></color>", tagOnly);
+	}
+
+	[Fact]
+	public void FormatComposeLine_ClampsCaretAndSanitisesNoParseBreakouts() {
+		string visor = CommsTextFormatter.FormatComposeLine("Hi </noparse>there", caretPos: 3, showCaret: true, visorStyle: true);
+		Assert.Contains("TX &gt;", visor);
+		Assert.Contains("<noparse>Hi </noparse><color=#FFB63EFF>▌</color><noparse>there</noparse>", visor);
+		Assert.DoesNotContain("</noparse>there", visor, StringComparison.OrdinalIgnoreCase);
+
+		string subHidden = CommsTextFormatter.FormatComposeLine("hello", caretPos: 99, showCaret: false, visorStyle: false);
+		Assert.Contains("SAY &gt;", subHidden);
+		Assert.Contains("<noparse>hello</noparse><color=#F6B46A00>▌</color><noparse></noparse>", subHidden);
 	}
 }

@@ -12,10 +12,19 @@ using Stationeers.PrefabKit;
 namespace DelightfulDiegetics.Patches;
 
 /// <summary>
-/// Registers craftable prefabs (<c>CartridgeStationpedia</c> and <c>ItemSensorProcessingUnitBiometrics</c>),
+/// Registers craftable prefabs (<c>CartridgeStationpedia</c>, <c>CartridgeMedical</c>,
+/// <c>CircuitboardStationpedia</c>, and <c>ItemSensorProcessingUnitBiometrics</c>),
 /// syncs their thumbnails, and injects Electronics Printer recipes.
 /// </summary>
 internal static class PrefabPatches {
+	/// <summary>Registers all custom prefabs added by Delightful Diegetics if not yet registered.</summary>
+	private static void EnsureAllPrefabsRegistered() {
+		CartridgePrefabBuilder.EnsureRegistered();
+		MedicalCartridgePrefabBuilder.EnsureRegistered();
+		StationpediaCircuitboardPrefabBuilder.EnsureRegistered();
+		BiometricsSensorPrefabBuilder.EnsureRegistered();
+	}
+
 	/// <summary>
 	/// Ensures custom prefabs are registered before fabricator UI population and syncs thumbnails afterwards.
 	/// </summary>
@@ -25,10 +34,7 @@ internal static class PrefabPatches {
 		/// Registers custom prefabs before <see cref="InputPrefabs.PopulateList"/> runs.
 		/// </summary>
 		[HarmonyPrefix]
-		private static void Prefix() {
-			CartridgePrefabBuilder.EnsureRegistered();
-			BiometricsSensorPrefabBuilder.EnsureRegistered();
-		}
+		private static void Prefix() => EnsureAllPrefabsRegistered();
 
 		/// <summary>
 		/// Copies generated 3D thumbnails onto the new <see cref="PrefabReference"/> entries.
@@ -36,6 +42,8 @@ internal static class PrefabPatches {
 		[HarmonyPostfix]
 		private static void Postfix() {
 			CartridgePrefabBuilder.SyncThumbnail();
+			MedicalCartridgePrefabBuilder.SyncThumbnail();
+			StationpediaCircuitboardPrefabBuilder.SyncThumbnail();
 			BiometricsSensorPrefabBuilder.SyncThumbnail();
 		}
 	}
@@ -49,14 +57,12 @@ internal static class PrefabPatches {
 		/// Registers custom prefabs so Stationpedia generates pages for them.
 		/// </summary>
 		[HarmonyPrefix]
-		private static void Prefix() {
-			CartridgePrefabBuilder.EnsureRegistered();
-			BiometricsSensorPrefabBuilder.EnsureRegistered();
-		}
+		private static void Prefix() => EnsureAllPrefabsRegistered();
 	}
 
 	/// <summary>
-	/// Injects Tier 1 Electronics Printer recipes for <c>CartridgeStationpedia</c> and
+	/// Injects Tier 1 Electronics Printer recipes for <c>CartridgeStationpedia</c>,
+	/// <c>CartridgeMedical</c>, <c>CircuitboardStationpedia</c>, and
 	/// <c>ItemSensorProcessingUnitBiometrics</c>.
 	/// </summary>
 	[HarmonyPatch(typeof(DynamicThingRecipeComparable), nameof(DynamicThingRecipeComparable.GenerateRecipieList))]
@@ -66,14 +72,28 @@ internal static class PrefabPatches {
 		/// </summary>
 		[HarmonyPrefix]
 		private static void Prefix(DynamicThingRecipeComparable __instance) {
-			CartridgePrefabBuilder.EnsureRegistered();
-			BiometricsSensorPrefabBuilder.EnsureRegistered();
+			EnsureAllPrefabsRegistered();
 
 			if (__instance != ElectronicsPrinter.RecipeComparable) {
 				return;
 			}
 
 			PrefabRecipeHelper.InjectRecipe(__instance, CartridgePrefabBuilder.StationpediaCartridgeName, new Recipe {
+				Iron = 1,
+				Copper = 1,
+				Time = 5f,
+				Energy = 100f
+			});
+
+			PrefabRecipeHelper.InjectRecipe(__instance, MedicalCartridgePrefabBuilder.PrefabName, new Recipe {
+				Iron = 1,
+				Copper = 1,
+				Gold = 1,
+				Time = 5f,
+				Energy = 100f
+			});
+
+			PrefabRecipeHelper.InjectRecipe(__instance, StationpediaCircuitboardPrefabBuilder.PrefabName, new Recipe {
 				Iron = 1,
 				Copper = 1,
 				Time = 5f,

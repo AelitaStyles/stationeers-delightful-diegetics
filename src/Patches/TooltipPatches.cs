@@ -5,6 +5,7 @@ using Assets.Scripts;
 using Assets.Scripts.UI;
 using DelightfulDiegetics.HUD;
 using HarmonyLib;
+using UnityEngine;
 
 namespace DelightfulDiegetics.Patches;
 
@@ -40,6 +41,32 @@ internal static class TooltipPatches {
 		private static void Postfix(Tooltip __instance) {
 			if (GameManager.IsBatchMode) return;
 			DiegeticHudController.OnTooltipUpdated(__instance);
+		}
+	}
+
+	/// <summary>
+	/// Prefixes <see cref="Tooltip.UpdateOpacity"/> so applying opacity settings while the tooltip
+	/// is hidden (such as during world load) does not leave an empty tooltip background box on screen.
+	/// </summary>
+	[HarmonyPatch(typeof(Tooltip), nameof(Tooltip.UpdateOpacity))]
+	private static class UpdateOpacityPatch {
+		/// <summary>
+		/// Suppresses opaque alpha writes to <see cref="Tooltip.TooltipBackground"/> while hidden.
+		/// </summary>
+		[HarmonyPrefix]
+		private static bool Prefix(Tooltip __instance) {
+			if (GameManager.IsBatchMode || __instance == null) return true;
+
+			bool visible = (__instance.UiComponentRenderer == null || __instance.UiComponentRenderer.IsVisible)
+				&& (__instance.FullToolTipPanel == null || __instance.FullToolTipPanel.IsVisible);
+			if (visible) return true;
+
+			if (__instance.TooltipBackground != null && __instance.TooltipBackground.color.a > 0.001f) {
+				Color col = __instance.TooltipBackground.color;
+				col.a = 0f;
+				__instance.TooltipBackground.color = col;
+			}
+			return false;
 		}
 	}
 }

@@ -4,9 +4,11 @@
 using Assets.Scripts;
 using Assets.Scripts.Networking;
 using Assets.Scripts.Objects;
+using Assets.Scripts.Objects.Electrical;
 using Assets.Scripts.Objects.Entities;
 using Assets.Scripts.Objects.Items;
 using DelightfulDiegetics.Cartridges;
+using DelightfulDiegetics.Tools;
 using LaunchPadBooster.Networking;
 using Stationeers.ModKit;
 
@@ -14,10 +16,13 @@ namespace DelightfulDiegetics.Networking.Messages;
 
 /// <summary>
 /// Edge-triggered network message (9 bytes) notifying peers when a player raises or lowers
-/// a Tablet holding <c>CartridgeStationpedia</c>.
+/// a held Tablet cartridge, Labeller, or Laptop for inspect zoom.
 /// </summary>
 public sealed class CartridgeInspectMessage : INetworkMessage {
+	/// <summary>Reference ID of the inspected <see cref="Cartridge"/>, <see cref="Labeller"/>, or <see cref="Laptop"/>.</summary>
 	public long CartridgeId;
+
+	/// <summary>Whether the holding player is currently inspecting the item.</summary>
 	public bool IsInspecting;
 
 	/// <summary>
@@ -44,26 +49,56 @@ public sealed class CartridgeInspectMessage : INetworkMessage {
 			return;
 		}
 
-		Cartridge cartridge = Thing.Find<Cartridge>(CartridgeId);
-		if (!cartridge.IsAlive() || !StationpediaCartridgeBehaviour.TryGet(cartridge, out StationpediaCartridgeBehaviour behaviour)) {
+		Thing target = Thing.Find(CartridgeId);
+		if (!target.IsAlive()) {
 			return;
 		}
 
-		if (NetworkManager.IsServer) {
-			Human senderHuman = Client.Find(hostId)?.RegisteredHuman;
-			Tablet tablet = cartridge.Tablet;
-			if (!senderHuman.IsAlive() || !tablet.IsAlive() || tablet.RootParentHuman != senderHuman) {
-				return;
-			}
-			if (IsInspecting && (tablet.ParentSlot == null || !tablet.ParentSlot.IsHandSlot)) {
-				return;
-			}
+		DynamicThing heldItem = target switch {
+			Cartridge cartridge => cartridge.Tablet,
+			Labeller labeller => labeller,
+			Laptop laptop => laptop,
+			_ => null
+		};
+		if (heldItem == null || !ValidateHeldBySender(heldItem, hostId, IsInspecting)) {
+			return;
 		}
 
-		behaviour.SetRemoteInspecting(IsInspecting);
+		if (!GameManager.IsBatchMode) {
+			ApplyRemoteInspectState(target, IsInspecting);
+		}
 
 		if (NetworkManager.IsServer) {
 			this.SendAll(hostId);
+		}
+	}
+
+	/// <summary>Verifies on the server that <paramref name="heldItem"/> belongs to the sending client (and is in hand when inspecting).</summary>
+	private static bool ValidateHeldBySender(DynamicThing heldItem, long hostId, bool isInspecting) {
+		if (!NetworkManager.IsServer) {
+			return true;
+		}
+		Human senderHuman = Client.Find(hostId)?.RegisteredHuman;
+		if (!senderHuman.IsAlive() || !heldItem.IsAlive() || heldItem.RootParentHuman != senderHuman) {
+			return false;
+		}
+		return !isInspecting || (heldItem.ParentSlot != null && heldItem.ParentSlot.IsHandSlot);
+	}
+
+	/// <summary>Routes the replicated inspect-pose state to the target cartridge, labeller, or laptop controller.</summary>
+	private static void ApplyRemoteInspectState(Thing target, bool isInspecting) {
+		if (target is Cartridge cartridge) {
+			if (StationpediaCartridgeBehaviour.TryGet(cartridge, out StationpediaCartridgeBehaviour stationpedia)) {
+				stationpedia.SetRemoteInspecting(isInspecting);
+			} else if (CartridgeScreenHost.TryGet(cartridge, out CartridgeScreenHost host)) {
+				host.SetRemoteInspecting(isInspecting);
+			} else {
+				CartridgeScreenHost.EnsureAttached(cartridge)?.SetRemoteInspecting(isInspecting);
+			}
+		} else if (target is Labeller labeller) {
+			LabellerScreenController.EnsureAttached(labeller)?.SetRemoteInspecting(isInspecting);
+		} else if (target is Laptop laptop) {
+			LaptopInspectController.EnsureAttached(laptop)?.SetRemoteInspecting(isInspecting);
 		}
 	}
 }

@@ -41,6 +41,12 @@ internal static class BiometricsSensorPrefabBuilder {
 			return;
 		}
 
+		PrefabLocalization.RegisterThing(
+			PrefabHash,
+			DisplayName,
+			"Projects personal biometrics, exterior atmosphere, and compass onto Sensor Lenses."
+		);
+
 		PrefabCloneHelper.CloneAndRegister<SensorProcessingUnit>(
 			SourcePrefabName,
 			PrefabName,

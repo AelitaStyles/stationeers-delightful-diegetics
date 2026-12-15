@@ -108,6 +108,15 @@ internal sealed partial class DiegeticHudController {
 	}
 
 	/// <summary>
+	/// Returns <c>true</c> when the hover tooltip should render with centred subtle styling.
+	/// </summary>
+	internal static bool ShouldEnableSubtleTooltip(bool isTutorial) {
+		bool hideMetaHints = DiegeticsConfig.ShouldHideMetaHints && !isTutorial;
+		bool hideHover = (DiegeticsConfig.ShouldHideHoverTooltip && !isTutorial) || Tools.LabellerScreenController.IsAnyEditing;
+		return hideMetaHints && !hideHover;
+	}
+
+	/// <summary>
 	/// Immediately applies subtle crosshair tooltip styling and centring right after
 	/// <see cref="Tooltip"/> updates its layout, preventing a one-frame jump on first appearance.
 	/// </summary>
@@ -116,8 +125,7 @@ internal sealed partial class DiegeticHudController {
 		if (!ReferenceEquals(_instance._tooltipRef, tooltip)) return;
 
 		bool isTutorial = GameManager.IsTutorial || GameManager.IsNewTutorial;
-		bool hideMetaHints = DiegeticsConfig.ShouldHideMetaHints && !isTutorial;
-		_instance.UpdateCrosshairTooltip(enableSubtle: hideMetaHints && !DiegeticsConfig.ShouldHideHoverTooltip);
+		_instance.UpdateCrosshairTooltip(enableSubtle: ShouldEnableSubtleTooltip(isTutorial));
 	}
 
 	/// <summary>
@@ -154,7 +162,17 @@ internal sealed partial class DiegeticHudController {
 		// disabling GameObjects; never touch alpha on hidden renderers or ghost bars stay on screen.
 		bool panelVisible = (_tooltipRef.UiComponentRenderer == null || _tooltipRef.UiComponentRenderer.IsVisible)
 			&& (_tooltipRef.FullToolTipPanel == null || _tooltipRef.FullToolTipPanel.IsVisible);
-		if (!panelVisible) return;
+		if (!panelVisible) {
+			if (_tooltipRef.TooltipBackground != null && _tooltipRef.TooltipBackground.color.a > 0.001f) {
+				_tooltipRef.UiComponentRenderer?.RefreshVisible(forceRefresh: true);
+				if (_tooltipRef.TooltipBackground.color.a > 0.001f) {
+					Color col = _tooltipRef.TooltipBackground.color;
+					col.a = 0f;
+					_tooltipRef.TooltipBackground.color = col;
+				}
+			}
+			return;
+		}
 
 		bool amber = HelmetVisorHudController.IsOpticalHudActive;
 		Color bgCol = amber ? UiTheme.Rgb(28, 16, 4, 0.42f) : UiTheme.Rgb(16, 18, 22, 0.45f);
@@ -217,7 +235,7 @@ internal sealed partial class DiegeticHudController {
 		for (int i = 0; i < _tooltipBgGraphics.Count; i++) {
 			GraphicColorRecord rec = _tooltipBgGraphics[i];
 			if (rec.Graphic == null) continue;
-			float a = rec.Graphic.color.a > 0.001f ? 1f : 0f;
+			float a = rec.Graphic.color.a > 0.001f ? rec.OriginalColor.a : 0f;
 			rec.Graphic.color = new Color(rec.OriginalColor.r, rec.OriginalColor.g, rec.OriginalColor.b, a);
 		}
 		for (int i = 0; i < _tooltipTextGraphics.Count; i++) {
@@ -226,12 +244,16 @@ internal sealed partial class DiegeticHudController {
 			if (rec.Text != null) {
 				rec.Text.alignment = rec.OriginalTextAlignment;
 			}
-			float a = rec.Graphic.color.a > 0.001f ? 1f : 0f;
+			float a = rec.Graphic.color.a > 0.001f ? rec.OriginalColor.a : 0f;
 			rec.Graphic.color = new Color(rec.OriginalColor.r, rec.OriginalColor.g, rec.OriginalColor.b, a);
 		}
 		if (_tooltipRef != null) {
 			_tooltipRef.UiComponentRenderer?.RefreshVisible(forceRefresh: true);
-			_tooltipRef.UpdateOpacity();
+			bool panelVisible = (_tooltipRef.UiComponentRenderer == null || _tooltipRef.UiComponentRenderer.IsVisible)
+				&& (_tooltipRef.FullToolTipPanel == null || _tooltipRef.FullToolTipPanel.IsVisible);
+			if (panelVisible) {
+				_tooltipRef.UpdateOpacity();
+			}
 		}
 	}
 

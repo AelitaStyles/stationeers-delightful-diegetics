@@ -3,6 +3,9 @@
 
 using System;
 using BepInEx.Configuration;
+using DelightfulDiegetics.Boards;
+using DelightfulDiegetics.Cartridges;
+using DelightfulDiegetics.Tools;
 using Stationeers.UiKit;
 
 namespace DelightfulDiegetics;
@@ -24,32 +27,6 @@ public enum HudPreset {
 	Immersive,
 
 	/// <summary>Use individual per-group toggles under the [HUD.Custom] config section.</summary>
-	Custom
-}
-
-/// <summary>
-/// Built-in presets for progressive sensory health and damage feedback.
-/// </summary>
-public enum SensoryPreset {
-	/// <summary>Disable all progressive sensory audio and visual health cues.</summary>
-	Off,
-
-	/// <summary>Full progressive symptoms with tinnitus, camera motion, and radiation flashes disabled at gentler visual intensity.</summary>
-	Accessible,
-
-	/// <summary>Balanced progressive audio and realistic visual symptoms (tinnitus opt-in / off by default).</summary>
-	Standard,
-
-	/// <summary>All progressive audio and visual cues enabled at full fidelity, including tinnitus, tremor, flinch, and radiation flashes.</summary>
-	FullImmersion,
-
-	/// <summary>Progressive biological and Droid audio cues only; no visual overlays.</summary>
-	AudioOnly,
-
-	/// <summary>Realistic visual symptom overlays only; no added sensory audio.</summary>
-	VisualOnly,
-
-	/// <summary>Use individual toggles and sliders under the [Sensory.Custom] config section.</summary>
 	Custom
 }
 
@@ -76,6 +53,24 @@ internal static class DiegeticsConfig {
 	public static ConfigEntry<bool> ContextualHud { get; private set; }
 
 	/// <summary>
+	/// When <c>true</c>, briefly hefts the occupied first-person hand into view with stereo-panned
+	/// item foley when attempting to pick up an item while the active hand is already full.
+	/// </summary>
+	public static ConfigEntry<bool> ActiveHandReminder { get; private set; }
+
+	/// <summary>
+	/// When <c>true</c>, pressing the Chat key types directly inside the 3D Visor <c>COMMS</c> panel
+	/// (or unhelmeted subtitle bar) instead of opening a centred modal window.
+	/// </summary>
+	public static ConfigEntry<bool> InlineChatInput { get; private set; }
+
+	/// <summary>
+	/// When <c>true</c>, suppresses the bottom-left ImGui console chat popup while keeping chat messages
+	/// logged in the <c>F3</c> console scrollback.
+	/// </summary>
+	public static ConfigEntry<bool> HideVanillaConsoleChat { get; private set; }
+
+	/// <summary>
 	/// Seconds of inactivity (after releasing Alt and closing inventory windows) before Contextual HUD fades out.
 	/// </summary>
 	public static ConfigEntry<float> ContextualHudFadeDelay { get; private set; }
@@ -100,6 +95,9 @@ internal static class DiegeticsConfig {
 	/// <summary>Custom preset: hide the 2D hover info tooltip box while keeping the 3D selection outline.</summary>
 	public static ConfigEntry<bool> CustomHideHoverTooltip { get; private set; }
 
+	/// <summary>Custom preset: hide redundant telemetry tooltips on Cable and Pipe Analysers (device LCD stays active).</summary>
+	public static ConfigEntry<bool> CustomHideAnalyserTooltips { get; private set; }
+
 	/// <summary>Custom preset: enable the 3D helmet visor and biometrics sensor optical HUD.</summary>
 	public static ConfigEntry<bool> CustomEnableVisorHud { get; private set; }
 
@@ -113,6 +111,15 @@ internal static class DiegeticsConfig {
 	public static ConfigEntry<bool> InlineScreenInputs { get; private set; }
 
 	/// <summary>
+	/// Font size in virtual pixels for the diegetic IC10 code editor across all computers and laptops.
+	/// </summary>
+	public static ConfigEntry<int> Ic10EditorFontSize { get; private set; }
+
+	/// <summary>Returns the configured IC10 editor font size, clamped to <c>11..20</c>.</summary>
+	public static int GetIc10EditorFontSize() =>
+		Ic10EditorFontSize != null ? Math.Max(11, Math.Min(20, Ic10EditorFontSize.Value)) : 14;
+
+	/// <summary>
 	/// When <c>true</c>, routes vanilla <c>InputWindow</c>, <c>ConfirmationPanel</c>, and <c>PromptPanel</c>
 	/// popups through Stationeers UIKit modals.
 	/// </summary>
@@ -124,136 +131,73 @@ internal static class DiegeticsConfig {
 	public static ConfigEntry<bool> BlockVanillaStationpedia { get; private set; }
 
 	/// <summary>
-	/// Active progressive sensory health/damage feedback preset (independent of HUD preset).
+	/// When <c>true</c>, replaces the 2D printer recipe search popup with a diegetic WorldSpace screen
+	/// mounted on each survival printer's built-in monitor (with idle standby and live printing views).
 	/// </summary>
-	public static ConfigEntry<SensoryPreset> ActiveSensoryPreset { get; private set; }
-
-	/// <summary>Master volume multiplier for sensory health/damage audio cues (0.0 to 1.0).</summary>
-	public static ConfigEntry<float> SensoryAudioVolume { get; private set; }
-
-	/// <summary>Master intensity multiplier for realistic visual health/damage overlays (0.0 to 1.0).</summary>
-	public static ConfigEntry<float> SensoryVisualIntensity { get; private set; }
-
-	/// <summary>Custom preset: enable progressive sensory audio cues.</summary>
-	public static ConfigEntry<bool> CustomSensoryAudio { get; private set; }
-
-	/// <summary>Custom preset: enable realistic visual health/damage overlays.</summary>
-	public static ConfigEntry<bool> CustomSensoryVisuals { get; private set; }
-
-	/// <summary>Custom preset / accessibility: enable high-frequency concussion tinnitus on severe stun spikes.</summary>
-	public static ConfigEntry<bool> CustomSensoryTinnitus { get; private set; }
-
-	/// <summary>Custom preset / motion comfort: enable subtle impact flinch and hypothermia micro-tremor.</summary>
-	public static ConfigEntry<bool> CustomSensoryMotionEffects { get; private set; }
-
-	/// <summary>Custom preset / photosensitivity: enable CMOS radiation sparkles and cosmic-ray phosphene flashes.</summary>
-	public static ConfigEntry<bool> CustomSensoryRadiationFlashes { get; private set; }
-
-	/// <summary>Whether progressive sensory audio cues are currently active.</summary>
-	public static bool EffectiveSensoryAudio {
-		get {
-			SensoryPreset preset = ActiveSensoryPreset?.Value ?? SensoryPreset.Standard;
-			if (preset == SensoryPreset.Custom) return CustomSensoryAudio?.Value ?? true;
-			GetPresetSensoryFlags(preset, out bool audio, out _, out _, out _, out _);
-			return audio;
-		}
-	}
-
-	/// <summary>Whether realistic sensory visual overlays are currently active.</summary>
-	public static bool EffectiveSensoryVisuals {
-		get {
-			SensoryPreset preset = ActiveSensoryPreset?.Value ?? SensoryPreset.Standard;
-			if (preset == SensoryPreset.Custom) return CustomSensoryVisuals?.Value ?? true;
-			GetPresetSensoryFlags(preset, out _, out bool visuals, out _, out _, out _);
-			return visuals;
-		}
-	}
-
-	/// <summary>Whether concussion tinnitus audio is active (opt-in: FullImmersion or Custom only).</summary>
-	public static bool EffectiveSensoryTinnitus {
-		get {
-			if (!EffectiveSensoryAudio) return false;
-			SensoryPreset preset = ActiveSensoryPreset?.Value ?? SensoryPreset.Standard;
-			if (preset == SensoryPreset.Custom) return CustomSensoryTinnitus?.Value ?? false;
-			GetPresetSensoryFlags(preset, out _, out _, out bool tinnitus, out _, out _);
-			return tinnitus;
-		}
-	}
-
-	/// <summary>Whether camera impact flinch and hypothermia micro-tremor are active.</summary>
-	public static bool EffectiveSensoryMotionEffects {
-		get {
-			if (!EffectiveSensoryVisuals) return false;
-			SensoryPreset preset = ActiveSensoryPreset?.Value ?? SensoryPreset.Standard;
-			if (preset == SensoryPreset.Custom) return CustomSensoryMotionEffects?.Value ?? true;
-			GetPresetSensoryFlags(preset, out _, out _, out _, out bool motion, out _);
-			return motion;
-		}
-	}
-
-	/// <summary>Whether radiation CMOS sparkles and retinal phosphene flashes are active.</summary>
-	public static bool EffectiveSensoryRadiationFlashes {
-		get {
-			if (!EffectiveSensoryVisuals) return false;
-			SensoryPreset preset = ActiveSensoryPreset?.Value ?? SensoryPreset.Standard;
-			if (preset == SensoryPreset.Custom) return CustomSensoryRadiationFlashes?.Value ?? true;
-			GetPresetSensoryFlags(preset, out _, out _, out _, out _, out bool flashes);
-			return flashes;
-		}
-	}
-
-	/// <summary>Effective sensory audio volume multiplier (0.0 to 1.0).</summary>
-	public static float EffectiveSensoryAudioVolume {
-		get {
-			if (!EffectiveSensoryAudio) return 0f;
-			float userVol = SensoryAudioVolume != null ? UnityEngine.Mathf.Clamp01(SensoryAudioVolume.Value) : 0.85f;
-			return ActiveSensoryPreset?.Value == SensoryPreset.Accessible ? userVol * 0.85f : userVol;
-		}
-	}
-
-	/// <summary>Effective sensory visual intensity multiplier (0.0 to 1.0).</summary>
-	public static float EffectiveSensoryVisualIntensity {
-		get {
-			if (!EffectiveSensoryVisuals) return 0f;
-			float userInt = SensoryVisualIntensity != null ? UnityEngine.Mathf.Clamp01(SensoryVisualIntensity.Value) : 0.85f;
-			return ActiveSensoryPreset?.Value switch {
-				SensoryPreset.Accessible => userInt * 0.65f,
-				SensoryPreset.FullImmersion => UnityEngine.Mathf.Clamp01(userInt * 1.15f),
-				_ => userInt
-			};
-		}
-	}
+	public static ConfigEntry<bool> DiegeticFabricatorBrowser { get; private set; }
 
 	/// <summary>
-	/// Resolves the canonical feature flags for a named <see cref="SensoryPreset"/>.
+	/// When <c>true</c>, upgrades supported vanilla console circuitboards and motherboards to UIKit screens.
 	/// </summary>
-	public static void GetPresetSensoryFlags(
-		SensoryPreset preset,
-		out bool audio,
-		out bool visuals,
-		out bool tinnitus,
-		out bool motion,
-		out bool flashes
-	) {
-		audio = preset is not (SensoryPreset.Off or SensoryPreset.VisualOnly);
-		visuals = preset is not (SensoryPreset.Off or SensoryPreset.AudioOnly);
-		tinnitus = preset == SensoryPreset.FullImmersion;
-		motion = preset is SensoryPreset.Standard or SensoryPreset.FullImmersion or SensoryPreset.VisualOnly;
-		flashes = preset is SensoryPreset.Standard or SensoryPreset.FullImmersion or SensoryPreset.VisualOnly;
-	}
+	public static ConfigEntry<bool> DiegeticConsoleScreens { get; private set; }
+
+	/// <summary>Whether diegetic UIKit console screens are enabled.</summary>
+	public static bool IsDiegeticConsoleScreensEnabled => DiegeticConsoleScreens?.Value ?? true;
 
 	/// <summary>
-	/// Synchronises the <c>[Sensory.Custom]</c> entries to match a named preset so switching
-	/// to <see cref="SensoryPreset.Custom"/> later starts from that preset's values.
+	/// When <c>true</c>, plays a brief industrial BIOS boot animation when a display powers on from cold.
 	/// </summary>
-	public static void SyncCustomSensoryFromPreset(SensoryPreset preset) {
-		if (preset == SensoryPreset.Custom) return;
-		GetPresetSensoryFlags(preset, out bool audio, out bool visuals, out bool tinnitus, out bool motion, out bool flashes);
-		if (CustomSensoryAudio != null) CustomSensoryAudio.Value = audio;
-		if (CustomSensoryVisuals != null) CustomSensoryVisuals.Value = visuals;
-		if (CustomSensoryTinnitus != null) CustomSensoryTinnitus.Value = tinnitus;
-		if (CustomSensoryMotionEffects != null) CustomSensoryMotionEffects.Value = motion;
-		if (CustomSensoryRadiationFlashes != null) CustomSensoryRadiationFlashes.Value = flashes;
+	public static ConfigEntry<bool> ScreenBootAnimation { get; private set; }
+
+	/// <summary>Whether the industrial power-on BIOS boot animation is enabled for displays.</summary>
+	public static bool IsScreenBootAnimationEnabled => ScreenBootAnimation?.Value ?? true;
+
+	/// <summary>
+	/// When <c>true</c>, airlock Cancel safely returns to the interior side and adds an Emergency Override
+	/// button to immediately open the destination door. When <c>false</c>, uses vanilla cancel behaviour.
+	/// </summary>
+	public static ConfigEntry<bool> SafeAirlockCancel { get; private set; }
+
+	private static bool? _serverSafeAirlockCancelOverride;
+
+	/// <summary>Whether safe interior-default airlock cancel and emergency override are enabled
+	/// (respects host authority when connected as a multiplayer client).</summary>
+	public static bool IsSafeAirlockCancelEnabled => _serverSafeAirlockCancelOverride ?? (SafeAirlockCancel?.Value ?? true);
+
+	/// <summary>
+	/// When <c>true</c>, mounts a monochrome green LCD text box on the handheld Labeller and
+	/// raises it into view with arm IK when renaming or setting values.
+	/// </summary>
+	public static ConfigEntry<bool> DiegeticLabellerScreen { get; private set; }
+
+	/// <summary>Whether the diegetic handheld Labeller LCD and zoom are enabled.</summary>
+	public static bool IsDiegeticLabellerScreenEnabled => DiegeticLabellerScreen?.Value ?? true;
+
+	/// <summary>
+	/// When <c>true</c>, upgrades supported vanilla utility Tablet Cartridges to UIKit screens
+	/// with Alt-to-inspect zoom.
+	/// </summary>
+	public static ConfigEntry<bool> DiegeticCartridgeScreens { get; private set; }
+
+	/// <summary>Whether diegetic UIKit utility Tablet Cartridge screens are enabled.</summary>
+	public static bool IsDiegeticCartridgeScreensEnabled => DiegeticCartridgeScreens?.Value ?? true;
+
+	/// <summary>
+	/// When <c>true</c>, mounts read-only monochrome green LCD screens on Cable and Pipe Analysers.
+	/// </summary>
+	public static ConfigEntry<bool> DiegeticAnalyserScreens { get; private set; }
+
+	/// <summary>Whether diegetic Cable and Pipe Analyser monochrome LCD screens are enabled.</summary>
+	public static bool IsDiegeticAnalyserScreensEnabled => DiegeticAnalyserScreens?.Value ?? true;
+
+	/// <summary>Applies the host's <see cref="SafeAirlockCancel"/> setting on multiplayer clients.</summary>
+	public static void SetServerSafeAirlockCancelOverride(bool value) {
+		_serverSafeAirlockCancelOverride = value;
+	}
+
+	/// <summary>Clears any multiplayer host config overrides on world teardown.</summary>
+	public static void ClearServerOverrides() {
+		_serverSafeAirlockCancelOverride = null;
 	}
 
 	/// <summary>Whether the character portrait should be hidden under the active preset.</summary>
@@ -288,6 +232,17 @@ internal static class DiegeticsConfig {
 	public static bool ShouldHideHoverTooltip => ActiveHudPreset?.Value == HudPreset.Custom
 		&& (CustomHideHoverTooltip?.Value ?? false);
 
+	/// <summary>
+	/// Whether redundant Cable and Pipe Analyser telemetry tooltips should be suppressed.
+	/// Always <c>false</c> if <see cref="DiegeticAnalyserScreens"/> is disabled.
+	/// </summary>
+	public static bool ShouldHideAnalyserTooltips => IsDiegeticAnalyserScreensEnabled
+		&& ActiveHudPreset?.Value switch {
+			HudPreset.Immersive => true,
+			HudPreset.Custom => CustomHideAnalyserTooltips?.Value ?? false,
+			_ => false
+		};
+
 	/// <summary>Whether the 3D helmet visor and biometrics optical HUD should be enabled.</summary>
 	public static bool ShouldShowVisorHud => ActiveHudPreset?.Value switch {
 		HudPreset.Immersive => true,
@@ -319,14 +274,14 @@ internal static class DiegeticsConfig {
 			"HUD",
 			"HudPreset",
 			HudPreset.Basic,
-			"HUD preset: None (vanilla), Basic (hide portrait and hints), Normal (+ vitals, world, compass), Immersive (visor HUD + suit-gated alerts), or Custom."
+			"None (vanilla), Basic (hide portrait and hints), Normal (+ vitals, world, compass), Immersive (visor HUD + suit-gated alerts), or Custom."
 		);
 
 		ContextualHud = config.Bind(
 			"HUD",
 			"ContextualHud",
 			false,
-			"Hide Hands and Clothing strips until Alt is held, hands are swapped, or a slot hotkey is pressed."
+			"Auto-hide Hands and Clothing strips until Alt, hand swap, or slot hotkey."
 		);
 
 		ContextualHudFadeDelay = config.Bind(
@@ -334,7 +289,7 @@ internal static class DiegeticsConfig {
 			"ContextualHudFadeDelay",
 			3.0f,
 			new ConfigDescription(
-				"Seconds before Contextual HUD fades out after releasing Alt.",
+				"Seconds before Contextual HUD fades after releasing Alt.",
 				new AcceptableValueRange<float>(0.5f, 15.0f)
 			)
 		);
@@ -354,6 +309,7 @@ internal static class DiegeticsConfig {
 		CustomHideVitalsAndWorld = config.Bind("HUD.Custom", "HideVitalsAndWorld", false, "Hide Vitals, World telemetry, Jetpack, and Compass/Speed (Custom preset).");
 		CustomHideSuitAlerts = config.Bind("HUD.Custom", "HideSuitAlerts", false, "Hide visual Suit Alert icons; voice audio stays on (Custom preset).");
 		CustomHideHoverTooltip = config.Bind("HUD.Custom", "HideHoverTooltip", false, "Hide 2D hover tooltip box; keeps 3D selection outline (Custom preset).");
+		CustomHideAnalyserTooltips = config.Bind("HUD.Custom", "HideAnalyserTooltips", false, "Hide Cable and Pipe Analyser telemetry tooltips when device LCDs are active (Custom preset).");
 		CustomEnableVisorHud = config.Bind("HUD.Custom", "EnableVisorHud", false, "Enable 3D helmet visor and biometrics HUD (Custom preset).");
 		CustomSuitAwareAlerts = config.Bind("HUD.Custom", "SuitAwareAlerts", false, "Require a powered suit for suit voice alerts and beeps (Custom preset).");
 
@@ -364,55 +320,105 @@ internal static class DiegeticsConfig {
 			"Type directly into Tablet and Console screens instead of opening popup modals."
 		);
 
+		Ic10EditorFontSize = config.Bind(
+			"Interface",
+			"Ic10EditorFontSize",
+			14,
+			new ConfigDescription(
+				"Text size for the in-world IC10 code editor.",
+				new AcceptableValueRange<int>(11, 20)
+			)
+		);
+
 		UseUiKitGameModals = config.Bind(
 			"Interface",
 			"UseUiKitGameModals",
 			true,
-			"Replace vanilla InputWindow, ConfirmationPanel, and PromptPanel with UIKit modals."
+			"Replace vanilla text input and confirmation popups with matching dialogues."
 		);
 
 		BlockVanillaStationpedia = config.Bind(
 			"Interface",
 			"BlockVanillaStationpedia",
 			false,
-			"Disable the F1 Stationpedia window outside tutorials (tablet-only)."
+			"Disable the F1 Stationpedia window outside tutorials (use tablet cartridge or console board)."
 		);
 
-		ActiveSensoryPreset = config.Bind(
-			"Sensory",
-			"SensoryPreset",
-			SensoryPreset.Standard,
-			"Health and damage feedback preset: Off, Accessible, Standard, FullImmersion, AudioOnly, VisualOnly, or Custom."
+		ActiveHandReminder = config.Bind(
+			"Interface",
+			"ActiveHandReminder",
+			true,
+			"Jostle the held tool, shake the hand slot, and play foley when trying to pick up with a full hand."
 		);
 
-		SensoryAudioVolume = config.Bind(
-			"Sensory",
-			"AudioVolume",
-			0.85f,
-			new ConfigDescription(
-				"Volume for sensory health audio.",
-				new AcceptableValueRange<float>(0.0f, 1.0f)
-			)
+		InlineChatInput = config.Bind(
+			"Interface",
+			"InlineChatInput",
+			true,
+			"Type chat directly in the visor COMMS panel or subtitle bar instead of a popup."
 		);
 
-		SensoryVisualIntensity = config.Bind(
-			"Sensory",
-			"VisualIntensity",
-			0.85f,
-			new ConfigDescription(
-				"Intensity for sensory visual overlays.",
-				new AcceptableValueRange<float>(0.0f, 1.0f)
-			)
+		HideVanillaConsoleChat = config.Bind(
+			"Interface",
+			"HideVanillaConsoleChat",
+			true,
+			"Hide the bottom-left chat popup during gameplay (keeps F3 console log)."
 		);
 
-		CustomSensoryAudio = config.Bind("Sensory.Custom", "EnableAudio", true, "Enable sensory health audio (Custom preset).");
-		CustomSensoryVisuals = config.Bind("Sensory.Custom", "EnableVisuals", true, "Enable sensory visual overlays (Custom preset).");
-		CustomSensoryTinnitus = config.Bind("Sensory.Custom", "EnableTinnitus", false, "Enable ear ringing on heavy stun (Custom preset).");
-		CustomSensoryMotionEffects = config.Bind("Sensory.Custom", "EnableMotionEffects", true, "Enable camera impact flinch, cold tremor, heat sway, and Droid gimbal recoil (Custom preset).");
-		CustomSensoryRadiationFlashes = config.Bind("Sensory.Custom", "EnableRadiationFlashes", true, "Enable radiation pixel flashes, Droid H-sync glitch lines, and brownout flicker (Custom preset).");
+		DiegeticFabricatorBrowser = config.Bind(
+			"Fabricators",
+			"DiegeticFabricatorBrowser",
+			true,
+			"Replace the 2D printer recipe popup with in-world screens on survival printers."
+		);
+
+		DiegeticConsoleScreens = config.Bind(
+			"Interface",
+			"DiegeticConsoleScreens",
+			true,
+			"Use redesigned screens on supported console circuitboards and motherboards."
+		);
+
+		ScreenBootAnimation = config.Bind(
+			"Interface",
+			"ScreenBootAnimation",
+			true,
+			"Play a brief BIOS boot screen when console and fabricator displays power on."
+		);
+
+		SafeAirlockCancel = config.Bind(
+			"Interface",
+			"SafeAirlockCancel",
+			true,
+			"Airlock Cancel returns to the interior and adds Emergency Override to open the destination door immediately. Disable for vanilla cancel."
+		);
+
+		DiegeticLabellerScreen = config.Bind(
+			"Interface",
+			"DiegeticLabellerScreen",
+			true,
+			"Show a monochrome LCD on the Labeller and zoom in when renaming or setting values."
+		);
+
+		DiegeticCartridgeScreens = config.Bind(
+			"Interface",
+			"DiegeticCartridgeScreens",
+			true,
+			"Use redesigned screens with Alt-zoom on utility tablet cartridges."
+		);
+
+		DiegeticAnalyserScreens = config.Bind(
+			"Interface",
+			"DiegeticAnalyserScreens",
+			true,
+			"Show live monochrome LCD readouts on Cable and Pipe Analysers."
+		);
 
 		ApplyInlineScreenInputs();
 		InlineScreenInputs.SettingChanged += OnInlineScreenInputsChanged;
+		DiegeticConsoleScreens.SettingChanged += OnDiegeticConsoleScreensChanged;
+		DiegeticCartridgeScreens.SettingChanged += OnDiegeticCartridgeScreensChanged;
+		DiegeticLabellerScreen.SettingChanged += OnDiegeticLabellerScreenChanged;
 	}
 
 	/// <summary>
@@ -430,6 +436,18 @@ internal static class DiegeticsConfig {
 			InlineScreenInputs.SettingChanged -= OnInlineScreenInputsChanged;
 			InlineScreenInputs = null;
 		}
+		if (DiegeticConsoleScreens != null) {
+			DiegeticConsoleScreens.SettingChanged -= OnDiegeticConsoleScreensChanged;
+			DiegeticConsoleScreens = null;
+		}
+		if (DiegeticCartridgeScreens != null) {
+			DiegeticCartridgeScreens.SettingChanged -= OnDiegeticCartridgeScreensChanged;
+			DiegeticCartridgeScreens = null;
+		}
+		if (DiegeticLabellerScreen != null) {
+			DiegeticLabellerScreen.SettingChanged -= OnDiegeticLabellerScreenChanged;
+			DiegeticLabellerScreen = null;
+		}
 		HasCompletedFirstRunSetup = null;
 		ActiveHudPreset = null;
 		ContextualHud = null;
@@ -440,18 +458,19 @@ internal static class DiegeticsConfig {
 		CustomHideVitalsAndWorld = null;
 		CustomHideSuitAlerts = null;
 		CustomHideHoverTooltip = null;
+		CustomHideAnalyserTooltips = null;
 		CustomEnableVisorHud = null;
 		CustomSuitAwareAlerts = null;
 		UseUiKitGameModals = null;
 		BlockVanillaStationpedia = null;
-		ActiveSensoryPreset = null;
-		SensoryAudioVolume = null;
-		SensoryVisualIntensity = null;
-		CustomSensoryAudio = null;
-		CustomSensoryVisuals = null;
-		CustomSensoryTinnitus = null;
-		CustomSensoryMotionEffects = null;
-		CustomSensoryRadiationFlashes = null;
+		ActiveHandReminder = null;
+		InlineChatInput = null;
+		HideVanillaConsoleChat = null;
+		DiegeticFabricatorBrowser = null;
+		DiegeticAnalyserScreens = null;
+		ScreenBootAnimation = null;
+		SafeAirlockCancel = null;
+		_serverSafeAirlockCancelOverride = null;
 		_config = null;
 		ScreenInputBuilder.PreferInlineInput = false;
 	}
@@ -461,6 +480,27 @@ internal static class DiegeticsConfig {
 	/// </summary>
 	private static void OnInlineScreenInputsChanged(object sender, EventArgs args) {
 		ApplyInlineScreenInputs();
+	}
+
+	/// <summary>
+	/// Applies runtime changes to <see cref="DiegeticConsoleScreens"/> across mounted console boards.
+	/// </summary>
+	private static void OnDiegeticConsoleScreensChanged(object sender, EventArgs args) {
+		ConsoleBoardHost.OnConfigToggled();
+	}
+
+	/// <summary>
+	/// Applies runtime changes to <see cref="DiegeticCartridgeScreens"/> across mounted utility cartridges.
+	/// </summary>
+	private static void OnDiegeticCartridgeScreensChanged(object sender, EventArgs args) {
+		CartridgeScreenHost.OnConfigToggled();
+	}
+
+	/// <summary>
+	/// Applies runtime changes to <see cref="DiegeticLabellerScreen"/> across mounted Labeller LCDs.
+	/// </summary>
+	private static void OnDiegeticLabellerScreenChanged(object sender, EventArgs args) {
+		LabellerScreenController.OnConfigToggled();
 	}
 
 	/// <summary>

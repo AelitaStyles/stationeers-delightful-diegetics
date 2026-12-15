@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
+using DelightfulDiegetics.Compat;
 using System.Collections.Generic;
 using Assets.Scripts;
 using Assets.Scripts.GridSystem;
-using DelightfulDiegetics.Compat;
+using Assets.Scripts.Inventory;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
@@ -24,11 +25,17 @@ internal sealed class UnhelmetedCommsOverlay : MonoBehaviour {
 	private const float FadeDuration = 1.2f;
 	private const float TotalDuration = HoldDuration + FadeDuration;
 
+	/// <summary>
+	/// Tracks a single formatted chat subtitle line and its elapsed display age.
+	/// </summary>
 	private sealed class SubtitleEntry {
 		public string FormattedText;
 		public float Age;
 	}
 
+	/// <summary>
+	/// Pre-allocated UI row for rendering one subtitle line.
+	/// </summary>
 	private sealed class SubtitleSlot {
 		public GameObject Root;
 		public CanvasGroup Group;
@@ -41,7 +48,12 @@ internal sealed class UnhelmetedCommsOverlay : MonoBehaviour {
 	private readonly List<SubtitleSlot> _slots = new(MaxSubtitleLines);
 	private GameObject _canvasRoot;
 	private CanvasGroup _rootGroup;
+	private GameObject _composeRoot;
+	private TextMeshProUGUI _composeText;
 	private Material _subtitleFontMat;
+	private string _lastComposeText;
+	private int _lastComposeCaret = -1;
+	private bool _lastComposeCaretVisible;
 
 	/// <summary>
 	/// Ensures the persistent unhelmeted subtitle overlay exists on non-headless builds.
@@ -67,8 +79,8 @@ internal sealed class UnhelmetedCommsOverlay : MonoBehaviour {
 	/// </summary>
 	public static void ClearSessionState() {
 		if (_instance == null) return;
-		_instance._entries.Clear();
-		_instance.HideImmediate();
+		// Dispose UI and cloned font material so prefab/asset reloads never retain a stale font atlas.
+		_instance.DisposeUi();
 	}
 
 	/// <summary>
@@ -117,13 +129,11 @@ internal sealed class UnhelmetedCommsOverlay : MonoBehaviour {
 		stackRect.anchoredPosition = new Vector2(0f, 148f);
 		stackRect.sizeDelta = new Vector2(760f, 120f);
 
-		VerticalLayoutGroup vlg = stack.GetComponent<VerticalLayoutGroup>();
-		vlg.spacing = 4f;
-		vlg.childControlWidth = true;
-		vlg.childControlHeight = true;
-		vlg.childForceExpandWidth = true;
-		vlg.childForceExpandHeight = false;
-		vlg.childAlignment = TextAnchor.LowerCenter;
+		UiPrimitives.ConfigureVerticalLayout(
+			stack.GetComponent<VerticalLayoutGroup>(),
+			spacing: 4f,
+			alignment: TextAnchor.LowerCenter
+		);
 
 		TMP_FontAsset font = UiAssets.Font;
 		if (font != null && font.material != null) {
@@ -162,6 +172,25 @@ internal sealed class UnhelmetedCommsOverlay : MonoBehaviour {
 			});
 		}
 
+		GameObject composeRow = UiPrimitives.CreateChild(
+			stack.transform,
+			"Sub_Compose",
+			typeof(RectTransform),
+			typeof(LayoutElement)
+		);
+		TextMeshProUGUI compLbl = composeRow.AddComponent<TextMeshProUGUI>();
+		if (font != null) compLbl.font = font;
+		if (_subtitleFontMat != null) compLbl.fontSharedMaterial = _subtitleFontMat;
+		compLbl.fontSize = 18f;
+		compLbl.color = new Color(0.95f, 0.96f, 0.98f, 0.98f);
+		compLbl.alignment = TextAlignmentOptions.Center;
+		compLbl.enableWordWrapping = true;
+		compLbl.overflowMode = TextOverflowModes.Truncate;
+		compLbl.raycastTarget = false;
+		composeRow.SetActive(false);
+		_composeRoot = composeRow;
+		_composeText = compLbl;
+
 		_canvasRoot.SetActive(false);
 	}
 
@@ -186,11 +215,6 @@ internal sealed class UnhelmetedCommsOverlay : MonoBehaviour {
 	private void Update() {
 		if (GameManager.IsBatchMode) return;
 
-		if (_entries.Count == 0) {
-			HideImmediate();
-			return;
-		}
-
 		float dt = WorldManager.IsGamePaused ? 0f : Time.unscaledDeltaTime;
 		for (int i = _entries.Count - 1; i >= 0; i--) {
 			_entries[i].Age += dt;
@@ -199,7 +223,14 @@ internal sealed class UnhelmetedCommsOverlay : MonoBehaviour {
 			}
 		}
 
-		bool allowSubtitles = _entries.Count > 0
+		bool isTyping = InlineCommsInputController.IsTyping && !HelmetVisorHudController.IsCommsHudActive;
+		if (_entries.Count == 0 && !isTyping) {
+			HideImmediate();
+			return;
+		}
+
+		bool allowSubtitles = (_entries.Count > 0 || isTyping)
+			&& InventoryManager.ShowUi
 			&& GameManager.GameState == GameState.Running
 			&& !WorldManager.IsGamePaused
 			&& !CommsModCompat.HasBetterChatUI
@@ -217,7 +248,7 @@ internal sealed class UnhelmetedCommsOverlay : MonoBehaviour {
 			_canvasRoot.SetActive(true);
 		}
 
-		float peakAlpha = 0f;
+		float peakAlpha = isTyping ? 1f : 0f;
 		for (int i = 0; i < _slots.Count; i++) {
 			SubtitleSlot slot = _slots[i];
 			if (i < _entries.Count) {
@@ -229,11 +260,34 @@ internal sealed class UnhelmetedCommsOverlay : MonoBehaviour {
 
 				if (!slot.Root.activeSelf) slot.Root.SetActive(true);
 				slot.Group.alpha = alpha;
-				if (slot.Text.text != entry.FormattedText) {
-					slot.Text.text = entry.FormattedText;
-				}
+				UiPrimitives.SetTextIfChanged(slot.Text, entry.FormattedText);
 			} else if (slot.Root.activeSelf) {
 				slot.Root.SetActive(false);
+			}
+		}
+
+		if (_composeRoot != null) {
+			if (isTyping) {
+				if (!_composeRoot.activeSelf) {
+					_composeRoot.SetActive(true);
+					_lastComposeText = null;
+				}
+				if (_composeText != null) {
+					string rawText = InlineCommsInputController.CurrentText;
+					int caretPos = InlineCommsInputController.CaretPosition;
+					bool caretVis = InlineCommsInputController.IsCaretVisible;
+					if (!string.Equals(rawText, _lastComposeText, System.StringComparison.Ordinal)
+						|| caretPos != _lastComposeCaret
+						|| caretVis != _lastComposeCaretVisible) {
+						_lastComposeText = rawText;
+						_lastComposeCaret = caretPos;
+						_lastComposeCaretVisible = caretVis;
+						_composeText.text = CommsTextFormatter.FormatComposeLine(rawText, caretPos, caretVis, visorStyle: false);
+					}
+				}
+			} else if (_composeRoot.activeSelf) {
+				_composeRoot.SetActive(false);
+				_lastComposeText = null;
 			}
 		}
 
@@ -244,6 +298,7 @@ internal sealed class UnhelmetedCommsOverlay : MonoBehaviour {
 	/// Immediately hides the subtitle canvas without discarding unexpired messages (for helmet open/close handoff).
 	/// </summary>
 	private void HideImmediate() {
+		_lastComposeText = null;
 		if (_rootGroup != null) _rootGroup.alpha = 0f;
 		if (_canvasRoot != null && _canvasRoot.activeSelf) {
 			_canvasRoot.SetActive(false);
@@ -261,6 +316,8 @@ internal sealed class UnhelmetedCommsOverlay : MonoBehaviour {
 			_canvasRoot = null;
 		}
 		_rootGroup = null;
+		_composeRoot = null;
+		_composeText = null;
 		if (_subtitleFontMat != null) {
 			Destroy(_subtitleFontMat);
 			_subtitleFontMat = null;

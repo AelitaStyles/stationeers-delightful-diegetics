@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
+using Stationeers.SensoryKit;
 using System;
 using System.Collections.Generic;
 using Assets.Scripts;
@@ -61,25 +62,25 @@ internal sealed class DiegeticWelcomeModal : ModalWindowBase {
 		public float SensoryVisualInt;
 
 		/// <summary>
-		/// Captures the current configuration values from <see cref="DiegeticsConfig"/>.
+		/// Captures the current configuration values from <see cref="DiegeticsConfig"/> and <see cref="SensoryConfig"/>.
 		/// </summary>
 		public static WizardSettings CaptureFromConfig() => new() {
 			HudPreset = DiegeticsConfig.ActiveHudPreset?.Value ?? HudPreset.Basic,
 			ContextualHud = DiegeticsConfig.ContextualHud?.Value ?? false,
 			InlineInputs = DiegeticsConfig.InlineScreenInputs?.Value ?? true,
 			BlockStationpedia = DiegeticsConfig.BlockVanillaStationpedia?.Value ?? false,
-			SensoryPreset = DiegeticsConfig.ActiveSensoryPreset?.Value ?? SensoryPreset.Standard,
-			SensoryAudio = DiegeticsConfig.EffectiveSensoryAudio,
-			SensoryVisuals = DiegeticsConfig.EffectiveSensoryVisuals,
-			SensoryTinnitus = DiegeticsConfig.EffectiveSensoryTinnitus,
-			SensoryMotion = DiegeticsConfig.EffectiveSensoryMotionEffects,
-			SensoryFlashes = DiegeticsConfig.EffectiveSensoryRadiationFlashes,
-			SensoryAudioVol = DiegeticsConfig.SensoryAudioVolume?.Value ?? 0.85f,
-			SensoryVisualInt = DiegeticsConfig.SensoryVisualIntensity?.Value ?? 0.85f
+			SensoryPreset = SensoryConfig.ActiveSensoryPreset?.Value ?? SensoryPreset.Standard,
+			SensoryAudio = SensoryConfig.EffectiveSensoryAudio,
+			SensoryVisuals = SensoryConfig.EffectiveSensoryVisuals,
+			SensoryTinnitus = SensoryConfig.EffectiveSensoryTinnitus,
+			SensoryMotion = SensoryConfig.EffectiveSensoryMotionEffects,
+			SensoryFlashes = SensoryConfig.EffectiveSensoryRadiationFlashes,
+			SensoryAudioVol = SensoryConfig.SensoryAudioVolume?.Value ?? 0.85f,
+			SensoryVisualInt = SensoryConfig.SensoryVisualIntensity?.Value ?? 0.85f
 		};
 
 		/// <summary>
-		/// Writes all HUD and sensory fields into <see cref="DiegeticsConfig"/>.
+		/// Writes all HUD and sensory fields into <see cref="DiegeticsConfig"/> and <see cref="SensoryConfig"/>.
 		/// </summary>
 		public readonly void WriteAllToConfig() {
 			if (DiegeticsConfig.ActiveHudPreset != null) DiegeticsConfig.ActiveHudPreset.Value = HudPreset;
@@ -90,21 +91,24 @@ internal sealed class DiegeticWelcomeModal : ModalWindowBase {
 		}
 
 		/// <summary>
-		/// Writes Page 2 sensory preset, overrides, and sliders into <see cref="DiegeticsConfig"/>.
+		/// Writes Page 2 sensory preset, overrides, and sliders into <see cref="SensoryConfig"/>.
+		/// Only overwrites <c>[Sensory.Custom]</c> entries when the active preset is <see cref="SensoryPreset.Custom"/>.
 		/// </summary>
 		public readonly void WriteSensoryToConfig() {
-			if (DiegeticsConfig.ActiveSensoryPreset != null) DiegeticsConfig.ActiveSensoryPreset.Value = SensoryPreset;
-			if (DiegeticsConfig.CustomSensoryAudio != null) DiegeticsConfig.CustomSensoryAudio.Value = SensoryAudio;
-			if (DiegeticsConfig.CustomSensoryVisuals != null) DiegeticsConfig.CustomSensoryVisuals.Value = SensoryVisuals;
-			if (DiegeticsConfig.CustomSensoryTinnitus != null) DiegeticsConfig.CustomSensoryTinnitus.Value = SensoryTinnitus;
-			if (DiegeticsConfig.CustomSensoryMotionEffects != null) DiegeticsConfig.CustomSensoryMotionEffects.Value = SensoryMotion;
-			if (DiegeticsConfig.CustomSensoryRadiationFlashes != null) DiegeticsConfig.CustomSensoryRadiationFlashes.Value = SensoryFlashes;
-			if (DiegeticsConfig.SensoryAudioVolume != null) DiegeticsConfig.SensoryAudioVolume.Value = SensoryAudioVol;
-			if (DiegeticsConfig.SensoryVisualIntensity != null) DiegeticsConfig.SensoryVisualIntensity.Value = SensoryVisualInt;
+			if (SensoryConfig.ActiveSensoryPreset != null) SensoryConfig.ActiveSensoryPreset.Value = SensoryPreset;
+			if (SensoryPreset == SensoryPreset.Custom) {
+				if (SensoryConfig.CustomSensoryAudio != null) SensoryConfig.CustomSensoryAudio.Value = SensoryAudio;
+				if (SensoryConfig.CustomSensoryVisuals != null) SensoryConfig.CustomSensoryVisuals.Value = SensoryVisuals;
+				if (SensoryConfig.CustomSensoryTinnitus != null) SensoryConfig.CustomSensoryTinnitus.Value = SensoryTinnitus;
+				if (SensoryConfig.CustomSensoryMotionEffects != null) SensoryConfig.CustomSensoryMotionEffects.Value = SensoryMotion;
+				if (SensoryConfig.CustomSensoryRadiationFlashes != null) SensoryConfig.CustomSensoryRadiationFlashes.Value = SensoryFlashes;
+			}
+			if (SensoryConfig.SensoryAudioVolume != null) SensoryConfig.SensoryAudioVolume.Value = SensoryAudioVol;
+			if (SensoryConfig.SensoryVisualIntensity != null) SensoryConfig.SensoryVisualIntensity.Value = SensoryVisualInt;
 		}
 	}
 
-	private static DiegeticWelcomeModal _instance;
+	private static readonly SingletonModalHost<DiegeticWelcomeModal> Host = new("DelightfulDiegetics_WelcomeModalHost");
 
 	private readonly List<PresetCard> _cards = new();
 	private readonly Color32[] _previewBuffer = new Color32[PreviewW * PreviewH];
@@ -113,6 +117,7 @@ internal sealed class DiegeticWelcomeModal : ModalWindowBase {
 	private TextMeshProUGUI _subtitleLabel;
 	private GameObject _page1Root;
 	private GameObject _page2Root;
+	private CanvasGroup _page2Group;
 	private GameObject _backButtonGo;
 	private GameObject _nextButtonGo;
 	private GameObject _applyButtonGo;
@@ -150,24 +155,21 @@ internal sealed class DiegeticWelcomeModal : ModalWindowBase {
 	/// Ensures the persistent startup watcher exists on non-headless builds.
 	/// </summary>
 	public static void EnsureInitialized() {
-		if (GameManager.IsBatchMode || _instance != null) return;
-
-		GameObject host = new("DelightfulDiegetics_WelcomeModalHost");
-		DontDestroyOnLoad(host);
-		_instance = host.AddComponent<DiegeticWelcomeModal>();
+		Host.GetOrCreate();
 	}
 
 	/// <summary>
 	/// Closes the wizard (reverting any unapplied live preview edits) and resets session gating on world teardown.
 	/// </summary>
 	public static void ClearSessionState() {
-		if (_instance == null) return;
-		_instance._clearGameplayTimer = 0f;
-		_instance._shownThisSession = false;
-		if (_instance.IsModalInputAcquired) {
-			_instance.RevertAndClose();
+		DiegeticWelcomeModal inst = Host.Current;
+		if (inst == null) return;
+		inst._clearGameplayTimer = 0f;
+		inst._shownThisSession = false;
+		if (inst.IsModalInputAcquired) {
+			inst.RevertAndClose();
 		} else {
-			_instance.CloseWithoutSaving();
+			inst.CloseWithoutSaving();
 		}
 	}
 
@@ -175,12 +177,11 @@ internal sealed class DiegeticWelcomeModal : ModalWindowBase {
 	/// Reverts any unsaved preview edits and destroys the wizard host and preview textures on plugin unload.
 	/// </summary>
 	public static void Shutdown() {
-		if (_instance == null) return;
-		if (_instance.IsModalInputAcquired) {
-			_instance.RevertAndClose();
+		DiegeticWelcomeModal inst = Host.Current;
+		if (inst != null && inst.IsModalInputAcquired) {
+			inst.RevertAndClose();
 		}
-		Destroy(_instance.gameObject);
-		_instance = null;
+		Host.Reset();
 	}
 
 	/// <inheritdoc />
@@ -198,9 +199,14 @@ internal sealed class DiegeticWelcomeModal : ModalWindowBase {
 	/// <inheritdoc />
 	protected override void Update() {
 		base.Update();
-		if (GameManager.IsBatchMode || IsModalInputAcquired || _shownThisSession) {
+		if (GameManager.IsBatchMode) return;
+		if (IsModalInputAcquired) {
+			if (GameManager.GameState != GameState.Running) {
+				RevertAndClose();
+			}
 			return;
 		}
+		if (_shownThisSession) return;
 		if (DiegeticsConfig.HasCompletedFirstRunSetup == null || DiegeticsConfig.HasCompletedFirstRunSetup.Value) {
 			return;
 		}
@@ -230,9 +236,7 @@ internal sealed class DiegeticWelcomeModal : ModalWindowBase {
 			Destroy(_modalRoot);
 			_modalRoot = null;
 		}
-		if (ReferenceEquals(_instance, this)) {
-			_instance = null;
-		}
+		Host.NotifyDestroyed(this);
 	}
 
 	/// <summary>
@@ -293,7 +297,7 @@ internal sealed class DiegeticWelcomeModal : ModalWindowBase {
 
 		_subtitleLabel = UiPrimitives.CreateLabel(
 			content,
-			"Pick a HUD preset. You can change this any time in the config.",
+			"Choose a HUD preset (changeable in config).",
 			14f,
 			UiTheme.TextMuted
 		);
@@ -322,9 +326,7 @@ internal sealed class DiegeticWelcomeModal : ModalWindowBase {
 	/// Builds Page 1 (HUD presets &amp; interface toggles).
 	/// </summary>
 	private void BuildPage1(Transform content) {
-		_page1Root = UiPrimitives.CreateChild(content, "Page1_Hud", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(LayoutElement));
-		UiPrimitives.ConfigureVerticalLayout(_page1Root.GetComponent<VerticalLayoutGroup>(), spacing: 10f);
-		_page1Root.GetComponent<LayoutElement>().flexibleWidth = 1f;
+		_page1Root = ModalBuilder.CreateSection(content, "Page1_Hud", spacing: 10f);
 
 		GameObject cardsRow = ModalBuilder.CreateRow(_page1Root.transform, "PresetCardsRow", 206f, 10f);
 		AddPresetCard(cardsRow.transform, HudPreset.None, "None", "Vanilla HUD. Nothing hidden.");
@@ -348,7 +350,7 @@ internal sealed class DiegeticWelcomeModal : ModalWindowBase {
 			_working.InlineInputs = val;
 			if (DiegeticsConfig.InlineScreenInputs != null) DiegeticsConfig.InlineScreenInputs.Value = val;
 		});
-		_blockStationpediaToggle = AddOptionToggle(togglesBox.transform, "Tablet-only Stationpedia (Disable F1)", _working.BlockStationpedia, val => {
+		_blockStationpediaToggle = AddOptionToggle(togglesBox.transform, "In-world Stationpedia only (Disable F1)", _working.BlockStationpedia, val => {
 			_working.BlockStationpedia = val;
 			if (DiegeticsConfig.BlockVanillaStationpedia != null) DiegeticsConfig.BlockVanillaStationpedia.Value = val;
 		});
@@ -358,9 +360,7 @@ internal sealed class DiegeticWelcomeModal : ModalWindowBase {
 	/// Builds Page 2 (Independent Sensory Health &amp; Damage Preset dropdown, Accessibility toggles, and intensity sliders).
 	/// </summary>
 	private void BuildPage2(Transform content) {
-		_page2Root = UiPrimitives.CreateChild(content, "Page2_Sensory", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(LayoutElement));
-		UiPrimitives.ConfigureVerticalLayout(_page2Root.GetComponent<VerticalLayoutGroup>(), spacing: 10f);
-		_page2Root.GetComponent<LayoutElement>().flexibleWidth = 1f;
+		_page2Root = ModalBuilder.CreateSection(content, "Page2_Sensory", spacing: 10f);
 
 		// Preset dropdown row
 		GameObject presetRow = ModalBuilder.CreateRow(_page2Root.transform, "SensoryPresetRow", 36f, 12f);
@@ -417,37 +417,39 @@ internal sealed class DiegeticWelcomeModal : ModalWindowBase {
 		});
 
 		// Volume & intensity sliders
-		GameObject volRow = ModalBuilder.CreateRow(sensoryBox.transform, "SensoryAudioVolRow", 28f, 12f);
-		TextMeshProUGUI volLbl = UiPrimitives.CreateLabel(volRow.transform, "Audio Volume", 13f, UiTheme.TextPrimary);
-		volLbl.alignment = TextAlignmentOptions.MidlineLeft;
-		volLbl.raycastTarget = false;
-		UiPrimitives.SetFixedSize(volLbl.gameObject.AddComponent<LayoutElement>(), 190f, 28f);
-		(_sensoryAudioVolSlider, _sensoryAudioVolLabel) = SliderBuilder.Create(
-			volRow.transform, 0f, 1f, _working.SensoryAudioVol,
+		(_sensoryAudioVolSlider, _sensoryAudioVolLabel) = AddPercentSliderRow(
+			sensoryBox.transform, "SensoryAudioVolRow", "Audio Volume", _working.SensoryAudioVol,
 			val => {
 				if (_suppressSensoryCallbacks) return;
 				_working.SensoryAudioVol = val;
-				if (DiegeticsConfig.SensoryAudioVolume != null) DiegeticsConfig.SensoryAudioVolume.Value = val;
-			},
-			v => $"{Mathf.RoundToInt(v * 100f)}%"
-		);
-
-		GameObject intRow = ModalBuilder.CreateRow(sensoryBox.transform, "SensoryVisualIntRow", 28f, 12f);
-		TextMeshProUGUI intLbl = UiPrimitives.CreateLabel(intRow.transform, "Visual Intensity", 13f, UiTheme.TextPrimary);
-		intLbl.alignment = TextAlignmentOptions.MidlineLeft;
-		intLbl.raycastTarget = false;
-		UiPrimitives.SetFixedSize(intLbl.gameObject.AddComponent<LayoutElement>(), 190f, 28f);
-		(_sensoryVisualIntSlider, _sensoryVisualIntLabel) = SliderBuilder.Create(
-			intRow.transform, 0f, 1f, _working.SensoryVisualInt,
+				if (SensoryConfig.SensoryAudioVolume != null) SensoryConfig.SensoryAudioVolume.Value = val;
+			});
+		(_sensoryVisualIntSlider, _sensoryVisualIntLabel) = AddPercentSliderRow(
+			sensoryBox.transform, "SensoryVisualIntRow", "Visual Intensity", _working.SensoryVisualInt,
 			val => {
 				if (_suppressSensoryCallbacks) return;
 				_working.SensoryVisualInt = val;
-				if (DiegeticsConfig.SensoryVisualIntensity != null) DiegeticsConfig.SensoryVisualIntensity.Value = val;
-			},
-			v => $"{Mathf.RoundToInt(v * 100f)}%"
-		);
+				if (SensoryConfig.SensoryVisualIntensity != null) SensoryConfig.SensoryVisualIntensity.Value = val;
+			});
 
+		_page2Group = _page2Root.GetComponent<CanvasGroup>() ?? _page2Root.AddComponent<CanvasGroup>();
 		SyncSensoryControlsToUi();
+	}
+
+	/// <summary>Creates a labelled 0..100% slider row inside the Page 2 sensory overrides panel.</summary>
+	private static (Slider Slider, TextMeshProUGUI Label) AddPercentSliderRow(
+		Transform parent,
+		string name,
+		string labelText,
+		float initialValue,
+		Action<float> onChanged
+	) {
+		GameObject row = ModalBuilder.CreateRow(parent, name, 28f, 12f);
+		TextMeshProUGUI lbl = UiPrimitives.CreateLabel(row.transform, labelText, 13f, UiTheme.TextPrimary);
+		lbl.alignment = TextAlignmentOptions.MidlineLeft;
+		lbl.raycastTarget = false;
+		UiPrimitives.SetFixedSize(lbl.gameObject.AddComponent<LayoutElement>(), 190f, 28f);
+		return SliderBuilder.Create(row.transform, 0f, 1f, initialValue, onChanged, v => $"{Mathf.RoundToInt(v * 100f)}%");
 	}
 
 	/// <summary>
@@ -467,9 +469,20 @@ internal sealed class DiegeticWelcomeModal : ModalWindowBase {
 				: "STEP 2 OF 2: HEALTH & SENSORY";
 		}
 		if (_subtitleLabel != null) {
-			_subtitleLabel.text = _currentPage == 0
-				? "Pick a HUD preset. You can change this any time in the config."
-				: "Audio and visual health feedback. Independent of your HUD preset.";
+			if (_currentPage == 0) {
+				_subtitleLabel.text = "Choose a HUD preset (changeable in config).";
+			} else {
+				SensoryHost.RefreshYieldIfNeeded();
+				bool yielded = SensoryHost.IsYielded;
+				_subtitleLabel.text = yielded
+					? "Managed by another installed sensory mod."
+					: "Health audio and visual cues. Independent of HUD preset.";
+				if (_page2Group != null) {
+					_page2Group.interactable = !yielded;
+					_page2Group.blocksRaycasts = !yielded;
+					_page2Group.alpha = yielded ? 0.48f : 1f;
+				}
+			}
 		}
 	}
 
@@ -482,7 +495,7 @@ internal sealed class DiegeticWelcomeModal : ModalWindowBase {
 		_working.SensoryPreset = preset;
 
 		if (preset != SensoryPreset.Custom) {
-			DiegeticsConfig.GetPresetSensoryFlags(
+			SensoryConfig.GetPresetFlags(
 				preset,
 				out _working.SensoryAudio,
 				out _working.SensoryVisuals,
@@ -490,11 +503,10 @@ internal sealed class DiegeticWelcomeModal : ModalWindowBase {
 				out _working.SensoryMotion,
 				out _working.SensoryFlashes
 			);
-			DiegeticsConfig.SyncCustomSensoryFromPreset(preset);
 		}
 
-		if (DiegeticsConfig.ActiveSensoryPreset != null) {
-			DiegeticsConfig.ActiveSensoryPreset.Value = preset;
+		if (SensoryConfig.ActiveSensoryPreset != null) {
+			SensoryConfig.ActiveSensoryPreset.Value = preset;
 		}
 		SyncSensoryControlsToUi();
 	}
@@ -643,42 +655,43 @@ internal sealed class DiegeticWelcomeModal : ModalWindowBase {
 	}
 
 	/// <summary>
-	/// Draws a crisp miniature Stationeers HUD wireframe showing which groups stay visible for <paramref name="preset"/>.
+	/// Draws a miniature Stationeers HUD wireframe showing which groups stay visible for <paramref name="preset"/>.
 	/// </summary>
 	private void RenderPresetSchematic(Texture2D tex, HudPreset preset, bool contextualHud) {
 		Color32[] px = _previewBuffer;
-		Color32 bg = UiTheme.Rgb(16, 18, 22);
+		Color bgColor = UiTheme.Rgb(16, 18, 22);
+		Color32 bg = bgColor;
 		Color32 border = UiTheme.Rgb(58, 62, 70);
 		Color32 active = UiTheme.Rgb(196, 204, 216);
 		Color32 accent = UiTheme.AccentOrange;
-		Color32 contextual = UiTheme.WithAlpha(UiTheme.AccentOrange, 0.45f);
+		Color32 contextual = Color.Lerp(bgColor, UiTheme.AccentOrange, 0.45f);
 		Color32 hidden = UiTheme.Rgb(30, 33, 38);
 
-		for (int i = 0; i < px.Length; i++) px[i] = bg;
+		PixelDrawing.Fill(px, bg);
 
-		DrawRectOutline(px, 0, 0, PreviewW, PreviewH, border);
-		FillRect(px, PreviewW / 2 - 1, PreviewH / 2 - 1, 2, 2, active);
+		PixelDrawing.DrawRectOutline(px, PreviewW, PreviewH, 0, 0, PreviewW, PreviewH, border, thickness: 1);
+		PixelDrawing.FillRect(px, PreviewW, PreviewH, PreviewW / 2 - 1, PreviewH / 2 - 1, 2, 2, active);
 
 		bool showHints = preset == HudPreset.None;
 		bool showPortrait = preset == HudPreset.None;
 		bool showVitals = preset == HudPreset.None || preset == HudPreset.Basic;
 		bool showAlerts = preset != HudPreset.Immersive;
 
-		FillRect(px, 6, PreviewH - 12, 42, 6, showHints ? active : hidden);
-		FillRect(px, PreviewW - 22, PreviewH - 12, 16, 6, showAlerts ? accent : hidden);
+		PixelDrawing.FillRect(px, PreviewW, PreviewH, 6, PreviewH - 12, 42, 6, showHints ? active : hidden);
+		PixelDrawing.FillRect(px, PreviewW, PreviewH, PreviewW - 22, PreviewH - 12, 16, 6, showAlerts ? accent : hidden);
 
 		Color32 handsClothCol = contextualHud ? contextual : active;
 		for (int s = 0; s < 5; s++) {
-			FillRect(px, 6, 14 + s * 10, 7, 7, handsClothCol);
+			PixelDrawing.FillRect(px, PreviewW, PreviewH, 6, 14 + s * 10, 7, 7, handsClothCol);
 		}
-		FillRect(px, PreviewW / 2 - 13, 6, 11, 11, handsClothCol);
-		FillRect(px, PreviewW / 2 + 2, 6, 11, 11, handsClothCol);
+		PixelDrawing.FillRect(px, PreviewW, PreviewH, PreviewW / 2 - 13, 6, 11, 11, handsClothCol);
+		PixelDrawing.FillRect(px, PreviewW, PreviewH, PreviewW / 2 + 2, 6, 11, 11, handsClothCol);
 
 		if (showPortrait) {
-			FillRect(px, PreviewW - 44, 6, 20, 14, showVitals ? active : hidden);
-			FillRect(px, PreviewW - 21, 6, 15, 18, active);
+			PixelDrawing.FillRect(px, PreviewW, PreviewH, PreviewW - 44, 6, 20, 14, showVitals ? active : hidden);
+			PixelDrawing.FillRect(px, PreviewW, PreviewH, PreviewW - 21, 6, 15, 18, active);
 		} else {
-			FillRect(px, PreviewW - 26, 6, 20, 14, showVitals ? active : hidden);
+			PixelDrawing.FillRect(px, PreviewW, PreviewH, PreviewW - 26, 6, 20, 14, showVitals ? active : hidden);
 		}
 
 		tex.SetPixels32(px);
@@ -686,35 +699,12 @@ internal sealed class DiegeticWelcomeModal : ModalWindowBase {
 	}
 
 	/// <summary>
-	/// Fills a clamped axis-aligned rectangle in the schematic pixel buffer.
-	/// </summary>
-	private static void FillRect(Color32[] px, int x, int y, int w, int h, Color32 col) {
-		int x0 = Mathf.Max(0, x);
-		int y0 = Mathf.Max(0, y);
-		int x1 = Mathf.Min(PreviewW, x + w);
-		int y1 = Mathf.Min(PreviewH, y + h);
-		for (int py = y0; py < y1; py++) {
-			int row = py * PreviewW;
-			for (int pxIdx = x0; pxIdx < x1; pxIdx++) {
-				px[row + pxIdx] = col;
-			}
-		}
-	}
-
-	/// <summary>
-	/// Draws a 1-pixel outline around a rectangle in the schematic pixel buffer.
-	/// </summary>
-	private static void DrawRectOutline(Color32[] px, int x, int y, int w, int h, Color32 col) {
-		FillRect(px, x, y, w, 1, col);
-		FillRect(px, x, y + h - 1, w, 1, col);
-		FillRect(px, x, y, 1, h, col);
-		FillRect(px, x + w - 1, y, 1, h, col);
-	}
-
-	/// <summary>
 	/// Persists both pages' selected defaults, marks first-run setup complete, and closes the wizard.
 	/// </summary>
 	private void ApplyAndClose() {
+		if (_working.SensoryPreset != SensoryPreset.Custom) {
+			SensoryConfig.SyncCustomFromPreset(_working.SensoryPreset);
+		}
 		_working.WriteAllToConfig();
 		if (DiegeticsConfig.HasCompletedFirstRunSetup != null) DiegeticsConfig.HasCompletedFirstRunSetup.Value = true;
 		DiegeticsConfig.Save();

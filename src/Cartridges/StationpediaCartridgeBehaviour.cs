@@ -3,13 +3,8 @@
 
 using System.Collections.Concurrent;
 using Assets.Scripts;
-using Assets.Scripts.GridSystem;
-using Assets.Scripts.Inventory;
 using Assets.Scripts.Objects;
-using Assets.Scripts.Objects.Entities;
 using Assets.Scripts.Objects.Items;
-using Assets.Scripts.UI;
-using DelightfulDiegetics.Networking;
 using Stationeers.UiKit;
 using UnityEngine;
 using UnityEngine.UI;
@@ -33,17 +28,13 @@ internal sealed class StationpediaCartridgeBehaviour : MonoBehaviour {
 	private Canvas _tabletCanvas;
 	private GraphicRaycaster _tabletRaycaster;
 	private bool _raycasterActive;
-	private bool _hidCrosshair;
-
-	private float _inspectBlend;
-	private bool _remoteInspecting;
-	private bool _lastSentInspectState;
+	private readonly HandheldInspectState _inspect = new(Networking.DiegeticsNetwork.SendCartridgeInspect);
 
 	/// <summary>
-	/// Looks up the active behaviour component for <paramref name="cartridge"/>.
+	/// Looks up the active behaviour component for <paramref name="cartridge"/>. Safe to call off-thread.
 	/// </summary>
 	public static bool TryGet(Cartridge cartridge, out StationpediaCartridgeBehaviour behaviour) {
-		if (cartridge == null) {
+		if (ReferenceEquals(cartridge, null)) {
 			behaviour = null;
 			return false;
 		}
@@ -54,6 +45,13 @@ internal sealed class StationpediaCartridgeBehaviour : MonoBehaviour {
 	/// Clears the cartridge lookup table on world teardown.
 	/// </summary>
 	public static void ClearSessionState() {
+		foreach (var kvp in _byCartridge) {
+			StationpediaCartridgeBehaviour behaviour = kvp.Value;
+			if (behaviour != null) {
+				behaviour._ui?.BlurSearch();
+				behaviour._inspect.Reset(behaviour._cartridge);
+			}
+		}
 		_byCartridge.Clear();
 	}
 
@@ -61,7 +59,7 @@ internal sealed class StationpediaCartridgeBehaviour : MonoBehaviour {
 	/// Updates the inspect state received from a remote peer for third-person arm IK.
 	/// </summary>
 	public void SetRemoteInspecting(bool inspecting) {
-		_remoteInspecting = inspecting;
+		_inspect.SetRemoteInspecting(inspecting);
 	}
 
 	/// <summary>
@@ -84,13 +82,23 @@ internal sealed class StationpediaCartridgeBehaviour : MonoBehaviour {
 	}
 
 	/// <summary>
+	/// Releases active search focus, inspect state, and tablet raycaster if the cartridge is deactivated.
+	/// </summary>
+	private void OnDisable() {
+		_ui?.BlurSearch();
+		_inspect.Reset(_cartridge);
+		Tablet tablet = _cartridge != null ? _cartridge.Tablet : null;
+		_raycasterActive = TabletScreenHost.SetRaycasterEnabled(tablet, false, ref _tabletCanvas, ref _tabletRaycaster);
+	}
+
+	/// <summary>
 	/// Clears local inspect state, disables the tablet raycaster, and unregisters this cartridge.
 	/// </summary>
 	private void OnDestroy() {
 		_ui?.BlurSearch();
-		SyncLocalInspectState(false);
-		TabletScreenHost.SetCrosshairHidden(false, ref _hidCrosshair);
-		_raycasterActive = TabletScreenHost.SetRaycasterEnabled(_cartridge?.Tablet, false, ref _tabletCanvas, ref _tabletRaycaster);
+		_inspect.Reset(_cartridge);
+		Tablet tablet = _cartridge != null ? _cartridge.Tablet : null;
+		_raycasterActive = TabletScreenHost.SetRaycasterEnabled(tablet, false, ref _tabletCanvas, ref _tabletRaycaster);
 		if (!ReferenceEquals(_cartridge, null)) {
 			_byCartridge.TryRemove(_cartridge, out _);
 		}
@@ -106,15 +114,15 @@ internal sealed class StationpediaCartridgeBehaviour : MonoBehaviour {
 
 		bool searchLatched = _ui != null && _ui.IsSearchFocused;
 		bool localInspect = IsLocalActiveHeldTablet()
-			&& (IsLocalInspectInputActive() || searchLatched);
+			&& (HandheldInspectState.IsLocalInspectInputActive() || searchLatched);
 
-		SyncLocalInspectState(localInspect);
+		_inspect.SyncLocalInspect(_cartridge, localInspect);
 
 		if (_ui == null) {
 			return;
 		}
 
-		TabletScreenHost.SetCrosshairHidden(localInspect, ref _hidCrosshair);
+		_inspect.SetCrosshairHidden(localInspect);
 
 		if (localInspect || _raycasterActive) {
 			_raycasterActive = TabletScreenHost.SetRaycasterEnabled(_cartridge.Tablet, localInspect, ref _tabletCanvas, ref _tabletRaycaster);
@@ -129,15 +137,21 @@ internal sealed class StationpediaCartridgeBehaviour : MonoBehaviour {
 			return;
 		}
 
-		UpdateHeldArmInspectIk();
+		Tablet tablet = _cartridge.Tablet;
+		if (tablet == null || !tablet.OnOff || !tablet.Powered || tablet.Screen == null || tablet.Cartridge != _cartridge) {
+			_inspect.Reset(_cartridge);
+			return;
+		}
+
+		bool wantLocal = HandheldInspectState.IsLocalInspectInputActive() || _ui.IsSearchFocused;
+		_inspect.ApplyHeldItemIk(tablet, tablet.Screen.transform, wantLocal, InspectTransitionSpeed);
 	}
 
 	/// <summary>
 	/// Resets transient inspect state and refreshes canvas sharpness when inserted into a Tablet.
 	/// </summary>
 	public void OnInsertedInTablet() {
-		_inspectBlend = 0f;
-		_remoteInspecting = false;
+		_inspect.Reset(_cartridge);
 		if (GameManager.IsBatchMode) return;
 		_tabletCanvas = null;
 		_tabletRaycaster = null;
@@ -151,11 +165,9 @@ internal sealed class StationpediaCartridgeBehaviour : MonoBehaviour {
 	/// </summary>
 	public void OnRemovedFromTablet() {
 		_ui?.BlurSearch();
-		SyncLocalInspectState(false);
-		_inspectBlend = 0f;
-		_remoteInspecting = false;
-		TabletScreenHost.SetCrosshairHidden(false, ref _hidCrosshair);
-		_raycasterActive = TabletScreenHost.SetRaycasterEnabled(_cartridge?.Tablet, false, ref _tabletCanvas, ref _tabletRaycaster);
+		_inspect.Reset(_cartridge);
+		Tablet tablet = _cartridge != null ? _cartridge.Tablet : null;
+		_raycasterActive = TabletScreenHost.SetRaycasterEnabled(tablet, false, ref _tabletCanvas, ref _tabletRaycaster);
 		_tabletCanvas = null;
 		_tabletRaycaster = null;
 	}
@@ -177,89 +189,9 @@ internal sealed class StationpediaCartridgeBehaviour : MonoBehaviour {
 	}
 
 	/// <summary>
-	/// Sends an edge-triggered inspect update to multiplayer peers when the local inspect flag changes.
-	/// </summary>
-	private void SyncLocalInspectState(bool wantInspect) {
-		if (wantInspect == _lastSentInspectState) {
-			return;
-		}
-		_lastSentInspectState = wantInspect;
-		if (GameManager.GameState == GameState.Running && _cartridge != null && !_cartridge.BeingDestroyed && _cartridge.ReferenceId > 0) {
-			DiegeticsNetwork.SendCartridgeInspect(_cartridge.ReferenceId, wantInspect);
-		}
-	}
-
-	/// <summary>
-	/// Returns <c>true</c> while Alt is held and no modal text input is capturing keyboard focus.
-	/// </summary>
-	private static bool IsLocalInspectInputActive() {
-		return MouseModeController.AltKeyDown
-			&& !InputWindowBase.IsInputWindow
-			&& KeyManager.InputState != KeyInputState.Typing;
-	}
-
-	/// <summary>
-	/// Returns <c>true</c> when this cartridge's powered Tablet is in the local player's active hand.
+	/// Returns <c>true</c> when this cartridge is active in a powered Tablet held in the local player's active hand.
 	/// </summary>
 	private bool IsLocalActiveHeldTablet() {
-		Tablet tablet = _cartridge.Tablet;
-		if (tablet == null || !tablet.OnOff || !tablet.Powered || tablet.IsOccluded) {
-			return false;
-		}
-
-		Human human = tablet.RootParentHuman;
-		if (human == null || human.State != EntityState.Alive || human != InventoryManager.ParentHuman || !human.HasAuthority) {
-			return false;
-		}
-
-		return InventoryManager.ActiveHandSlot?.Get() == tablet;
-	}
-
-	/// <summary>
-	/// Smoothly blends and applies <see cref="HandheldInspectIk"/> for local and remote holders.
-	/// </summary>
-	private void UpdateHeldArmInspectIk() {
-		Tablet tablet = _cartridge.Tablet;
-		if (tablet == null || !tablet.OnOff || !tablet.Powered || tablet.Screen == null) {
-			_inspectBlend = 0f;
-			_remoteInspecting = false;
-			return;
-		}
-
-		Human human = tablet.RootParentHuman;
-		if (human == null || human.State != EntityState.Alive || human.IsOccluded || human.Animator == null) {
-			_inspectBlend = 0f;
-			return;
-		}
-
-		bool inLeft = human.LeftHandSlot?.Get() == tablet;
-		bool inRight = !inLeft && human.RightHandSlot?.Get() == tablet;
-		if (!inLeft && !inRight) {
-			_inspectBlend = 0f;
-			_remoteInspecting = false;
-			return;
-		}
-
-		bool isLocalHuman = human == InventoryManager.ParentHuman && human.HasAuthority;
-		bool searchLatched = _ui != null && _ui.IsSearchFocused;
-		bool wantInspect = isLocalHuman
-			? (InventoryManager.ActiveHandSlot?.Get() == tablet && (IsLocalInspectInputActive() || searchLatched))
-			: _remoteInspecting;
-
-		float targetBlend = wantInspect ? 1f : 0f;
-		if (_inspectBlend <= 0.0001f && targetBlend <= 0f) {
-			return;
-		}
-
-		_inspectBlend = Mathf.MoveTowards(_inspectBlend, targetBlend, Time.unscaledDeltaTime * InspectTransitionSpeed);
-		if (_inspectBlend <= 0.0001f) {
-			_inspectBlend = 0f;
-			return;
-		}
-
-		float smooth = _inspectBlend * _inspectBlend * (3f - 2f * _inspectBlend);
-		bool useFirstPersonCam = isLocalHuman && !CameraController.IsThirdPerson;
-
-		HandheldInspectIk.Apply(human, tablet.Screen.transform, inLeft, useFirstPersonCam, smooth);
+		return HandheldInspectState.IsLocalActiveHeldTablet(_cartridge);
 	}
 }

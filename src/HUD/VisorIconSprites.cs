@@ -3,18 +3,16 @@
 
 using System;
 using System.Collections.Generic;
-using System.IO;
-using System.Reflection;
+using Stationeers.PrefabKit;
 using Stationeers.UiKit;
 using UnityEngine;
 
 namespace DelightfulDiegetics.HUD;
 
 /// <summary>
-/// Provides crisp monochrome white-on-transparent icons for the Helmet Visor HUD,
-/// combining embedded Signage vector PNGs (Battery, Filter, LogicChip) with
-/// full-bleed procedural <see cref="ProceduralIconCanvas"/> glyphs for food, water,
-/// gases, jetpack, and avionics flight-path markers.
+/// Monochrome white-on-transparent icons for the Helmet Visor HUD, combining embedded
+/// Signage vector PNGs (Battery, Filter, LogicChip) with procedural <see cref="ProceduralIconCanvas"/>
+/// glyphs for food, water, gases, jetpack, and avionics flight-path markers.
 /// </summary>
 internal static class VisorIconSprites {
 	private const string ResourcePrefix = "DelightfulDiegetics.Assets.Icons.";
@@ -56,10 +54,10 @@ internal static class VisorIconSprites {
 	/// <summary>Atmospherics fan / filter icon (tight-cropped).</summary>
 	public static Sprite Filter => GetEmbedded("Icon_Atmospherics.png");
 
-	/// <summary>Crisp 6-branch cryo crystal icon for HARM suit coolant tank.</summary>
+	/// <summary>6-branch cryo crystal icon for HARM suit coolant tank.</summary>
 	public static Sprite Coolant => GetProcedural("Coolant", 38, 38, DrawCoolant);
 
-	/// <summary>Crisp monochrome thruster / jetpack silhouette.</summary>
+	/// <summary>Monochrome thruster / jetpack silhouette.</summary>
 	public static Sprite Thruster => GetProcedural("Thruster", 36, 36, DrawJetpack);
 
 	/// <summary>Avionics prograde flight-path vector marker (circle with left, right, and top wings).</summary>
@@ -92,8 +90,8 @@ internal static class VisorIconSprites {
 	}
 
 	/// <summary>
-	/// Generates a seamlessly tiling 16×16 diagonal hazard-stripe texture (<see cref="TextureWrapMode.Repeat"/>)
-	/// so <see cref="UnityEngine.UI.RawImage.uvRect"/> can scroll the chevrons smoothly while a vertex
+	/// Generates a tiling 16×16 diagonal hazard-stripe texture (<see cref="TextureWrapMode.Repeat"/>)
+	/// so <see cref="UnityEngine.UI.RawImage.uvRect"/> can scroll the chevrons while a vertex
 	/// alpha gradient fades the outer tips to transparent.
 	/// </summary>
 	private static Texture2D CreateHazardTexture(bool fadeLeft) {
@@ -134,17 +132,11 @@ internal static class VisorIconSprites {
 			return existing;
 		}
 
-		Assembly asm = typeof(VisorIconSprites).Assembly;
-		using Stream stream = asm.GetManifestResourceStream(ResourcePrefix + fileName);
-		if (stream == null) return null;
-
-		byte[] bytes = new byte[stream.Length];
-		int read = 0;
-		while (read < bytes.Length) {
-			int n = stream.Read(bytes, read, bytes.Length - read);
-			if (n <= 0) break;
-			read += n;
-		}
+		byte[] bytes = EmbeddedBundleLoader.ReadEmbeddedResource(
+			typeof(VisorIconSprites).Assembly,
+			ResourcePrefix + fileName
+		);
+		if (bytes == null) return null;
 
 		Texture2D tex = new(2, 2, TextureFormat.RGBA32, mipChain: true) {
 			name = $"DD_VisorIcon_{fileName}",
@@ -250,7 +242,7 @@ internal static class VisorIconSprites {
 		DrawBoldSubscript2(c, 27.0f, 4.5f, width: 11.0f, height: 14.5f, halfStroke: 1.75f);
 	}
 
-	/// <summary>Draws a crisp bold '2' starting at (<paramref name="ox"/>, <paramref name="oy"/>).</summary>
+	/// <summary>Draws a bold '2' starting at (<paramref name="ox"/>, <paramref name="oy"/>).</summary>
 	private static void DrawBoldSubscript2(ProceduralIconCanvas c, float ox, float oy, float width, float height, float halfStroke) {
 		float midY = oy + height * 0.50f;
 		float topY = oy + height;
@@ -293,7 +285,7 @@ internal static class VisorIconSprites {
 		c.DrawRing(43.0f, 17.8f, 8.6f, 3.6f);
 	}
 
-	/// <summary>Draws a crisp 6-branch cryo snowflake with tip chevrons and an open hex core.</summary>
+	/// <summary>Draws a 6-branch cryo snowflake with tip chevrons and an open hex core.</summary>
 	private static void DrawCoolant(ProceduralIconCanvas c) {
 		const float cx = 19.0f;
 		const float cy = 19.0f;
@@ -304,7 +296,7 @@ internal static class VisorIconSprites {
 			float uy = Mathf.Sin(ang);
 			c.DrawSegment(cx + ux * 4.2f, cy + uy * 4.2f, cx + ux * r, cy + uy * r, 1.55f);
 
-			// Crisp outward V-chevron near each branch tip
+			// Outward V-chevron near each branch tip
 			float bx = cx + ux * 9.6f;
 			float by = cy + uy * 9.6f;
 			float bAng1 = ang + 48f * Mathf.Deg2Rad;
@@ -315,7 +307,7 @@ internal static class VisorIconSprites {
 		c.DrawRing(cx, cy, 4.2f, 2.2f);
 	}
 
-	/// <summary>Draws a crisp monochrome twin-pack jetpack / thruster silhouette.</summary>
+	/// <summary>Draws a monochrome twin-pack jetpack / thruster silhouette.</summary>
 	private static void DrawJetpack(ProceduralIconCanvas c) {
 		c.FillRect(7, 12, 15, 28);
 		c.FillRect(21, 12, 29, 28);

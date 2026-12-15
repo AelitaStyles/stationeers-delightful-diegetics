@@ -9,6 +9,7 @@ using Assets.Scripts.Inventory;
 using Assets.Scripts.Objects;
 using Assets.Scripts.UI;
 using Assets.Scripts.UI.HelperHints;
+using DelightfulDiegetics.Tools;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
@@ -217,6 +218,21 @@ internal sealed partial class DiegeticHudController : MonoBehaviour {
 		_instance?.ResetSessionState();
 	}
 
+	/// <summary>Returns the configured Contextual HUD fade delay clamped to <c>0.5..15</c> seconds.</summary>
+	private static float GetClampedContextualFadeDelay() =>
+		DiegeticsConfig.ContextualHudFadeDelay != null
+			? Mathf.Clamp(DiegeticsConfig.ContextualHudFadeDelay.Value, 0.5f, 15f)
+			: 3f;
+
+	/// <summary>
+	/// Immediately wakes the Contextual HUD Hands and Clothing strips (e.g. on a blocked pickup attempt).
+	/// </summary>
+	public static void WakeContextualHud() {
+		if (GameManager.IsBatchMode || _instance == null) return;
+		_instance._contextualRemainingTime = GetClampedContextualFadeDelay();
+		_instance._contextualAlpha = Mathf.Max(_instance._contextualAlpha, 0.45f);
+	}
+
 	/// <summary>
 	/// Restores all masked panels and clears the singleton reference on destruction.
 	/// </summary>
@@ -263,8 +279,9 @@ internal sealed partial class DiegeticHudController : MonoBehaviour {
 		ApplyClothingLeftShift(hideMetaHints);
 		ApplyGroup(_vitalsWorldSlots, DiegeticsConfig.ShouldHideVitalsAndWorld && !isTutorial);
 		ApplyGroup(_suitAlertSlots, DiegeticsConfig.ShouldHideSuitAlerts && !isTutorial);
-		ApplyGroup(_hoverTooltipSlots, DiegeticsConfig.ShouldHideHoverTooltip && !isTutorial);
-		UpdateCrosshairTooltip(enableSubtle: hideMetaHints && !DiegeticsConfig.ShouldHideHoverTooltip);
+		bool hideHover = (DiegeticsConfig.ShouldHideHoverTooltip && !isTutorial) || LabellerScreenController.IsAnyEditing;
+		ApplyGroup(_hoverTooltipSlots, hideHover);
+		UpdateCrosshairTooltip(enableSubtle: ShouldEnableSubtleTooltip(isTutorial));
 		UpdateCrosshairTint(HelmetVisorHudController.IsOpticalHudActive && !isTutorial);
 
 		UpdateContextualHud();
@@ -300,9 +317,7 @@ internal sealed partial class DiegeticHudController : MonoBehaviour {
 
 		SyncInventoryWindowSlots();
 
-		float delay = DiegeticsConfig.ContextualHudFadeDelay != null
-			? Mathf.Clamp(DiegeticsConfig.ContextualHudFadeDelay.Value, 0.5f, 15f)
-			: 3f;
+		float delay = GetClampedContextualFadeDelay();
 
 		bool pinned = MouseModeController.AltKeyDown;
 		bool activity = DetectContextualActivity();

@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
+using DelightfulDiegetics.Compat;
+using Stationeers.SensoryKit;
 using System.Collections.Generic;
 using Assets.Scripts;
 using Assets.Scripts.Objects.Clothing;
@@ -9,7 +11,7 @@ using Assets.Scripts.Objects.Electrical;
 using Assets.Scripts.Objects.Entities;
 using Assets.Scripts.Objects.Items;
 using Assets.Scripts.UI;
-using DelightfulDiegetics.Compat;
+using Stationeers.ModKit;
 using UnityEngine;
 using Weather;
 
@@ -20,18 +22,34 @@ namespace DelightfulDiegetics.HUD;
 /// </summary>
 internal sealed partial class HelmetVisorHudController {
 	/// <summary>
-	/// Smoothly slides the compass tape markers horizontally and updates the numeric heading readout.
+	/// Smoothly slides the compass tape markers horizontally (including the cubic ease-out magnetometer
+	/// slew during cold boot) and updates the numeric heading readout.
 	/// </summary>
 	private void UpdateCompass(Human human) {
-		if (human == null) return;
-		Camera cam = Camera.main;
+		if (!human.IsAlive()) return;
+		Camera cam = CameraController.CurrentCamera != null ? CameraController.CurrentCamera : Camera.main;
 		Transform refTransform = cam != null ? cam.transform : human.transform;
 		float heading = Mathf.Repeat(refTransform.eulerAngles.y, 360f);
-		int deg = Mathf.RoundToInt(heading) % 360;
 
-		if (deg != _lastHeadingDeg) {
-			_lastHeadingDeg = deg;
-			_ui.CompassHeading.text = $"{deg:000}°";
+		if (_coldBootActive && _coldBootElapsed < 1.18f) {
+			float u = Mathf.Clamp01((_coldBootElapsed - 0.20f) / 0.98f);
+			float inv = 1f - u;
+			heading = Mathf.Repeat(heading + inv * inv * inv * 135f, 360f);
+		}
+
+		if (_coldBootActive && _coldBootElapsed < ColdBootCompassLockTime) {
+			if (_lastHeadingDeg != -2) {
+				_lastHeadingDeg = -2;
+				_ui.CompassHeading.text = "---°";
+				_ui.CompassHeading.color = VisorHudBuilder.AmberSecondary;
+			}
+		} else {
+			int deg = Mathf.RoundToInt(heading) % 360;
+			if (deg != _lastHeadingDeg) {
+				_lastHeadingDeg = deg;
+				_ui.CompassHeading.text = $"{deg:000}°";
+				_ui.CompassHeading.color = VisorHudBuilder.AmberPrimary;
+			}
 		}
 
 		float halfWidth = VisorHudBuilder.CompassTapeHalfWidth;
@@ -63,6 +81,30 @@ internal sealed partial class HelmetVisorHudController {
 			Color col = marker.BaseColor;
 			col.a *= edgeFade;
 			marker.Graphic.color = col;
+		}
+	}
+
+	/// <summary>
+	/// Discards any queued off-thread sound alert while visor systems are inactive.
+	/// </summary>
+	private static void DrainPendingSoundAlert() {
+		lock (SoundAlertLock) {
+			_pendingSoundAlertSuitId = 0;
+			_pendingSoundAlertCode = 0;
+		}
+	}
+
+	/// <summary>
+	/// Ages and expires rolling visor chat entries each unpaused frame.
+	/// </summary>
+	private void AgeCommsEntries() {
+		float dt = WorldManager.IsGamePaused ? 0f : Time.unscaledDeltaTime;
+		if (dt <= 0f) return;
+		for (int i = _commsEntries.Count - 1; i >= 0; i--) {
+			_commsEntries[i].Age += dt;
+			if (_commsEntries[i].Age >= CommsTotalDuration) {
+				_commsEntries.RemoveAt(i);
+			}
 		}
 	}
 
@@ -102,10 +144,12 @@ internal sealed partial class HelmetVisorHudController {
 			} else if (_suitAlertRemainingTime > 0f && !WorldManager.IsGamePaused) {
 				_suitAlertRemainingTime = Mathf.Max(0f, _suitAlertRemainingTime - Time.unscaledDeltaTime);
 			}
-		} else if (_suitAlertRemainingTime > 0f && !WorldManager.IsGamePaused) {
-			_suitAlertRemainingTime = Mathf.Max(0f, _suitAlertRemainingTime - Time.unscaledDeltaTime);
-			if (_suitAlertRemainingTime <= 0f) {
-				_activeSuitAlert = SoundAlert.None;
+		} else if (_suitAlertRemainingTime > 0f) {
+			if (!WorldManager.IsGamePaused) {
+				_suitAlertRemainingTime = Mathf.Max(0f, _suitAlertRemainingTime - Time.unscaledDeltaTime);
+				if (_suitAlertRemainingTime <= 0f) {
+					_activeSuitAlert = SoundAlert.None;
+				}
 			}
 		} else if (_activeSuitAlert != SoundAlert.None) {
 			_activeSuitAlert = SoundAlert.None;
@@ -130,6 +174,14 @@ internal sealed partial class HelmetVisorHudController {
 			_bannerColor = col;
 			_bannerCritical = crit;
 			_bannerAnimated = crit || col == VisorHudBuilder.WarningOrange;
+		} else if (systemsActive && _coldBootActive && _coldBootElapsed >= ColdBootPostLockTime && _coldBootElapsed < ColdBootBannerEndTime) {
+			wantBanner = true;
+			bool hasFault = HasColdBootHardwareWarning(human, suit, _coldBootIsRobot);
+			bool allowAnim = !SensoryConfig.EffectiveSensoryVisuals || SensoryConfig.EffectiveSensoryRadiationFlashes;
+			_bannerText = hasFault ? (_coldBootIsRobot ? "CHECK SYSTEMS" : "CHECK SUIT") : "SYSTEMS ONLINE";
+			_bannerColor = hasFault ? VisorHudBuilder.WarningOrange : VisorHudBuilder.AmberPrimary;
+			_bannerCritical = false;
+			_bannerAnimated = hasFault && allowAnim;
 		}
 
 		float target = wantBanner ? 1f : 0f;
@@ -159,7 +211,9 @@ internal sealed partial class HelmetVisorHudController {
 		}
 
 		if (_ui.CompassBannerLabel != null) {
-			_ui.CompassBannerLabel.text = _bannerText;
+			if (_ui.CompassBannerLabel.text != _bannerText) {
+				_ui.CompassBannerLabel.text = _bannerText;
+			}
 			_ui.CompassBannerLabel.color = _bannerColor;
 		}
 
@@ -223,6 +277,46 @@ internal sealed partial class HelmetVisorHudController {
 	}
 
 	/// <summary>
+	/// Evaluates actual suit or Droid hardware health on cold-boot POST completion so the compass banner
+	/// reports <c>CHECK SUIT</c> / <c>CHECK SYSTEMS</c> when a real fault exists instead of <c>SYSTEMS ONLINE</c>.
+	/// </summary>
+	private static bool HasColdBootHardwareWarning(Human human, ISuit suit, bool isRobot) {
+		if (isRobot) {
+			if (human == null) return false;
+			return PlayerStateHelper.IsDroidOnReserveCapacitor(human)
+				|| PlayerStateHelper.IsUsingHandheldAuxBattery(human)
+				|| PlayerStateHelper.GetPrimaryPowerRatio(human) < 0.20f
+				|| PlayerStateHelper.GetDroidBatteryDamageRatio(human) > 0.08f
+				|| PlayerStateHelper.GetPeakOrganDamageRatio(human) > 0.05f
+				|| PlayerStateHelper.GetDroidLiquidSubmersion(human) > 0.10f;
+		}
+
+		if (suit == null || !suit.AsThing.IsAlive()) return false;
+		if (!suit.Battery.IsAlive() || suit.Battery.PowerRatio < 0.20f) return true;
+		if (!suit.AirTank.IsAlive() || suit.AirTank.InternalAtmosphere == null
+			|| suit.AirTank.InternalAtmosphere.PressureGassesAndLiquids.ToFloat() < 1500f) {
+			return true;
+		}
+		if (suit.EmptyFilter || suit.LowFilter) return true;
+		if (suit.HasWasteTankSlot) {
+			if (!suit.WasteTank.IsAlive() || suit.WasteTank.InternalAtmosphere == null) return true;
+			float maxWaste = suit.WasteMaxPressure.ToFloat();
+			if (maxWaste > 0.01f && suit.WasteTank.InternalAtmosphere.PressureGassesAndLiquids.ToFloat() / maxWaste > 0.65f) {
+				return true;
+			}
+		}
+		if (HasDedicatedCoolantSlot(suit, out SuitBase sb)) {
+			if (!sb.CoolantTank.IsAlive() || sb.CoolantTank.IsBroken || sb.IsCoolantWarning() || sb.IsCoolantCritical()) {
+				return true;
+			}
+		}
+		if (suit.AsThing.DamageState != null && suit.AsThing.DamageState.TotalRatio > 0.05f) return true;
+
+		StatusUpdates su = StatusUpdates.Instance;
+		return PlayerStateHelper.IsStatusActive(su?.LeakWarning) || PlayerStateHelper.IsStatusActive(su?.LeakCritical);
+	}
+
+	/// <summary>
 	/// Records a formatted chat transmission into the rolling visor <c>COMMS</c> buffer.
 	/// </summary>
 	private void AddCommsMessage(string displayName, string chatText, bool isLocal) {
@@ -245,19 +339,15 @@ internal sealed partial class HelmetVisorHudController {
 	private void UpdateCommsPanel(bool systemsActive) {
 		if (_ui?.CommsContainer == null || _ui.CommsGroup == null) return;
 
-		float dt = WorldManager.IsGamePaused ? 0f : Time.unscaledDeltaTime;
-		for (int i = _commsEntries.Count - 1; i >= 0; i--) {
-			_commsEntries[i].Age += dt;
-			if (_commsEntries[i].Age >= CommsTotalDuration) {
-				_commsEntries.RemoveAt(i);
-			}
-		}
-
 		string voiceLabel = null;
 		bool hasVoiceMode = systemsActive && CommsModCompat.TryGetVoiceModeLabel(out voiceLabel);
-		bool showPanel = systemsActive && (_commsEntries.Count > 0 || hasVoiceMode);
+		bool isTyping = systemsActive && InlineCommsInputController.IsTyping;
+		bool showPanel = systemsActive && (_commsEntries.Count > 0 || hasVoiceMode || isTyping);
 
 		if (!showPanel) {
+			if (_ui.CommsComposeRoot != null && _ui.CommsComposeRoot.activeSelf) {
+				_ui.CommsComposeRoot.SetActive(false);
+			}
 			if (_ui.CommsContainer.activeSelf) {
 				_ui.CommsContainer.SetActive(false);
 			}
@@ -270,10 +360,14 @@ internal sealed partial class HelmetVisorHudController {
 		}
 
 		if (_ui.CommsVoiceLabel != null) {
-			_ui.CommsVoiceLabel.text = hasVoiceMode ? $"VOX {voiceLabel}" : string.Empty;
+			string nextVoice = hasVoiceMode ? voiceLabel : string.Empty;
+			if (!string.Equals(nextVoice, _lastCommsVoiceLabel, System.StringComparison.Ordinal)) {
+				_lastCommsVoiceLabel = nextVoice;
+				_ui.CommsVoiceLabel.text = hasVoiceMode ? $"VOX {voiceLabel}" : string.Empty;
+			}
 		}
 
-		float peakAlpha = hasVoiceMode ? 0.85f : 0f;
+		float peakAlpha = isTyping ? 1f : (hasVoiceMode ? 0.85f : 0f);
 		for (int i = 0; i < _ui.CommsSlots.Count; i++) {
 			VisorHudBuilder.CommsMessageSlot slot = _ui.CommsSlots[i];
 			if (i < _commsEntries.Count) {
@@ -294,6 +388,31 @@ internal sealed partial class HelmetVisorHudController {
 			}
 		}
 
+		if (_ui.CommsComposeRoot != null) {
+			if (isTyping) {
+				if (!_ui.CommsComposeRoot.activeSelf) {
+					_ui.CommsComposeRoot.SetActive(true);
+					_lastComposeText = null;
+				}
+				if (_ui.CommsComposeText != null) {
+					string rawText = InlineCommsInputController.CurrentText;
+					int caretPos = InlineCommsInputController.CaretPosition;
+					bool caretVis = InlineCommsInputController.IsCaretVisible;
+					if (!string.Equals(rawText, _lastComposeText, System.StringComparison.Ordinal)
+						|| caretPos != _lastComposeCaret
+						|| caretVis != _lastComposeCaretVisible) {
+						_lastComposeText = rawText;
+						_lastComposeCaret = caretPos;
+						_lastComposeCaretVisible = caretVis;
+						_ui.CommsComposeText.text = CommsTextFormatter.FormatComposeLine(rawText, caretPos, caretVis, visorStyle: true);
+					}
+				}
+			} else if (_ui.CommsComposeRoot.activeSelf) {
+				_ui.CommsComposeRoot.SetActive(false);
+				_lastComposeText = null;
+			}
+		}
+
 		_ui.CommsGroup.alpha = peakAlpha;
 	}
 
@@ -302,7 +421,7 @@ internal sealed partial class HelmetVisorHudController {
 	/// triggering a top-right slide-in warning. Never triggers if no jetpack is attached.
 	/// </summary>
 	private void UpdateJetpackEmptyAttempt(Human human, bool systemsActive) {
-		if (!systemsActive || human == null || !human.TryGetJetpack(out Jetpack jetpack) || jetpack == null) {
+		if (!systemsActive || !human.IsAlive() || !human.TryGetJetpack(out Jetpack jetpack) || !jetpack.IsAlive()) {
 			_jetpackEmptyWarnTimer = 0f;
 			return;
 		}
@@ -332,17 +451,18 @@ internal sealed partial class HelmetVisorHudController {
 	/// Returns <c>true</c> when <paramref name="jetpack"/> has no usable propellant or battery charge.
 	/// </summary>
 	private static bool IsJetpackEmpty(Jetpack jetpack) {
-		if (jetpack == null) return false;
+		if (!jetpack.IsAlive()) return false;
 		if (jetpack.IsGasPowered) {
 			if (jetpack.PropellentSlot == null
 				|| !jetpack.PropellentSlot.Contains(out GasCanister propCan)
+				|| !propCan.IsAlive()
 				|| propCan.InternalAtmosphere == null) {
 				return true;
 			}
 			return propCan.InternalAtmosphere.PressureGassesAndLiquids.ToFloat() < 50f;
 		}
 		if (jetpack is JetpackElectric elecJet) {
-			return elecJet.Battery == null || elecJet.Battery.PowerStored <= 0f;
+			return !elecJet.Battery.IsAlive() || elecJet.Battery.PowerStored <= 0f;
 		}
 		return !jetpack.HasPropellent;
 	}
@@ -352,7 +472,7 @@ internal sealed partial class HelmetVisorHudController {
 	/// contextual warning strip and enqueue centre-visor escalation banners on severity transitions.
 	/// Aggregates peak severity per alert name because Warning and Critical entries share a <c>DisplayName</c>.
 	/// </summary>
-	private void UpdateActiveWarnings() {
+	private void UpdateActiveWarnings(ISuit suit) {
 		List<StatusUpdate> all = StatusUpdates.AllStatusUpdates;
 		if (all == null || StatusUpdates.firstTime) {
 			HideWarningBadgesFrom(0);
@@ -362,15 +482,22 @@ internal sealed partial class HelmetVisorHudController {
 		_currentAlertSeverity.Clear();
 		_activeAlertUpdates.Clear();
 
+		bool isEmergencySuit = PlayerStateHelper.IsEmergencySuit(suit);
 		StatusUpdates suMgr = StatusUpdates.Instance;
 		for (int i = 0; i < all.Count; i++) {
 			StatusUpdate su = all[i];
 			if (su == null || string.IsNullOrEmpty(su.DisplayName)) continue;
 			if (su.Type != StatusUpdateType.Warning && su.Type != StatusUpdateType.Critical) continue;
 
-			bool active = su._lastFlashState || su._lastStaticState;
-			int severity = !active ? 0 : (su.Type == StatusUpdateType.Critical ? 2 : 1);
 			string key = GetAlertFamilyKey(suMgr, su);
+			bool suppressedMissingSlot = isEmergencySuit && (
+				(key == "POWER" && !suit.Battery.IsAlive())
+				|| (key == "AIR_TANK" && !suit.AirTank.IsAlive())
+				|| (key == "WASTE" && !suit.WasteTank.IsAlive())
+				|| (key == "FILTER" && !suit.HasFilters)
+			);
+			bool active = !suppressedMissingSlot && (su._lastFlashState || su._lastStaticState);
+			int severity = !active ? 0 : (su.Type == StatusUpdateType.Critical ? 2 : 1);
 
 			if (!_currentAlertSeverity.TryGetValue(key, out int existing) || severity > existing) {
 				_currentAlertSeverity[key] = severity;
@@ -386,7 +513,7 @@ internal sealed partial class HelmetVisorHudController {
 			_lastAlertLabel[JetpackEmptyAlertKey] = "JETPACK EMPTY";
 		}
 
-		bool canAnimateNewAlert = _helmetActiveElapsedTime >= InitialAlertAnimSuppressSeconds;
+		bool canAnimateNewAlert = _helmetActiveElapsedTime >= InitialAlertAnimSuppressSeconds || _coldBootActive;
 		foreach (KeyValuePair<string, int> pair in _currentAlertSeverity) {
 			_lastAlertSeverity.TryGetValue(pair.Key, out int prevSeverity);
 			_lastAlertSeverity[pair.Key] = pair.Value;

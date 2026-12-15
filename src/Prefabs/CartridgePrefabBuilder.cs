@@ -34,7 +34,13 @@ internal static class CartridgePrefabBuilder {
 			return;
 		}
 
-		Cartridge cartridge = PrefabCloneHelper.CloneAndRegister<Cartridge>(
+		PrefabLocalization.RegisterThing(
+			StationpediaCartridgeHash,
+			StationpediaCartridgeDisplayName,
+			"Provides in-world Stationpedia reference browsing on a Tablet."
+		);
+
+		PrefabCloneHelper.CloneAndRegister<Cartridge>(
 			SourceCartridgeName,
 			StationpediaCartridgeName,
 			StationpediaCartridgeHash,
@@ -44,10 +50,6 @@ internal static class CartridgePrefabBuilder {
 			out _generatedThumbnail,
 			c => c.gameObject.AddComponent<StationpediaCartridgeBehaviour>()
 		);
-
-		if (cartridge != null && Cartridge.AllCartridgePrefabs is { } cartridgePrefabs && !cartridgePrefabs.Contains(cartridge)) {
-			cartridgePrefabs.Add(cartridge);
-		}
 	}
 
 	/// <summary>

@@ -1,0 +1,157 @@
+// Copyright (c) 2026 Aelita Styles
+// IC10 minification concepts adapted from StationeersIC10Editor by aproposmath (MIT License)
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Text;
+
+namespace DelightfulDiegetics.Boards.Ic10;
+
+/// <summary>Original source file and 1-based line number for an emitted IC10 output line.</summary>
+internal readonly struct Ic10SourceLocation {
+	public readonly string File;
+	public readonly int Line;
+
+	public Ic10SourceLocation(string file, int line) {
+		File = file ?? string.Empty;
+		Line = line;
+	}
+
+	/// <inheritdoc />
+	public override string ToString() => string.IsNullOrEmpty(File) ? $"L{Line}" : $"{File}:{Line}";
+}
+
+/// <summary>Maps 0-based emitted IC10 chip line numbers back to their original source file and 1-based line.</summary>
+internal sealed class Ic10SourceMap {
+	private readonly List<Ic10SourceLocation> _lines;
+
+	public Ic10SourceMap() {
+		_lines = new List<Ic10SourceLocation>();
+	}
+
+	public Ic10SourceMap(List<Ic10SourceLocation> lines) {
+		_lines = lines ?? new List<Ic10SourceLocation>();
+	}
+
+	public int OutputLineCount => _lines.Count;
+
+	/// <summary>Appends a source mapping for the next emitted 0-based output line.</summary>
+	public void AddMapping(Ic10SourceLocation location) => _lines.Add(location);
+
+	/// <summary>Resolves a 0-based chip error line index to its original source location.</summary>
+	public bool TryResolve(int zeroBasedOutputLine, out Ic10SourceLocation location) {
+		if (zeroBasedOutputLine >= 0 && zeroBasedOutputLine < _lines.Count) {
+			location = _lines[zeroBasedOutputLine];
+			return true;
+		}
+		location = default;
+		return false;
+	}
+}
+
+/// <summary>Result of preprocessing and optionally optimising an IC10 script.</summary>
+internal sealed class Ic10CompileResult {
+	public bool Success { get; set; }
+	public string ErrorMessage { get; set; } = string.Empty;
+	public string Code { get; set; } = string.Empty;
+	public int LineCount { get; set; }
+	public int ByteCount { get; set; }
+	public Ic10SourceMap SourceMap { get; set; }
+}
+
+/// <summary>
+/// Multi-pass optimising IC10 compiler driver with fast-preview vs full-export modes and
+/// a hard 1024-line / 32768-byte guardrail for modded chips.
+/// </summary>
+internal static class Ic10Compiler {
+	public const int MaxOptimisedLines = 1024;
+	public const int MaxOptimisedBytes = 32768;
+	private const int MaxFixedPointIterations = 6;
+
+	/// <summary>
+	/// Expands <c>#include</c> directives and optionally runs the optimising compiler pipeline on
+	/// <paramref name="source"/>. Set <paramref name="aggressive"/> to <c>false</c> for instant
+	/// live-typing previews and <c>true</c> for full export optimisation.
+	/// </summary>
+	public static Ic10CompileResult Compile(
+		string source,
+		string rootFileName,
+		bool minify,
+		Func<string, string> includeResolver = null,
+		Func<string, int?> enumResolver = null,
+		bool aggressive = true
+	) {
+		if (!Ic10Preprocessor.Expand(source, rootFileName, includeResolver, out List<Ic10Preprocessor.RawLine> expanded, out string error)) {
+			return new Ic10CompileResult {
+				Success = false,
+				ErrorMessage = error
+			};
+		}
+
+		if (!minify) {
+			return BuildUnminifiedResult(expanded);
+		}
+
+		Ic10Program program = Ic10Preprocessor.LowerToIr(expanded);
+
+		// Hard guardrail: scripts past 1024 instructions or 32768 bytes bypass heavy passes and emit linearly.
+		int inputBytes = Encoding.UTF8.GetByteCount(source ?? string.Empty);
+		if (program.Instructions.Count > MaxOptimisedLines || inputBytes > MaxOptimisedBytes) {
+			return Ic10CodeGen.Emit(program, enumResolver);
+		}
+
+		int maxIters = aggressive ? MaxFixedPointIterations : 3;
+		for (int iter = 0; iter < maxIters; iter++) {
+			bool changed = false;
+			changed |= Ic10Cfg.PruneUnreachable(program);
+			if (aggressive) {
+				changed |= Ic10SsaPasses.Run(program);
+			}
+			changed |= Ic10DataflowPasses.Run(program);
+			changed |= Ic10PeepholePasses.Run(program);
+			changed |= Ic10CfgPasses.Run(program);
+			if (aggressive) {
+				changed |= Ic10TransformPasses.Run(program);
+			} else {
+				changed |= Ic10RegisterAllocator.Run(program);
+			}
+			if (!changed) break;
+		}
+
+		if (aggressive) {
+			// Post-convergence backend: mini e-graph + superoptimiser, outlining, Chaitin-Briggs colouring & constant pooling.
+			if (Ic10EGraph.Run(program)) {
+				Ic10DataflowPasses.Run(program);
+			}
+			if (Ic10CfgPasses.OutlineRepeatedBlocks(program)) {
+				Ic10Cfg.PruneUnreachable(program);
+				Ic10CfgPasses.RemoveUnusedLabels(program);
+			}
+			Ic10RegisterAllocator.RunAggressiveBackend(program);
+		}
+
+		return Ic10CodeGen.Emit(program, enumResolver);
+	}
+
+	/// <summary>Emits expanded lines without minification while recording the 1:1 source map.</summary>
+	private static Ic10CompileResult BuildUnminifiedResult(List<Ic10Preprocessor.RawLine> expanded) {
+		StringBuilder sb = new();
+		List<Ic10SourceLocation> map = new(expanded.Count);
+
+		for (int i = 0; i < expanded.Count; i++) {
+			if (i > 0) sb.Append('\n');
+			sb.Append(expanded[i].RawText);
+			map.Add(expanded[i].Origin);
+		}
+
+		string code = sb.ToString();
+		return new Ic10CompileResult {
+			Success = true,
+			Code = code,
+			LineCount = expanded.Count,
+			ByteCount = Encoding.UTF8.GetByteCount(code),
+			SourceMap = new Ic10SourceMap(map)
+		};
+	}
+}

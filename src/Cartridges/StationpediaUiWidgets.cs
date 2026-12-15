@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
+using DelightfulDiegetics.Compat;
 using System;
 using System.Collections.Generic;
 using Assets.Scripts.UI;
-using DelightfulDiegetics.Compat;
 using Stationeers.UiKit;
 using UnityEngine;
 using UnityEngine.UI;
@@ -19,10 +19,11 @@ internal static class StationpediaUiWidgets {
 	/// <summary>
 	/// Renders a 2-column grid of clickable <see cref="StationpediaPage"/> cards with icons.
 	/// </summary>
-	public static void RenderPageGrid(Transform parent, IReadOnlyList<StationpediaPage> pages, Action<string> onOpenPage) {
-		ScreenListBuilder.CreateTwoColumnGrid(
+	public static void RenderPageGrid(Transform parent, IReadOnlyList<StationpediaPage> pages, Action<string> onOpenPage, int columns = 2) {
+		ScreenListBuilder.CreateMultiColumnGrid(
 			parent,
 			pages,
+			columns: columns,
 			"PageGridRow",
 			rowHeight: 30f,
 			spacing: 5f,
@@ -59,8 +60,8 @@ internal static class StationpediaUiWidgets {
 	/// <summary>
 	/// Renders up to 12 extracted page links as a 2-column grid of navigation chips.
 	/// </summary>
-	public static void AddLinkChips(Transform parent, List<(string key, string label)> links, Action<string> onOpenPage) {
-		ScreenLayoutBuilder.AddLinkChips(parent, links, onOpenPage);
+	public static void AddLinkChips(Transform parent, List<(string key, string label)> links, Action<string> onOpenPage, int columns = 2) {
+		ScreenLayoutBuilder.AddLinkChips(parent, links, onOpenPage, columns: columns);
 	}
 
 	/// <summary>

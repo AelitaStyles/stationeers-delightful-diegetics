@@ -51,6 +51,18 @@ internal static partial class VisorHudBuilder {
 	/// <summary>Faint unlit phosphor segment colour.</summary>
 	public static readonly Color AmberUnlit = UiTheme.Rgb(255, 162, 42, 0.24f);
 
+	/// <summary>Surplus P1 green CRT primary colour for disposable Emergency Suit telemetry.</summary>
+	public static readonly Color P1GreenPrimary = UiTheme.Rgb(98, 255, 118, 1.00f);
+
+	/// <summary>Surplus P1 green CRT secondary colour for legal notices and subordinate units.</summary>
+	public static readonly Color P1GreenSecondary = UiTheme.Rgb(92, 242, 112, 0.90f);
+
+	/// <summary>Surplus P1 green CRT section-header colour.</summary>
+	public static readonly Color P1GreenHeader = UiTheme.Rgb(98, 248, 116, 0.86f);
+
+	/// <summary>Surplus P1 green CRT hairline divider colour.</summary>
+	public static readonly Color P1GreenDim = UiTheme.Rgb(86, 232, 106, 0.62f);
+
 	/// <summary>Bright orange-amber for active warnings.</summary>
 	public static readonly Color WarningOrange = UiTheme.Rgb(255, 120, 24, 1.00f);
 
@@ -66,6 +78,7 @@ internal static partial class VisorHudBuilder {
 	internal enum VisorProfile : byte {
 		None = 0,
 		SpaceHelmet,
+		EmergencyHelmet,
 		HardsuitHelmet,
 		HarmHelmet,
 		SensorLenses
@@ -103,7 +116,6 @@ internal static partial class VisorHudBuilder {
 		// Top centre sliding compass + drop-down alert banner
 		public readonly List<CompassMarkerSlot> CompassMarkers = new(CompassMarkerCount);
 		public TextMeshProUGUI CompassHeading;
-		public RectTransform CompassHeadingRect;
 		public GameObject CompassBannerRoot;
 		public RectTransform CompassBannerContent;
 		public CanvasGroup CompassBannerGroup;
@@ -118,14 +130,8 @@ internal static partial class VisorHudBuilder {
 		public CanvasGroup CommsGroup;
 		public TextMeshProUGUI CommsVoiceLabel;
 		public readonly List<CommsMessageSlot> CommsSlots = new(MaxCommsMessages);
-
-		// Centre-upper cold-boot POST telemetry overlay (shown only on unpowered -> powered transitions)
-		public GameObject ColdBootRoot;
-		public CanvasGroup ColdBootGroup;
-		public RectTransform ColdBootRuleRect;
-		public TextMeshProUGUI ColdBootTitle;
-		public TextMeshProUGUI ColdBootBody;
-		public RectTransform ColdBootBarFill;
+		public GameObject CommsComposeRoot;
+		public TextMeshProUGUI CommsComposeText;
 
 		// Top right contextual warning badges
 		public GameObject WarningsContainer;
@@ -134,8 +140,7 @@ internal static partial class VisorHudBuilder {
 		// Bottom left: Biometrics (single-line ECG + BPM/status badge + Food/Water pips) + Suit Hardware
 		public GameObject BiometricsGroup;
 		public TextMeshProUGUI BiometricsHeader;
-		public VisorEcgMonitor EcgMonitor;
-		public RawImage EcgImage;
+		public Stationeers.SensoryKit.EcgWaveformGraphic EcgGraphic;
 		public Image EcgBpmBadgeBg;
 		public TextMeshProUGUI EcgBpmValue;
 		public TextMeshProUGUI EcgBpmUnit;
@@ -143,6 +148,12 @@ internal static partial class VisorHudBuilder {
 		public VisorInlineMetric WaterItem;
 
 		public GameObject SuitGroup;
+		public TextMeshProUGUI SuitHeaderText;
+		public Image SuitHeaderRule;
+		public GameObject SuitStripRow;
+		public GameObject EmergencyIntegrityRow;
+		public VisorInlineMetric EmergencyIntegrityItem;
+		public TextMeshProUGUI EmergencyIntegrityLabel;
 		public TextMeshProUGUI SuitPressure;
 		public TextMeshProUGUI SuitTemp;
 		public VisorInlineMetric BatteryItem;
@@ -151,13 +162,16 @@ internal static partial class VisorHudBuilder {
 		public VisorInlineMetric CoolantItem;
 		public VisorInlineMetric FilterItem;
 
-		// Bottom right: External world
+		// Bottom right: External world (or Emergency Suit legal disclaimer in budget mode)
+		public GameObject ExternalHeaderRow;
+		public GameObject ExternalAtmosRow;
 		public Image ExternalRuleLeft;
 		public Image ExternalStatusBg;
 		public TextMeshProUGUI ExternalStatusLabel;
 		public TextMeshProUGUI ExternalPressure;
 		public TextMeshProUGUI ExternalTemp;
 		public TextMeshProUGUI ExternalClock;
+		public GameObject EmergencyDisclaimerRoot;
 
 		// Contextual EVA jetpack flight brackets flanking the crosshair
 		public GameObject FlightRoot;
@@ -215,7 +229,7 @@ internal static partial class VisorHudBuilder {
 		}
 
 		/// <summary>
-		/// Displays a percentage metric as 5 crisp phosphor pips beside the icon (no redundant '%' text).
+		/// Displays a percentage metric as 5 phosphor pips beside the icon (no redundant '%' text).
 		/// </summary>
 		public void SetPips(float ratio, Color accentColor) {
 			if (PipsRoot != null && !PipsRoot.activeSelf) PipsRoot.SetActive(true);
@@ -224,10 +238,11 @@ internal static partial class VisorHudBuilder {
 			float clamped = Mathf.Clamp01(ratio);
 			int filled = clamped <= 0.001f ? 0 : Mathf.Clamp(Mathf.CeilToInt(clamped * Pips.Length), 1, Pips.Length);
 			Color pipCol = new(accentColor.r, accentColor.g, accentColor.b, accentColor.a * 0.96f);
+			Color unlitCol = new(accentColor.r, accentColor.g, accentColor.b, accentColor.a * 0.24f);
 
 			if (Icon != null) Icon.color = accentColor;
 			for (int i = 0; i < Pips.Length; i++) {
-				Pips[i].color = i < filled ? pipCol : AmberUnlit;
+				Pips[i].color = i < filled ? pipCol : unlitCol;
 			}
 		}
 
@@ -298,7 +313,6 @@ internal static partial class VisorHudBuilder {
 		BuildCornerBrackets(canvasRect, ui);
 		BuildCompass(canvasRect, ui);
 		BuildCommsPanel(canvasRect, ui);
-		BuildColdBootOverlay(canvasRect, ui);
 		BuildWarningsStrip(canvasRect, ui);
 		BuildBottomLeftTelemetry(canvasRect, ui);
 		BuildBottomRightExternal(canvasRect, ui);
@@ -333,6 +347,23 @@ internal static partial class VisorHudBuilder {
 		float maxLagPitch = 1.6f;
 
 		switch (profile) {
+		case VisorProfile.EmergencyHelmet:
+			// Clears the Emergency Space Helmet's prominent lower-side rebreather bolsters and upper circular dome arc
+			frustumFill = 0.78f;
+			refHeight = 680f;
+			cornerMargin = new Vector2(152f, 112f);
+			compassY = -18f;
+			bottomLeftPos = new Vector2(74f, 38f);
+			bottomRightPos = new Vector2(-74f, 38f);
+			warningsPos = new Vector2(-152f, -112f);
+			yawDeg = 12f;
+			pitchCornerTop = -4.5f;
+			pitchPanelBottom = 5.5f;
+			zPull = 26f;
+			maxLagYaw = 1.0f;
+			maxLagPitch = 0.9f;
+			break;
+
 		case VisorProfile.HardsuitHelmet:
 			// Clears top-centre trapezoid brow latch and nudges clear of bottom chin rim
 			frustumFill = 0.81f;
@@ -385,7 +416,7 @@ internal static partial class VisorHudBuilder {
 			break;
 
 		default:
-			// Wide panoramic bubble dome (Space Helmet, Emergency Space Helmet, Icarus Helmet)
+			// Wide panoramic bubble dome (Space Helmet, Icarus Helmet)
 			frustumFill = 0.84f;
 			refHeight = ReferenceHeight;
 			cornerMargin = new Vector2(24f, 24f);
@@ -477,9 +508,10 @@ internal static partial class VisorHudBuilder {
 	/// <summary>
 	/// Inserts an invisible flexible horizontal spacer into a full-width strip to justify elements cleanly.
 	/// </summary>
-	private static void AddFlexibleSpacer(Transform parent) {
+	private static GameObject AddFlexibleSpacer(Transform parent) {
 		GameObject spacer = UiPrimitives.CreateChild(parent, "Spacer", typeof(RectTransform), typeof(LayoutElement));
 		spacer.GetComponent<LayoutElement>().flexibleWidth = 1f;
+		return spacer;
 	}
 
 	/// <summary>
@@ -602,6 +634,7 @@ internal static partial class VisorHudBuilder {
 		string name,
 		string title,
 		out TextMeshProUGUI headerLabel,
+		out Image ruleImage,
 		float ruleWidth = 235f
 	) {
 		GameObject group = UiPrimitives.CreateChild(parent, name, typeof(RectTransform), typeof(VerticalLayoutGroup));
@@ -613,7 +646,7 @@ internal static partial class VisorHudBuilder {
 		layout.childForceExpandHeight = false;
 		layout.childAlignment = TextAnchor.LowerLeft;
 
-		headerLabel = AddSectionHeader(group.transform, title, TextAlignmentOptions.MidlineLeft, ruleWidth);
+		headerLabel = AddSectionHeader(group.transform, title, TextAlignmentOptions.MidlineLeft, out ruleImage, ruleWidth);
 		return group;
 	}
 
@@ -624,6 +657,7 @@ internal static partial class VisorHudBuilder {
 		Transform parent,
 		string title,
 		TextAlignmentOptions alignment,
+		out Image ruleImage,
 		float ruleWidth = 0f
 	) {
 		GameObject hdrBlock = UiPrimitives.CreateChild(parent, "HeaderBlock", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(LayoutElement));
@@ -665,6 +699,7 @@ internal static partial class VisorHudBuilder {
 		Image ruleImg = ruleGo.GetComponent<Image>();
 		ruleImg.color = AmberDim;
 		ruleImg.raycastTarget = false;
+		ruleImage = ruleImg;
 		return header;
 	}
 

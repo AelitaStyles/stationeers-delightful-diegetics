@@ -273,17 +273,10 @@ internal static class StationpediaAscendedCompat {
 		}
 
 		try {
-			byte[] bytes = File.ReadAllBytes(fullPath);
-			Texture2D tex = new(2, 2, TextureFormat.RGBA32, false);
-			if (!ImageConversion.LoadImage(tex, bytes, markNonReadable: true)) {
-				Object.Destroy(tex);
-				_imageSpriteCache[cleanName] = null;
-				return null;
+			Sprite sprite = Stationeers.PrefabKit.PrefabTextureHelper.LoadPngSpriteFromFile(fullPath, cleanName);
+			if (sprite != null && sprite.texture != null) {
+				_loadedTextures.Add(sprite.texture);
 			}
-
-			tex.wrapMode = TextureWrapMode.Clamp;
-			_loadedTextures.Add(tex);
-			Sprite sprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f);
 			_imageSpriteCache[cleanName] = sprite;
 			return sprite;
 		} catch (Exception ex) {
@@ -312,26 +305,22 @@ internal static class StationpediaAscendedCompat {
 		_deviceDatabaseProp = AccessTools.Property(modType, "DeviceDatabase");
 		_genericDescriptionsProp = AccessTools.Property(modType, "GenericDescriptions");
 
-		_mechanicsRegistryType = AccessTools.TypeByName("StationpediaAscended.Data.GameMechanicsRegistry");
-		if (_mechanicsRegistryType != null) {
+		if (SoftModCompat.TryFindType("StationpediaAscended.Data.GameMechanicsRegistry", out _mechanicsRegistryType)) {
 			_mechanicsPagesProp = AccessTools.Property(_mechanicsRegistryType, "GameMechanicsPages");
 		}
 
-		Type jsonGuideType = AccessTools.TypeByName("StationpediaAscended.Data.JsonGuideLoader");
-		if (jsonGuideType != null) {
+		if (SoftModCompat.TryFindType("StationpediaAscended.Data.JsonGuideLoader", out Type jsonGuideType)) {
 			_jsonGuideGetGuide = AccessTools.Method(jsonGuideType, "GetGuide", new[] { typeof(string) });
 			_jsonGuideToDeviceDescriptions = AccessTools.Method(jsonGuideType, "ToDeviceDescriptions");
 			_jsonGuideRegisterPages = AccessTools.Method(jsonGuideType, "RegisterGuidePages");
 		}
 
-		Type jsonMechanicsType = AccessTools.TypeByName("StationpediaAscended.Data.JsonMechanicsLoader");
-		if (jsonMechanicsType != null) {
+		if (SoftModCompat.TryFindType("StationpediaAscended.Data.JsonMechanicsLoader", out Type jsonMechanicsType)) {
 			_jsonMechanicsGetMechanic = AccessTools.Method(jsonMechanicsType, "GetMechanic", new[] { typeof(string) });
 			_jsonMechanicsRegisterPages = AccessTools.Method(jsonMechanicsType, "RegisterMechanicsPages");
 		}
 
-		Type survivalManualType = AccessTools.TypeByName("StationpediaAscended.Data.SurvivalManualLoader");
-		if (survivalManualType != null) {
+		if (SoftModCompat.TryFindType("StationpediaAscended.Data.SurvivalManualLoader", out Type survivalManualType)) {
 			_survivalManualGetDescriptions = AccessTools.Method(survivalManualType, "GetSurvivalManualDescriptions");
 		}
 
