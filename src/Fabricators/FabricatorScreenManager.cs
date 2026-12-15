@@ -390,8 +390,16 @@ internal sealed class FabricatorScreenManager : MonoBehaviour {
 				onCloseRequested: () => CloseBrowse(),
 				searchFocusValidator: () => ReferenceEquals(_browsingSlot, slot) && ThingLifetime.IsAlive(fab) && fab.OnOff && fab.Powered
 			);
-			slot.View.OnDetailOpened = () => {
+			slot.View.OnDetailOpened = selectedPrefab => {
 				if (ReferenceEquals(_browsingSlot, slot) && ThingLifetime.IsAlive(fab)) {
+					if (selectedPrefab != null
+						&& !fab.IsLocked
+						&& fab.Activate == 0
+						&& !fab.IsBusy()
+						&& (fab.CurrentProduct == null || fab.CurrentProduct.PrefabHash != selectedPrefab.PrefabHash)) {
+						fab.InputFinished(selectedPrefab);
+						SuppressVanillaIcon(fab);
+					}
 					slot.View.RefreshDetailView(fab);
 				}
 			};
@@ -538,7 +546,9 @@ internal sealed class FabricatorScreenManager : MonoBehaviour {
 		}
 
 		DisarmWaiting(slot);
-		fab.InputFinished(prefab);
+		if (fab.CurrentProduct == null || fab.CurrentProduct.PrefabHash != prefab.PrefabHash) {
+			fab.InputFinished(prefab);
+		}
 		SuppressVanillaIcon(fab);
 
 		ArmOrStartPrint(slot, prefab, allowGraceWindow: NetworkManager.IsClient && !GameManager.RunSimulation);

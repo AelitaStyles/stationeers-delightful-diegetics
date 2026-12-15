@@ -388,7 +388,8 @@ internal sealed partial class FabricatorScreenView {
 		if (_detailReagentScroll != null) {
 			_detailReagentScroll.verticalNormalizedPosition = 1f;
 		}
-		OnDetailOpened?.Invoke();
+		_prefabByHash.TryGetValue(_detailPrefabHash, out DynamicThing selectedPrefab);
+		OnDetailOpened?.Invoke(selectedPrefab);
 	}
 
 	/// <summary>

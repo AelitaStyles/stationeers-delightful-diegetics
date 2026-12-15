@@ -430,8 +430,20 @@ internal static class Ic10CfgPasses {
 	/// straight-line instructions into a shared <c>__out_N:</c> subroutine when <c>ra</c> is dead
 	/// across every occurrence and net line count strictly decreases.
 	/// </summary>
-	public static bool OutlineRepeatedBlocks(Ic10Program program) {
+	public static bool OutlineRepeatedBlocks(Ic10Program program, int targetMaxLines = 128, int targetOpsPerTick = 128) {
 		if (program.HasDynamicJumps || program.Instructions.Count < 10) return false;
+
+		// On high-ROM, base-clock chips (e.g. IC10 512L/128ops, IC20 1024L/128ops), avoid spending
+		// precious per-tick cycles on `jal`/`j ra` outlining when code size has comfortable headroom.
+		if (targetMaxLines >= 512 && targetOpsPerTick <= 128) {
+			int realLines = 0;
+			for (int idx = 0; idx < program.Instructions.Count; idx++) {
+				if (!program.Instructions[idx].IsLabel) realLines++;
+			}
+			if (realLines <= (int)(targetMaxLines * 0.85)) {
+				return false;
+			}
+		}
 
 		// Appending a subroutine at EOF is only safe if EOF cannot fall through into it.
 		int lastReal = FindLastRealInstructionIndex(program.Instructions);

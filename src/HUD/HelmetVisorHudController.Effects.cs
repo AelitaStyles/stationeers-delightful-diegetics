@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
+using Assets.Scripts;
 using Assets.Scripts.Objects.Clothing;
 using Assets.Scripts.Objects.Clothing.Suits;
 using Assets.Scripts.Objects.Items;
@@ -443,6 +444,7 @@ internal sealed partial class HelmetVisorHudController {
 			if (ReferenceEquals(su, mgr.NutritionWarning) || ReferenceEquals(su, mgr.NutritionCritical)) return "NUTRITION";
 			if (ReferenceEquals(su, mgr.HydrationWarning) || ReferenceEquals(su, mgr.HydrationCritical)) return "HYDRATION";
 			if (ReferenceEquals(su, mgr.SanitationWarning) || ReferenceEquals(su, mgr.SanitationCritical) || ReferenceEquals(su, mgr.SoiledCritical)) return "SANITATION";
+			if (ReferenceEquals(su, mgr.HygieneWarning) || ReferenceEquals(su, mgr.HygieneCritical)) return "HYGIENE";
 			if (ReferenceEquals(su, mgr.MoodWarning) || ReferenceEquals(su, mgr.MoodCritical)) return "MOOD";
 			if (ReferenceEquals(su, mgr.HealthWarning) || ReferenceEquals(su, mgr.HealthCritical)) return "HEALTH";
 			if (ReferenceEquals(su, mgr.StunWarning) || ReferenceEquals(su, mgr.StunCritical)) return "STUN";
@@ -451,10 +453,48 @@ internal sealed partial class HelmetVisorHudController {
 	}
 
 	/// <summary>
-	/// Returns an uppercase localised alert label for <paramref name="su"/>.
+	/// Returns an uppercase localised alert label for <paramref name="su"/>, falling back to a
+	/// humanised form of <see cref="StatusUpdate.DisplayName"/> when vanilla's localisation table
+	/// lacks an entry for <see cref="StatusUpdate.StringHash"/> (which would otherwise render as
+	/// a raw <c>A:EN:...</c> sentinel).
 	/// </summary>
 	private static string FormatAlertLabel(StatusUpdate su) {
-		string raw = su.GetDisplayName();
-		return string.IsNullOrWhiteSpace(raw) ? su.DisplayName.ToUpperInvariant() : raw.ToUpperInvariant();
+		string raw = Localization.InterfaceExists(su.StringHash) ? su.GetDisplayName() : null;
+		if (!string.IsNullOrWhiteSpace(raw) && !IsMissingLocalizationSentinel(raw)) {
+			return raw.ToUpperInvariant();
+		}
+		return HumanizeAlertDisplayName(su.DisplayName);
+	}
+
+	/// <summary>
+	/// Detects vanilla <see cref="Localization"/> missing-key sentinels such as <c>A:EN:1085340350</c>
+	/// or <c>I:EN:KeyName</c>.
+	/// </summary>
+	internal static bool IsMissingLocalizationSentinel(string text) {
+		if (string.IsNullOrEmpty(text) || text.Length < 5) return false;
+		if ((text[0] != 'A' && text[0] != 'I') || text[1] != ':') return false;
+		int secondColon = text.IndexOf(':', 2);
+		return secondColon > 2 && secondColon < text.Length - 1;
+	}
+
+	/// <summary>
+	/// Splits a PascalCase/camelCase <see cref="StatusUpdate.DisplayName"/> into uppercase words
+	/// (e.g. <c>SanitationCritical</c> to <c>SANITATION CRITICAL</c>).
+	/// </summary>
+	internal static string HumanizeAlertDisplayName(string displayName) {
+		if (string.IsNullOrWhiteSpace(displayName)) return string.Empty;
+		var sb = new System.Text.StringBuilder(displayName.Length + 6);
+		for (int i = 0; i < displayName.Length; i++) {
+			char c = displayName[i];
+			if (c == '_') {
+				if (sb.Length > 0 && sb[sb.Length - 1] != ' ') sb.Append(' ');
+				continue;
+			}
+			if (i > 0 && char.IsUpper(c) && !char.IsUpper(displayName[i - 1]) && displayName[i - 1] != ' ' && displayName[i - 1] != '_') {
+				sb.Append(' ');
+			}
+			sb.Append(char.ToUpperInvariant(c));
+		}
+		return sb.ToString().Trim();
 	}
 }

@@ -163,13 +163,15 @@ internal sealed class CommsMotherboardAdapter : ConsoleBoardAdapter {
 		_dishStatusLabel.raycastTarget = false;
 		UiPrimitives.SetFixedWidth(_dishStatusLabel.gameObject.AddComponent<LayoutElement>(), 92f);
 
+		// Reserve at least 82 px so two dish rows (30 px each) and auto-shown 38 px ▲/▼ step buttons
+		// (38 + 6 + 38 = 82 px) never overflow onto the attitude schematic below.
 		var (_, dishContent, _, _) = ScreenListBuilder.Create(
-			leftPanel, height: 38f, showFrame: false, autoHideStepButtons: true);
+			leftPanel, height: 82f, showFrame: false, autoHideStepButtons: true);
 		_dishListContent = dishContent;
 
 		// Seamless dual dish schematic directly on the panel surface (matching SolarControlAdapter).
 		GameObject attGo = UiPrimitives.CreateChild(leftPanel, "AttitudeGraphic", typeof(RectTransform), typeof(CommsDishAttitudeGraphic), typeof(LayoutElement));
-		UiPrimitives.SetFixedHeight(attGo.GetComponent<LayoutElement>(), 96f, flexibleWidth: 1f);
+		UiPrimitives.SetFixedHeight(attGo.GetComponent<LayoutElement>(), 88f, flexibleWidth: 1f);
 		_dishAttitudeGraphic = attGo.GetComponent<CommsDishAttitudeGraphic>();
 		_dishAttitudeGraphic.raycastTarget = false;
 

@@ -10,6 +10,7 @@ using Assets.Scripts.Objects.Pipes;
 using Stationeers.ModKit;
 using Stationeers.UiKit;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace DelightfulDiegetics.Analysers;
 
@@ -103,6 +104,12 @@ internal static class AnalyserScreenGeometry {
 			return submeshPose;
 		}
 
+		// Some vanilla analyser meshes (notably StructureLiquidPipeAnalyzer) have isReadable == false,
+		// so vertex-based submesh resolution skips them; fall back to SubMeshDescriptor.bounds instead.
+		if (TryResolveFromSubmeshBounds(root, IsLikelyGreenScreenMaterial, out ScreenSurfacePose boundsPose)) {
+			return boundsPose;
+		}
+
 		if (device is CableAnalyser cable && cable.InfoCollider != null
 			&& DeviceScreenHost.TryResolveFromCollider(
 				root,
@@ -131,6 +138,126 @@ internal static class AnalyserScreenGeometry {
 		}
 
 		return default;
+	}
+
+	/// <summary>
+	/// Resolves an axis-aligned flat LCD face from <see cref="Mesh.GetSubMesh(int)"/> bounds,
+	/// which remain readable even when <see cref="Mesh.isReadable"/> is <c>false</c>
+	/// (e.g. vanilla <c>StructureLiquidPipeAnalyzer</c>).
+	/// </summary>
+	private static bool TryResolveFromSubmeshBounds(
+		Transform root,
+		Func<Material, bool> materialPredicate,
+		out ScreenSurfacePose pose
+	) {
+		pose = default;
+		if (root == null || materialPredicate == null) {
+			return false;
+		}
+
+		MeshFilter[] filters = root.GetComponentsInChildren<MeshFilter>(includeInactive: true);
+		float bestArea = 0f;
+
+		for (int f = 0; f < filters.Length; f++) {
+			MeshFilter mf = filters[f];
+			if (mf == null || mf.sharedMesh == null) {
+				continue;
+			}
+			MeshRenderer mr = mf.GetComponent<MeshRenderer>();
+			if (mr == null) {
+				continue;
+			}
+
+			Mesh mesh = mf.sharedMesh;
+			Material[] mats = mr.sharedMaterials;
+			int subCount = Math.Min(mesh.subMeshCount, mats != null ? mats.Length : 0);
+			if (subCount <= 0) {
+				continue;
+			}
+
+			Bounds meshBounds = mesh.bounds;
+			Transform mfTf = mf.transform;
+
+			for (int s = 0; s < subCount; s++) {
+				if (!materialPredicate(mats[s])) {
+					continue;
+				}
+
+				SubMeshDescriptor desc = mesh.GetSubMesh(s);
+				Bounds b = desc.bounds;
+				Vector3 size = b.size;
+				if (size.sqrMagnitude <= 1e-8f) {
+					continue;
+				}
+
+				// Identify the thin (flat) face axis and the two in-plane tangent axes.
+				Vector3 localNormal;
+				Vector3 localRight;
+				Vector3 localUp;
+				float width;
+				float height;
+
+				if (size.y <= size.x && size.y <= size.z && size.y <= 0.008f) {
+					float sign = b.center.y >= meshBounds.center.y ? 1f : -1f;
+					localNormal = new Vector3(0f, sign, 0f);
+					localRight = new Vector3(sign, 0f, 0f);
+					localUp = Vector3.forward;
+					width = size.x;
+					height = size.z;
+				} else if (size.z <= size.x && size.z <= size.y && size.z <= 0.008f) {
+					float sign = b.center.z >= meshBounds.center.z ? 1f : -1f;
+					localNormal = new Vector3(0f, 0f, sign);
+					localRight = new Vector3(-sign, 0f, 0f);
+					localUp = Vector3.up;
+					width = size.x;
+					height = size.y;
+				} else if (size.x <= size.y && size.x <= size.z && size.x <= 0.008f) {
+					float sign = b.center.x >= meshBounds.center.x ? 1f : -1f;
+					localNormal = new Vector3(sign, 0f, 0f);
+					localRight = new Vector3(0f, 0f, sign);
+					localUp = Vector3.up;
+					width = size.z;
+					height = size.y;
+				} else {
+					continue;
+				}
+
+				Vector3 worldCenter = mfTf.TransformPoint(b.center);
+				Vector3 worldNormal = mfTf.TransformDirection(localNormal).normalized;
+				Vector3 worldRight = mfTf.TransformVector(localRight * width);
+				Vector3 worldUp = mfTf.TransformVector(localUp * height);
+
+				Vector3 rootRight = root.InverseTransformVector(worldRight);
+				Vector3 rootUp = root.InverseTransformVector(worldUp);
+				float rootWidth = rootRight.magnitude;
+				float rootHeight = rootUp.magnitude;
+
+				if (rootWidth < MinDimensionMeters || rootHeight < MinDimensionMeters
+					|| rootWidth > MaxDimensionMeters || rootHeight > MaxDimensionMeters) {
+					continue;
+				}
+
+				float area = rootWidth * rootHeight;
+				if (area <= bestArea) {
+					continue;
+				}
+
+				Vector3 rootNormal = root.InverseTransformDirection(worldNormal).normalized;
+				Vector3 rootUpNorm = Vector3.ProjectOnPlane(rootUp, rootNormal).normalized;
+				if (rootUpNorm.sqrMagnitude < 1e-5f) {
+					continue;
+				}
+
+				Vector3 rootCenter = root.InverseTransformPoint(worldCenter) + rootNormal * SurfaceClearanceMeters;
+				Quaternion rootRot = Quaternion.LookRotation(-rootNormal, rootUpNorm);
+				float scale = 1f - BezelInsetRatio * 2f;
+
+				bestArea = area;
+				pose = new ScreenSurfacePose(rootCenter, rootRot, rootWidth * scale, rootHeight * scale);
+			}
+		}
+
+		return bestArea > 0f && pose.IsValid;
 	}
 
 	/// <summary>Returns <c>true</c> if <paramref name="mat"/> looks like a green LCD face material on an analyser.</summary>

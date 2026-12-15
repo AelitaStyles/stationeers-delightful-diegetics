@@ -63,9 +63,9 @@ internal sealed partial class MedicalCartridgeAdapter : CartridgeScreenAdapter {
 	private static readonly RaycastHit[] ScanHits = new RaycastHit[8];
 
 	private readonly GaugeRow[] _vitalRows = new GaugeRow[5];
-	private readonly GaugeRow[] _injuryRows = new GaugeRow[6];
+	private readonly GaugeRow[] _injuryRows = new GaugeRow[7];
 	private readonly List<VitalGaugeSnapshot> _snapVitals = new(5);
-	private readonly List<MedicalInjuryEntry> _snapInjuries = new(6);
+	private readonly List<MedicalInjuryEntry> _snapInjuries = new(7);
 
 	private EcgWaveformGraphic _ecgGraphic;
 	private TextMeshProUGUI _ecgLeadLabel;

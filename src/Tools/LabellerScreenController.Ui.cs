@@ -149,6 +149,9 @@ internal sealed partial class LabellerScreenController {
 
 		if (_inputField.textViewport != null) {
 			UiPrimitives.StretchFull(_inputField.textViewport, paddingX: 0f, paddingY: 0f);
+			if (_inputField.textViewport.GetComponent<RectMask2D>() == null) {
+				_inputField.textViewport.gameObject.AddComponent<RectMask2D>();
+			}
 		}
 
 		_inputField.onFocusSelectAll = false;
@@ -213,6 +216,7 @@ internal sealed partial class LabellerScreenController {
 		}
 
 		EnsureCaretBehindText();
+		EnsureCaretVisibleInViewport();
 
 		TMP_Text textComp = _inputField.textComponent;
 		if (ApplySelectionInk(textComp.textInfo)) {
@@ -294,9 +298,100 @@ internal sealed partial class LabellerScreenController {
 		if (input.textComponent != null) {
 			input.textComponent.fontSize = fontSize;
 			input.textComponent.enableWordWrapping = _allowMultiLine;
+			input.textComponent.overflowMode = TextOverflowModes.Overflow;
 			input.textComponent.alignment = _allowMultiLine
 				? TextAlignmentOptions.TopLeft
 				: TextAlignmentOptions.MidlineLeft;
+			ResetTextScrollOffset(input);
+		}
+	}
+
+	/// <summary>Resets horizontal text and caret scroll offsets to zero when starting a new edit session.</summary>
+	private static void ResetTextScrollOffset(TMP_InputField input) {
+		if (input == null || input.textComponent == null) return;
+		RectTransform textRt = input.textComponent.rectTransform;
+		Vector2 pos = textRt.anchoredPosition;
+		if (Mathf.Abs(pos.x) > 0.01f) {
+			pos.x = 0f;
+			textRt.anchoredPosition = pos;
+		}
+		if (input.textViewport != null) {
+			TMP_SelectionCaret caret = input.textViewport.GetComponentInChildren<TMP_SelectionCaret>(true);
+			if (caret != null) {
+				RectTransform caretRt = caret.rectTransform;
+				Vector2 cpos = caretRt.anchoredPosition;
+				if (Mathf.Abs(cpos.x) > 0.01f) {
+					cpos.x = 0f;
+					caretRt.anchoredPosition = cpos;
+				}
+			}
+		}
+	}
+
+	/// <summary>
+	/// Keeps the active caret horizontally visible inside <see cref="TMP_InputField.textViewport"/>
+	/// when editing single-line strings longer than the Labeller's narrow LCD.
+	/// </summary>
+	private void EnsureCaretVisibleInViewport() {
+		if (_allowMultiLine || _inputField == null || _inputField.textViewport == null || _inputField.textComponent == null) {
+			return;
+		}
+
+		RectTransform viewport = _inputField.textViewport;
+		RectTransform textRt = _inputField.textComponent.rectTransform;
+		TMP_TextInfo textInfo = _inputField.textComponent.textInfo;
+		if (textInfo == null) return;
+
+		float viewWidth = viewport.rect.width;
+		if (viewWidth <= 1f) return;
+
+		const float edgePad = 10f;
+		float contentWidth = _inputField.textComponent.preferredWidth + 8f;
+		float currentOffsetX = textRt.anchoredPosition.x;
+		float targetOffsetX = currentOffsetX;
+
+		if (contentWidth <= viewWidth - edgePad) {
+			targetOffsetX = 0f;
+		} else {
+			int charCount = textInfo.characterCount;
+			int caretPos = Mathf.Clamp(_inputField.caretPosition, 0, charCount);
+			float caretLocalX = 0f;
+			if (charCount > 0) {
+				if (caretPos < charCount) {
+					caretLocalX = textInfo.characterInfo[caretPos].origin;
+				} else {
+					TMP_CharacterInfo last = textInfo.characterInfo[charCount - 1];
+					caretLocalX = last.xAdvance;
+				}
+			}
+
+			// textRt shares viewport bounds; shift anchoredPosition.x so caretLocalX + offsetX stays within [xMin + pad, xMax - pad].
+			float minVisibleX = viewport.rect.xMin + edgePad;
+			float maxVisibleX = viewport.rect.xMax - edgePad;
+			float caretInViewX = caretLocalX + currentOffsetX;
+
+			if (caretInViewX > maxVisibleX) {
+				targetOffsetX -= caretInViewX - maxVisibleX;
+			} else if (caretInViewX < minVisibleX) {
+				targetOffsetX += minVisibleX - caretInViewX;
+			}
+
+			float minOffsetX = -(contentWidth - viewWidth + edgePad);
+			targetOffsetX = Mathf.Clamp(targetOffsetX, minOffsetX, 0f);
+		}
+
+		if (Mathf.Abs(targetOffsetX - currentOffsetX) > 0.25f) {
+			Vector2 pos = textRt.anchoredPosition;
+			pos.x = targetOffsetX;
+			textRt.anchoredPosition = pos;
+
+			TMP_SelectionCaret caret = viewport.GetComponentInChildren<TMP_SelectionCaret>(true);
+			if (caret != null) {
+				RectTransform caretRt = caret.rectTransform;
+				Vector2 cpos = caretRt.anchoredPosition;
+				cpos.x = targetOffsetX;
+				caretRt.anchoredPosition = cpos;
+			}
 		}
 	}
 
@@ -455,8 +550,7 @@ internal sealed partial class LabellerScreenController {
 				_headerLabel.text = activeLink;
 				_idlePrimaryLabel.color = LcdInkColor;
 				_idlePrimaryLabel.text = !string.IsNullOrEmpty(linkTargetName) ? linkTargetName : "CONNECTED";
-				_idleSecondaryLabel.text = "REMOTE EDIT";
-				_idleSecondaryLabel.gameObject.SetActive(true);
+				_idleSecondaryLabel.gameObject.SetActive(false);
 				return;
 			}
 		}

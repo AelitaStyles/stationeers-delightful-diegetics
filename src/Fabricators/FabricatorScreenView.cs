@@ -161,7 +161,11 @@ internal sealed partial class FabricatorScreenView {
 	/// <summary>
 	/// Raised when the user taps a recipe row to enter Detail view so the manager can populate live reagents immediately.
 	/// </summary>
-	public Action OnDetailOpened { get; set; }
+	/// <summary>
+	/// Callback invoked when the user opens a recipe's Detail page so the manager can commit
+	/// the selected recipe to the fabricator and refresh live reagent counts immediately.
+	/// </summary>
+	public Action<DynamicThing> OnDetailOpened { get; set; }
 
 	/// <summary>
 	/// Constructs a new diegetic Console screen mounted under <paramref name="parent"/>.

@@ -83,7 +83,9 @@ internal sealed partial class MedicalCartridgeAdapter {
 				: MedicalSeverity.Nominal;
 
 		EntityDamageState dmg = target.DamageState as EntityDamageState;
-		float traumaRatio = dmg != null ? Mathf.Clamp01(dmg.TotalRatio) : 0f;
+		float traumaRatio = human != null
+			? PlayerStateHelper.GetPeakOrganDamageRatio(human)
+			: (dmg != null ? Mathf.Clamp01(dmg.TotalRatio) : 0f);
 		float healthRatio = Mathf.Clamp01(1f - traumaRatio);
 		MedicalSeverity healthSev = MedicalFormatting.ClassifyVitalRatio(healthRatio);
 		_snapTotalTraumaRatio = traumaRatio;
@@ -124,7 +126,7 @@ internal sealed partial class MedicalCartridgeAdapter {
 			float oxyRatio = ResolveOxygenRatio(target);
 			float nutRatio = Mathf.Clamp01(target.NutritionRatio);
 			float hydRatio = Mathf.Clamp01(target.HydrationRatio);
-			float hygRatio = Mathf.Clamp01(target.HygieneRatio);
+			float hygRatio = Mathf.Max(0f, target.HygieneRatio);
 			float moodRatio = Mathf.Clamp01(target.MoodRatio);
 
 			_liveWaveMode = isZrilian ? EcgWaveformGraphic.WaveformMode.Zrilian : EcgWaveformGraphic.WaveformMode.Human;
@@ -161,7 +163,7 @@ internal sealed partial class MedicalCartridgeAdapter {
 				GetBarColor(MedicalFormatting.ClassifyVitalRatio(hydRatio))));
 			_snapVitals.Add(new VitalGaugeSnapshot(
 				OreElementIcons.GetNamedSprite("Icon_Hygiene.png"),
-				"HYGIENE", hygRatio, MedicalFormatting.FormatPercent(hygRatio),
+				"HYGIENE", Mathf.Clamp01(hygRatio), MedicalFormatting.FormatPercentUnclamped(hygRatio),
 				GetBarColor(MedicalFormatting.ClassifyVitalRatio(hygRatio))));
 			_snapVitals.Add(new VitalGaugeSnapshot(
 				MedicalMonitorIcons.GetMoodFace(moodRatio),
@@ -176,8 +178,20 @@ internal sealed partial class MedicalCartridgeAdapter {
 		float radiation = dmg != null ? dmg.Radiation : 0f;
 		float stun = dmg != null ? dmg.Stun : 0f;
 
+		float organDamage = 0f;
+		string organLabel = null;
+		if (human != null) {
+			if (isDroid) {
+				organLabel = "Battery";
+				organDamage = PlayerStateHelper.GetDroidBatteryDamageRatio(human) * 100f;
+			} else if (human.OrganLungs.IsAlive() && human.OrganLungs.DamageState != null) {
+				organLabel = "Lungs";
+				organDamage = Mathf.Clamp01(human.OrganLungs.DamageState.TotalRatio) * 100f;
+			}
+		}
+
 		_snapAnyInjuries = MedicalFormatting.PopulateInjuryEntries(
-			brute, burn, oxygen, toxic, radiation, stun, _snapInjuries);
+			brute, burn, oxygen, toxic, radiation, stun, _snapInjuries, organDamage, organLabel);
 	}
 
 	/// <summary>Applies the cached snapshot to whichever tab (Vitals or Injuries) is currently visible.</summary>

@@ -144,6 +144,8 @@ internal sealed class Ic10Program {
 	public List<Ic10Instruction> Instructions { get; set; } = new();
 	public bool HasIndirectRegisters { get; set; }
 	public bool HasDynamicJumps { get; set; }
+	/// <summary>Number of stack slots reserved at addresses <c>0..N-1</c> by compiler-generated LUTs.</summary>
+	public int CompilerAllocatedStackSlots { get; set; }
 }
 
 /// <summary>Static IC10 ISA metadata covering opcodes, purity, inversions, zero variants, and constants.</summary>

@@ -14,6 +14,7 @@ using Assets.Scripts.UI;
 using Assets.Scripts.Util;
 using DelightfulDiegetics.Boards.Ic10;
 using DelightfulDiegetics.Compat;
+using Stationeers.ModKit;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
@@ -233,10 +234,12 @@ internal sealed partial class ProgrammableChipMotherboardAdapter : ConsoleBoardA
 		stageLe.flexibleHeight = 1f;
 		_sourceStageRow = stageRow;
 
-		// Line number gutter
+		// Line number gutter (transparent so it matches the terminal UI background)
 		GameObject gutter = UiPrimitives.CreateChild(
 			stageRow.transform, "LineGutter", typeof(RectTransform), typeof(Image), typeof(RectMask2D), typeof(LayoutElement));
-		gutter.GetComponent<Image>().color = ScreenTheme.LcdBlack;
+		Image gutterBg = gutter.GetComponent<Image>();
+		gutterBg.color = Color.clear;
+		gutterBg.raycastTarget = false;
 		LayoutElement gutterLe = gutter.GetComponent<LayoutElement>();
 		gutterLe.minWidth = 34f;
 		gutterLe.preferredWidth = 34f;
@@ -277,6 +280,7 @@ internal sealed partial class ProgrammableChipMotherboardAdapter : ConsoleBoardA
 		_codeInput.UseMonospaceSpacing = true;
 		_codeInput.SyntaxHighlighter = Ic10SyntaxHighlighter.Highlight;
 		_codeInput.OnScrollChanged = SyncLineGutterScroll;
+		_codeInput.OnCaretLineChanged = OnCaretLineChanged;
 		_codeInput.OnSaveShortcut = OnQuickSaveClicked;
 
 		// Read-only compiled output preview panel (toggled via OUT button without touching source)
@@ -408,7 +412,7 @@ internal sealed partial class ProgrammableChipMotherboardAdapter : ConsoleBoardA
 		_sigBuilder.Append(selIdx).Append('|');
 		for (int i = 0; i < count; i++) {
 			Thing t = holders[i] as Thing;
-			bool hasChip = GetChipInHolder(holders[i]) != null;
+			bool hasChip = CircuitHolderHelper.GetChip(holders[i]) != null;
 			_sigBuilder.Append(t != null ? t.ReferenceId : -1L)
 				.Append(':').Append(t != null ? t.DisplayName : string.Empty)
 				.Append(':').Append(hasChip ? '1' : '0').Append(',');
@@ -421,7 +425,7 @@ internal sealed partial class ProgrammableChipMotherboardAdapter : ConsoleBoardA
 		List<TMP_Dropdown.OptionData> opts = new(count);
 		for (int i = 0; i < count; i++) {
 			string name = holders[i] is Thing t ? t.DisplayName : $"Chip {i + 1}";
-			string tag = GetChipInHolder(holders[i]) != null ? "" : " [Empty]";
+			string tag = CircuitHolderHelper.GetChip(holders[i]) != null ? "" : " [Empty]";
 			opts.Add(new TMP_Dropdown.OptionData(name + tag));
 		}
 		_chipDropdown.options = opts;
@@ -458,10 +462,16 @@ internal sealed partial class ProgrammableChipMotherboardAdapter : ConsoleBoardA
 		_pcmBoard.SendUpdate();
 	}
 
+	/// <summary>Highlights the active line number in the gutter whenever the caret changes lines.</summary>
+	private void OnCaretLineChanged(int zeroBasedLine) {
+		RefreshLineNumbers();
+	}
+
 	/// <summary>Rebuilds the line-number gutter text and resizes its content height to match the editor.</summary>
 	private void RefreshLineNumbers() {
 		if (_lineNumbersLabel == null || _codeInput == null) return;
-		_lineNumbersLabel.text = Ic10SyntaxHighlighter.BuildLineNumbers(_codeInput.Value, _highlightedErrorLine);
+		_lineNumbersLabel.text = Ic10SyntaxHighlighter.BuildLineNumbers(
+			_codeInput.Value, _highlightedErrorLine, _codeInput.CurrentLineIndex);
 		if (_lineNumbersRect != null) {
 			float height = Mathf.Max(200f, _lineNumbersLabel.preferredHeight + 16f);
 			_lineNumbersRect.sizeDelta = new Vector2(_lineNumbersRect.sizeDelta.x, height);
@@ -479,12 +489,13 @@ internal sealed partial class ProgrammableChipMotherboardAdapter : ConsoleBoardA
 	private void RefreshEditorBudgetAndErrors() {
 		if (_codeInput == null || _budgetLabel == null) return;
 		string src = _codeInput.Value ?? string.Empty;
-		string sig = $"{src.Length}:{src.GetHashCode()}:{(_minifyOnExport ? 1 : 0)}";
+		ProgrammableChip selectedChip = GetSelectedChip();
+		int chipHash = selectedChip != null ? selectedChip.PrefabHash : 0;
+		string sig = $"{src.Length}:{src.GetHashCode()}:{(_minifyOnExport ? 1 : 0)}:{chipHash}";
 		if (sig != _lastBudgetSig) {
 			_lastBudgetSig = sig;
 			Ic10CompileResult compiled = CompileCurrentBuffer(src, aggressive: false);
-			int maxLines = InputSourceCode.MAX_LINES;
-			int maxBytes = InputSourceCode.MAX_FILE_SIZE;
+			Ic10ChipLimitsApi.GetChipLimits(selectedChip, out int maxLines, out int maxBytes, out int maxStack, out int maxOps);
 
 			if (!compiled.Success) {
 				_budgetLabel.text = "COMPILE ERR";
@@ -492,7 +503,7 @@ internal sealed partial class ProgrammableChipMotherboardAdapter : ConsoleBoardA
 				SetStatusMessage(compiled.ErrorMessage, 4f);
 			} else {
 				_lastCompiledMap = compiled.SourceMap;
-				if (!Ic10SyntaxHighlighter.ValidateSyntax(src, out int synErrLine, out string synErrMsg)) {
+				if (!Ic10SyntaxHighlighter.ValidateSyntax(src, out int synErrLine, out string synErrMsg, maxStack)) {
 					if (_highlightedErrorLine != synErrLine) {
 						_highlightedErrorLine = synErrLine;
 						RefreshLineNumbers();
@@ -503,9 +514,13 @@ internal sealed partial class ProgrammableChipMotherboardAdapter : ConsoleBoardA
 				string delta = _minifyOnExport && compiled.LineCount != rawLines
 					? $"MIN {rawLines}->{compiled.LineCount}/{maxLines}L"
 					: $"{compiled.LineCount}/{maxLines}L";
-				_budgetLabel.text = $"{delta}  {compiled.ByteCount}/{maxBytes}B";
+				bool opsOver = compiled.EstimatedMaxOpsPerTick > maxOps;
+				string opsWarn = opsOver ? $"  !{compiled.EstimatedMaxOpsPerTick}/{maxOps}op" : string.Empty;
+				_budgetLabel.text = $"{delta}  {compiled.ByteCount}/{maxBytes}B{opsWarn}";
 				bool over = compiled.LineCount > maxLines || compiled.ByteCount > maxBytes;
-				_budgetLabel.color = over ? ScreenTheme.VariantDanger : ScreenTheme.TextMuted;
+				_budgetLabel.color = over
+					? ScreenTheme.VariantDanger
+					: (opsOver ? ScreenTheme.VariantWarning : ScreenTheme.TextMuted);
 			}
 			if (_previewCompiledOutput) {
 				RefreshCompiledOutputPreview();
@@ -651,13 +666,17 @@ internal sealed partial class ProgrammableChipMotherboardAdapter : ConsoleBoardA
 	/// <summary>Compiles <paramref name="source"/> with library include resolution and runtime enum folding.</summary>
 	private Ic10CompileResult CompileCurrentBuffer(string source, bool aggressive) {
 		EnsureScriptCacheLoaded();
+		Ic10ChipLimitsApi.GetChipLimits(GetSelectedChip(), out int maxLines, out _, out int maxStack, out int maxOps);
 		return Ic10Compiler.Compile(
 			source,
 			_currentBufferName,
 			minify: _minifyOnExport,
 			includeResolver: path => Ic10ScriptLibrary.ResolveInclude(_cachedScripts, path),
 			enumResolver: ResolveRuntimeEnum,
-			aggressive: aggressive
+			aggressive: aggressive,
+			targetMaxLines: maxLines,
+			targetStackSize: maxStack,
+			targetOpsPerTick: maxOps
 		);
 	}
 
@@ -906,7 +925,13 @@ internal sealed partial class ProgrammableChipMotherboardAdapter : ConsoleBoardA
 		}
 
 		_lastCompiledMap = compiled.SourceMap;
-		SetStatusMessage($"Exported {compiled.LineCount}L ({compiled.ByteCount}B)", 3f);
+		Ic10ChipLimitsApi.GetChipLimits(chip, out int maxLines, out int maxBytes);
+		if (compiled.LineCount > maxLines || compiled.ByteCount > maxBytes) {
+			string code = Ic10ChipLimitsApi.GetShortCode(chip);
+			SetStatusMessage($"Over {code} limit: {compiled.LineCount}/{maxLines}L, {compiled.ByteCount}/{maxBytes}B", 4f);
+		} else {
+			SetStatusMessage($"Exported {compiled.LineCount}L ({compiled.ByteCount}B)", 3f);
+		}
 		ConsoleBoardHost.NotifyDirty(_pcmBoard);
 	}
 
@@ -983,16 +1008,5 @@ internal sealed partial class ProgrammableChipMotherboardAdapter : ConsoleBoardA
 	}
 
 	/// <summary>Returns the <see cref="ProgrammableChip"/> seated inside the selected circuit holder, if any.</summary>
-	private ProgrammableChip GetSelectedChip() => GetChipInHolder(GetSelectedCircuitHolder());
-
-	/// <summary>Returns the <see cref="ProgrammableChip"/> seated inside <paramref name="holder"/>, if any.</summary>
-	private static ProgrammableChip GetChipInHolder(ICircuitHolder holder) {
-		if (holder is Laptop laptop) return laptop.ProgrammableChip;
-		if (holder is Thing t) {
-			for (int i = 0; i < t.Slots.Count; i++) {
-				if (t.Slots[i]?.Get() is ProgrammableChip chip) return chip;
-			}
-		}
-		return null;
-	}
+	private ProgrammableChip GetSelectedChip() => CircuitHolderHelper.GetChip(GetSelectedCircuitHolder());
 }

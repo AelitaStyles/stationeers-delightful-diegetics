@@ -21,6 +21,7 @@ internal static class Ic10SyntaxHighlighter {
 	private const string ColorLabel = "#AEB8C8";
 	private const string ColorComment = "#7EA888";
 	private const string ColorError = "#E06C6C";
+	private const string ColorActiveLine = "#F5A64B";
 
 	private static readonly HashSet<string> Directives = new(StringComparer.OrdinalIgnoreCase) {
 		"define", "alias"
@@ -56,13 +57,15 @@ internal static class Ic10SyntaxHighlighter {
 	}
 
 	/// <summary>Builds a 1-based line-number gutter string matching the number of lines in <paramref name="source"/>.</summary>
-	public static string BuildLineNumbers(string source, int highlightZeroBasedLine = -1) {
+	public static string BuildLineNumbers(string source, int highlightZeroBasedLine = -1, int activeZeroBasedLine = -1) {
 		int lines = CountLines(source);
 		StringBuilder sb = new(lines * 5);
 		for (int i = 0; i < lines; i++) {
 			if (i > 0) sb.Append('\n');
 			if (i == highlightZeroBasedLine) {
-				sb.Append("<color=").Append(ColorError).Append('>').Append(i + 1).Append("</color>");
+				sb.Append("<b><color=").Append(ColorError).Append('>').Append(i + 1).Append("</color></b>");
+			} else if (i == activeZeroBasedLine) {
+				sb.Append("<b><color=").Append(ColorActiveLine).Append('>').Append(i + 1).Append("</color></b>");
 			} else {
 				sb.Append(i + 1);
 			}
@@ -74,11 +77,17 @@ internal static class Ic10SyntaxHighlighter {
 	/// Runs a fast syntax pass checking for unclosed quotes or lines exceeding vanilla's 90-character limit.
 	/// Returns <c>true</c> when no syntax warnings are found.
 	/// </summary>
-	public static bool ValidateSyntax(string source, out int errorLineZeroBased, out string errorMessage) {
+	public static bool ValidateSyntax(
+		string source,
+		out int errorLineZeroBased,
+		out string errorMessage,
+		int maxStackSize = 512
+	) {
 		errorLineZeroBased = -1;
 		errorMessage = string.Empty;
 		if (string.IsNullOrEmpty(source)) return true;
 
+		int effectiveStack = maxStackSize > 0 ? maxStackSize : 512;
 		int line = 0;
 		int pos = 0;
 		int len = source.Length;
@@ -88,11 +97,13 @@ internal static class Ic10SyntaxHighlighter {
 			int lineLen = end - pos;
 
 			bool inQuotes = false;
+			int codeEnd = end;
 			for (int i = pos; i < end; i++) {
 				char c = source[i];
 				if (c == '"') {
 					inQuotes = !inQuotes;
 				} else if (c == '#' && !inQuotes) {
+					codeEnd = i;
 					break;
 				}
 			}
@@ -107,10 +118,48 @@ internal static class Ic10SyntaxHighlighter {
 				return false;
 			}
 
+			if (!ValidateLocalStackAddress(source, pos, codeEnd, effectiveStack, out double badAddr)) {
+				errorLineZeroBased = line;
+				errorMessage = $"L{line + 1}: Stack address {badAddr:0.##} out of range (0..{effectiveStack - 1})";
+				return false;
+			}
+
 			if (lineEnd < 0) break;
 			pos = lineEnd + 1;
 			line++;
 		}
+		return true;
+	}
+
+	private static bool ValidateLocalStackAddress(string source, int start, int end, int maxStackSize, out double badAddr) {
+		badAddr = 0.0;
+		if (end <= start) return true;
+
+		string slice = source.Substring(start, end - start).Trim();
+		if (slice.Length == 0) return true;
+
+		string[] tokens = slice.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+		if (tokens.Length < 3) return true;
+
+		string op = tokens[0];
+		string addrToken = null;
+		if (op == "poke" && tokens.Length >= 3) {
+			addrToken = tokens[1];
+		} else if (op == "get" && tokens.Length >= 4 && tokens[2] == "db") {
+			addrToken = tokens[3];
+		} else if (op == "put" && tokens.Length >= 4 && tokens[1] == "db") {
+			addrToken = tokens[2];
+		}
+
+		if (addrToken == null) return true;
+
+		if (double.TryParse(addrToken, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double addr)) {
+			if (double.IsNaN(addr) || double.IsInfinity(addr) || addr < 0.0 || addr >= maxStackSize) {
+				badAddr = addr;
+				return false;
+			}
+		}
+
 		return true;
 	}
 

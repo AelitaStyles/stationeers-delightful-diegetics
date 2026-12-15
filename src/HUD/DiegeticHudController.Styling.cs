@@ -175,7 +175,7 @@ internal sealed partial class DiegeticHudController {
 		}
 
 		bool amber = HelmetVisorHudController.IsOpticalHudActive;
-		Color bgCol = amber ? UiTheme.Rgb(28, 16, 4, 0.42f) : UiTheme.Rgb(16, 18, 22, 0.45f);
+		Color bgCol = amber ? UiTheme.Rgb(18, 10, 2, 0.78f) : UiTheme.Rgb(10, 12, 16, 0.80f);
 
 		for (int i = 0; i < _tooltipBgGraphics.Count; i++) {
 			GraphicColorRecord rec = _tooltipBgGraphics[i];
@@ -191,7 +191,7 @@ internal sealed partial class DiegeticHudController {
 			if (rec.Owner != null && !rec.Owner.IsVisible) continue;
 			if (rec.Graphic.color.a <= 0.001f) continue;
 			Color rgb = amber ? VisorHudBuilder.AmberPrimary : rec.OriginalColor;
-			rec.Graphic.color = new Color(rgb.r, rgb.g, rgb.b, 0.92f);
+			rec.Graphic.color = new Color(rgb.r, rgb.g, rgb.b, 0.96f);
 		}
 
 		if (!_tooltipRef.TooltipFollowMouse && _tooltipRef.RectTransform != null) {

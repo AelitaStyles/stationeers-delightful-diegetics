@@ -16,16 +16,16 @@ internal static class Ic10TransformPasses {
 	private static int _labelCounter;
 
 	/// <summary>Runs all high-level loop/call/switch transforms once. Returns <c>true</c> if IR changed.</summary>
-	public static bool Run(Ic10Program program) {
+	public static bool Run(Ic10Program program, int targetMaxLines = 128, int targetStackSize = 512) {
 		if (program.HasDynamicJumps || program.HasIndirectRegisters || program.Instructions.Count == 0) {
 			return false;
 		}
 
 		bool changed = false;
 		changed |= RotateLoops(program);
-		changed |= UnrollSmallCountedLoops(program);
+		changed |= UnrollSmallCountedLoops(program, targetMaxLines);
 		changed |= SpecialiseConstantCalls(program);
-		changed |= LowerSwitchesToPokeLut(program);
+		changed |= LowerSwitchesToPokeLut(program, targetStackSize);
 		return changed;
 	}
 
@@ -95,8 +95,13 @@ internal static class Ic10TransformPasses {
 	/// Unrolls small constant-trip counted do-while loops (<c>move rI start; loop: body; add rI rI step; b* rI end loop</c>)
 	/// when trip count is 1..6 and total unrolled instructions &lt;= 24, exposing the body to constant folding.
 	/// </summary>
-	public static bool UnrollSmallCountedLoops(Ic10Program program) {
+	public static bool UnrollSmallCountedLoops(Ic10Program program, int targetMaxLines = 128) {
 		List<Ic10Instruction> insns = program.Instructions;
+		int effectiveMaxLines = targetMaxLines > 0 ? targetMaxLines : 128;
+		int currentRealLines = 0;
+		for (int idx = 0; idx < insns.Count; idx++) {
+			if (!insns[idx].IsLabel) currentRealLines++;
+		}
 		Dictionary<string, int> refCounts = Ic10Cfg.CountLabelReferences(insns);
 
 		for (int i = 1; i + 3 < insns.Count; i++) {
@@ -158,6 +163,8 @@ internal static class Ic10TransformPasses {
 			double bound = latch.Args[1].NumberValue;
 			if (!TryComputeExactTripCount(startVal, step, latch.Opcode, bound, out int tripCount)) continue;
 			if (tripCount < 1 || tripCount > 6 || tripCount * (bodyLen + 1) > 24) continue;
+			int addedLines = tripCount * (bodyLen + 1) - (bodyLen + 2);
+			if (addedLines > 0 && currentRealLines + addedLines > effectiveMaxLines) continue;
 
 			List<Ic10Instruction> unrolled = new(tripCount * (bodyLen + 1));
 			for (int t = 0; t < tripCount; t++) {
@@ -230,25 +237,31 @@ internal static class Ic10TransformPasses {
 	}
 
 	/// <summary>
-	/// Lowers dense contiguous integer switch ladders (<c>0..K-1</c>, <c>K &gt;= 5</c>) in stack-free scripts
-	/// into a one-time startup <c>poke</c> lookup table + bounds-guarded <c>get rD db rSel</c>.
+	/// Lowers dense contiguous integer switch ladders (<c>base..base+K-1</c>, <c>K &gt;= 5</c>) in
+	/// originally stack-free scripts into one-time startup <c>poke</c> lookup tables + bounds-guarded
+	/// <c>get rD db rAddr</c>, respecting <paramref name="targetStackSize"/> and packing multiple LUTs consecutively.
 	/// </summary>
-	public static bool LowerSwitchesToPokeLut(Ic10Program program) {
+	public static bool LowerSwitchesToPokeLut(Ic10Program program, int targetStackSize = 512) {
 		List<Ic10Instruction> insns = program.Instructions;
-		if (insns.Count < 15 || UsesAnyStackOps(insns)) return false;
+		int effectiveStackSize = targetStackSize > 0 ? targetStackSize : 512;
+		if (insns.Count < 15) return false;
+		if (program.CompilerAllocatedStackSlots == 0 && UsesAnyStackOps(insns)) return false;
+
+		int lutBase = program.CompilerAllocatedStackSlots;
+		if (lutBase >= effectiveStackSize) return false;
 
 		Dictionary<string, int> labelMap = Ic10Cfg.BuildLabelMap(program);
 		Dictionary<string, int> refCounts = Ic10Cfg.CountLabelReferences(insns);
 
 		for (int i = 0; i + 5 < insns.Count; i++) {
-			if (!TryMatchSwitchCaseBranch(insns[i], 0, out int selReg, out string arm0Lbl)) continue;
+			if (!TryMatchAnyIntegerSwitchBranch(insns[i], out int firstCase, out int selReg, out _)) continue;
 
 			List<(int CaseIdx, int BranchIdx, string ArmLbl, int ArmLblIdx, double ConstVal)> cases = new();
 			int dstReg = -1;
 			string endLbl = null;
 
 			int cur = i;
-			int expectedCase = 0;
+			int expectedCase = firstCase;
 			while (cur < insns.Count && TryMatchSwitchCaseBranch(insns[cur], expectedCase, out int sReg, out string armLbl) && sReg == selReg) {
 				if (!refCounts.TryGetValue(armLbl, out int armRefs) || armRefs != 1) break;
 				if (!labelMap.TryGetValue(armLbl, out int armIdx)) break;
@@ -265,6 +278,7 @@ internal static class Ic10TransformPasses {
 
 			int k = cases.Count;
 			if (k < 5 || dstReg < 0 || string.IsNullOrEmpty(endLbl)) continue;
+			if (lutBase + k > effectiveStackSize) continue;
 			if (selReg == dstReg) continue; // Avoid clobbering selector before bounds check.
 
 			// Find an unused general register for exact integer + NaN checking (`trunc rTmp rSel; bne rTmp rSel fallthrough`).
@@ -283,22 +297,34 @@ internal static class Ic10TransformPasses {
 			}
 			if (scratchReg < 0) continue;
 
-			// Net savings check: removing k `beq` + 2*k arm lines = 3*k lines; adding k `poke` + 5 guard/get + 1 `j` = k + 6 lines.
-			// For k >= 5: 15 lines -> 11 lines (strict win with full NaN and non-integer parity).
+			// Net savings check: removing k `beq` + 2*k arm lines = 3*k lines; adding k `poke` + 6..8 dispatch lines.
+			// For k >= 5: 15 lines -> 11..13 lines (strict win with full NaN and non-integer parity).
 			string fallthroughLbl = "__swdef_" + (++_labelCounter).ToString(CultureInfo.InvariantCulture);
 			Ic10SourceLocation origin = insns[i].Origin;
 
-			// Replace the k dispatch branches with:
-			// trunc rTmp rSel; bne rTmp rSel fallthrough; bltz rSel fallthrough; bge rSel K fallthrough; get rDst db rSel; j endLbl; fallthrough:
 			List<Ic10Instruction> dispatch = new() {
 				new Ic10Instruction { Opcode = "trunc", Args = new List<Ic10Operand> { Ic10Operand.FromRegister(scratchReg), Ic10Operand.FromRegister(selReg) }, Origin = origin },
-				new Ic10Instruction { Opcode = "bne", Args = new List<Ic10Operand> { Ic10Operand.FromRegister(scratchReg), Ic10Operand.FromRegister(selReg), Ic10Operand.FromLabel(fallthroughLbl) }, Origin = origin },
-				new Ic10Instruction { Opcode = "bltz", Args = new List<Ic10Operand> { Ic10Operand.FromRegister(selReg), Ic10Operand.FromLabel(fallthroughLbl) }, Origin = origin },
-				new Ic10Instruction { Opcode = "bge", Args = new List<Ic10Operand> { Ic10Operand.FromRegister(selReg), Ic10Operand.FromNumber(k), Ic10Operand.FromLabel(fallthroughLbl) }, Origin = origin },
-				new Ic10Instruction { Opcode = "get", Args = new List<Ic10Operand> { Ic10Operand.FromRegister(dstReg), new Ic10Operand { Kind = Ic10OperandKind.Device, Text = "db" }, Ic10Operand.FromRegister(selReg) }, Origin = origin },
-				new Ic10Instruction { Opcode = "j", Args = new List<Ic10Operand> { Ic10Operand.FromLabel(endLbl) }, Origin = origin },
-				new Ic10Instruction { LabelName = fallthroughLbl, Origin = origin }
+				new Ic10Instruction { Opcode = "bne", Args = new List<Ic10Operand> { Ic10Operand.FromRegister(scratchReg), Ic10Operand.FromRegister(selReg), Ic10Operand.FromLabel(fallthroughLbl) }, Origin = origin }
 			};
+
+			if (firstCase == 0 && lutBase == 0) {
+				dispatch.Add(new Ic10Instruction { Opcode = "bltz", Args = new List<Ic10Operand> { Ic10Operand.FromRegister(selReg), Ic10Operand.FromLabel(fallthroughLbl) }, Origin = origin });
+				dispatch.Add(new Ic10Instruction { Opcode = "bge", Args = new List<Ic10Operand> { Ic10Operand.FromRegister(selReg), Ic10Operand.FromNumber(k), Ic10Operand.FromLabel(fallthroughLbl) }, Origin = origin });
+				dispatch.Add(new Ic10Instruction { Opcode = "get", Args = new List<Ic10Operand> { Ic10Operand.FromRegister(dstReg), new Ic10Operand { Kind = Ic10OperandKind.Device, Text = "db" }, Ic10Operand.FromRegister(selReg) }, Origin = origin });
+			} else {
+				if (firstCase != 0) {
+					dispatch.Add(new Ic10Instruction { Opcode = "sub", Args = new List<Ic10Operand> { Ic10Operand.FromRegister(scratchReg), Ic10Operand.FromRegister(selReg), Ic10Operand.FromNumber(firstCase) }, Origin = origin });
+				}
+				dispatch.Add(new Ic10Instruction { Opcode = "bltz", Args = new List<Ic10Operand> { Ic10Operand.FromRegister(scratchReg), Ic10Operand.FromLabel(fallthroughLbl) }, Origin = origin });
+				dispatch.Add(new Ic10Instruction { Opcode = "bge", Args = new List<Ic10Operand> { Ic10Operand.FromRegister(scratchReg), Ic10Operand.FromNumber(k), Ic10Operand.FromLabel(fallthroughLbl) }, Origin = origin });
+				if (lutBase != 0) {
+					dispatch.Add(new Ic10Instruction { Opcode = "add", Args = new List<Ic10Operand> { Ic10Operand.FromRegister(scratchReg), Ic10Operand.FromRegister(scratchReg), Ic10Operand.FromNumber(lutBase) }, Origin = origin });
+				}
+				dispatch.Add(new Ic10Instruction { Opcode = "get", Args = new List<Ic10Operand> { Ic10Operand.FromRegister(dstReg), new Ic10Operand { Kind = Ic10OperandKind.Device, Text = "db" }, Ic10Operand.FromRegister(scratchReg) }, Origin = origin });
+			}
+
+			dispatch.Add(new Ic10Instruction { Opcode = "j", Args = new List<Ic10Operand> { Ic10Operand.FromLabel(endLbl) }, Origin = origin });
+			dispatch.Add(new Ic10Instruction { LabelName = fallthroughLbl, Origin = origin });
 
 			insns.RemoveRange(i, k);
 			insns.InsertRange(i, dispatch);
@@ -308,11 +334,12 @@ internal static class Ic10TransformPasses {
 			for (int c = 0; c < k; c++) {
 				pokes.Add(new Ic10Instruction {
 					Opcode = "poke",
-					Args = new List<Ic10Operand> { Ic10Operand.FromNumber(c), Ic10Operand.FromNumber(cases[c].ConstVal) },
+					Args = new List<Ic10Operand> { Ic10Operand.FromNumber(lutBase + c), Ic10Operand.FromNumber(cases[c].ConstVal) },
 					Origin = origin
 				});
 			}
 			insns.InsertRange(0, pokes);
+			program.CompilerAllocatedStackSlots = lutBase + k;
 			return true; // Dead switch arms will be cleaned up immediately by PruneUnreachable.
 		}
 
@@ -376,6 +403,44 @@ internal static class Ic10TransformPasses {
 				return true;
 			}
 		}
+		return false;
+	}
+
+	/// <summary>Matches a <c>beqz</c> or <c>beq</c> switch dispatch branch against any integer constant.</summary>
+	private static bool TryMatchAnyIntegerSwitchBranch(Ic10Instruction insn, out int caseVal, out int selReg, out string armLbl) {
+		caseVal = 0;
+		selReg = -1;
+		armLbl = null;
+		if (insn.IsLabel || insn.Keep) return false;
+
+		if (insn.Opcode == "beqz" && insn.Args.Count == 2
+			&& insn.Args[0].IsRegister0To15 && insn.Args[1].Kind == Ic10OperandKind.LabelRef) {
+			caseVal = 0;
+			selReg = insn.Args[0].RegisterIndex;
+			armLbl = insn.Args[1].Text;
+			return true;
+		}
+		if (insn.Opcode == "beq" && insn.Args.Count == 3 && insn.Args[2].Kind == Ic10OperandKind.LabelRef) {
+			if (insn.Args[0].IsRegister0To15 && insn.Args[1].IsNumber && TryGetSafeInt(insn.Args[1].NumberValue, out caseVal)) {
+				selReg = insn.Args[0].RegisterIndex;
+				armLbl = insn.Args[2].Text;
+				return true;
+			}
+			if (insn.Args[1].IsRegister0To15 && insn.Args[0].IsNumber && TryGetSafeInt(insn.Args[0].NumberValue, out caseVal)) {
+				selReg = insn.Args[1].RegisterIndex;
+				armLbl = insn.Args[2].Text;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static bool TryGetSafeInt(double val, out int intVal) {
+		if (!double.IsNaN(val) && !double.IsInfinity(val) && Math.Truncate(val) == val && val >= -1000000.0 && val <= 1000000.0) {
+			intVal = (int)val;
+			return true;
+		}
+		intVal = 0;
 		return false;
 	}
 

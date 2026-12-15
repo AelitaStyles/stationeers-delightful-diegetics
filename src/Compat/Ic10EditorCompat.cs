@@ -11,22 +11,11 @@ namespace DelightfulDiegetics.Compat;
 /// <c>StationeersIC10Editor</c> and displays a clean diegetic launcher instead.
 /// </summary>
 internal static class Ic10EditorCompat {
-	private static readonly AssemblyProbe _assemblyProbe = new();
-	private static bool _isInstalled;
+	private static readonly SoftTypeProbe Probe = new("StationeersIC10Editor.IC10EditorPlugin");
 
 	/// <summary><c>true</c> when <c>StationeersIC10Editor</c> is loaded in the current session.</summary>
-	public static bool IsInstalled {
-		get {
-			if (!_isInstalled && _assemblyProbe.ShouldProbe()) {
-				_isInstalled = SoftModCompat.TryFindType("StationeersIC10Editor.IC10EditorPlugin", out _);
-			}
-			return _isInstalled;
-		}
-	}
+	public static bool IsInstalled => Probe.IsPresent;
 
 	/// <summary>Resets cached detection state on plugin shutdown or prefab clear.</summary>
-	public static void Reset() {
-		_assemblyProbe.Reset();
-		_isInstalled = false;
-	}
+	public static void Reset() => Probe.Reset();
 }

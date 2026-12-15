@@ -32,7 +32,7 @@ internal static class Ic10RegisterAllocator {
 	/// colouring (allocating idle <c>ra</c>/<c>sp</c> 2-byte registers before 3-byte <c>r10..r15</c>),
 	/// and large-constant (<c>HASH</c>) register pooling.
 	/// </summary>
-	public static bool RunAggressiveBackend(Ic10Program program) {
+	public static bool RunAggressiveBackend(Ic10Program program, int targetMaxLines = 128) {
 		if (program.HasIndirectRegisters || program.HasDynamicJumps || program.Instructions.Count == 0) {
 			return false;
 		}
@@ -43,7 +43,7 @@ internal static class Ic10RegisterAllocator {
 			changed = true;
 		}
 		changed |= ColourWithChaitinBriggs(program);
-		changed |= HoistLargeConstants(program);
+		changed |= HoistLargeConstants(program, targetMaxLines);
 		return changed;
 	}
 
@@ -224,15 +224,16 @@ internal static class Ic10RegisterAllocator {
 	/// Hoists repeated long numeric literals (&gt;= 7 bytes, &gt;= 3 uses, such as folded <c>HASH(...)</c>)
 	/// into a completely unused 2-byte register initialised once at startup when net bytes strictly drop.
 	/// </summary>
-	public static bool HoistLargeConstants(Ic10Program program) {
+	public static bool HoistLargeConstants(Ic10Program program, int targetMaxLines = 128) {
 		if (program.HasDynamicJumps) return false;
 		List<Ic10Instruction> insns = program.Instructions;
 		int realLines = 0;
 		for (int i = 0; i < insns.Count; i++) {
 			if (!insns[i].IsLabel) realLines++;
 		}
-		// Never push a vanilla-sized (<= 128-line) script past the 128-line hardware limit, or exceed the compiler ceiling.
-		if (realLines < 4 || realLines >= Ic10Compiler.MaxOptimisedLines - 2 || realLines == 128) return false;
+		// Never push a script past its target chip's line limit or exceed the compiler ceiling.
+		int lineCeiling = targetMaxLines > 0 ? Math.Min(targetMaxLines, Ic10Compiler.MaxOptimisedLines) : 128;
+		if (realLines < 4 || realLines >= lineCeiling || realLines >= Ic10Compiler.MaxOptimisedLines - 2) return false;
 
 		// Find completely unused 2-byte registers (r0..r9, plus ra if no calls).
 		uint usedRegs = 0u;

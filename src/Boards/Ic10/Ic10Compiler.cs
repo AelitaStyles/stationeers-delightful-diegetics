@@ -57,6 +57,8 @@ internal sealed class Ic10CompileResult {
 	public string Code { get; set; } = string.Empty;
 	public int LineCount { get; set; }
 	public int ByteCount { get; set; }
+	/// <summary>Worst-case acyclic instruction count between <c>yield</c>/<c>sleep</c> boundaries.</summary>
+	public int EstimatedMaxOpsPerTick { get; set; }
 	public Ic10SourceMap SourceMap { get; set; }
 }
 
@@ -67,6 +69,7 @@ internal sealed class Ic10CompileResult {
 internal static class Ic10Compiler {
 	public const int MaxOptimisedLines = 1024;
 	public const int MaxOptimisedBytes = 32768;
+	public const int MaxRawInputBytes = 131072;
 	private const int MaxFixedPointIterations = 6;
 
 	/// <summary>
@@ -80,7 +83,10 @@ internal static class Ic10Compiler {
 		bool minify,
 		Func<string, string> includeResolver = null,
 		Func<string, int?> enumResolver = null,
-		bool aggressive = true
+		bool aggressive = true,
+		int targetMaxLines = 128,
+		int targetStackSize = 512,
+		int targetOpsPerTick = 128
 	) {
 		if (!Ic10Preprocessor.Expand(source, rootFileName, includeResolver, out List<Ic10Preprocessor.RawLine> expanded, out string error)) {
 			return new Ic10CompileResult {
@@ -90,15 +96,21 @@ internal static class Ic10Compiler {
 		}
 
 		if (!minify) {
-			return BuildUnminifiedResult(expanded);
+			Ic10Program unminProg = Ic10Preprocessor.LowerToIr(expanded);
+			Ic10CompileResult unminRes = BuildUnminifiedResult(expanded);
+			unminRes.EstimatedMaxOpsPerTick = Ic10Cfg.EstimateMaxOpsBetweenYields(unminProg);
+			return unminRes;
 		}
 
 		Ic10Program program = Ic10Preprocessor.LowerToIr(expanded);
 
-		// Hard guardrail: scripts past 1024 instructions or 32768 bytes bypass heavy passes and emit linearly.
+		// Hard guardrail: allow heavily commented raw source up to 128 KB and lowered IR up to max(1024, 2 * targetMaxLines).
 		int inputBytes = Encoding.UTF8.GetByteCount(source ?? string.Empty);
-		if (program.Instructions.Count > MaxOptimisedLines || inputBytes > MaxOptimisedBytes) {
-			return Ic10CodeGen.Emit(program, enumResolver);
+		int irLineLimit = Math.Min(2048, Math.Max(MaxOptimisedLines, targetMaxLines * 2));
+		if (program.Instructions.Count > irLineLimit || inputBytes > MaxRawInputBytes) {
+			Ic10CompileResult linear = Ic10CodeGen.Emit(program, enumResolver);
+			linear.EstimatedMaxOpsPerTick = Ic10Cfg.EstimateMaxOpsBetweenYields(program);
+			return linear;
 		}
 
 		int maxIters = aggressive ? MaxFixedPointIterations : 3;
@@ -112,7 +124,7 @@ internal static class Ic10Compiler {
 			changed |= Ic10PeepholePasses.Run(program);
 			changed |= Ic10CfgPasses.Run(program);
 			if (aggressive) {
-				changed |= Ic10TransformPasses.Run(program);
+				changed |= Ic10TransformPasses.Run(program, targetMaxLines, targetStackSize);
 			} else {
 				changed |= Ic10RegisterAllocator.Run(program);
 			}
@@ -124,14 +136,16 @@ internal static class Ic10Compiler {
 			if (Ic10EGraph.Run(program)) {
 				Ic10DataflowPasses.Run(program);
 			}
-			if (Ic10CfgPasses.OutlineRepeatedBlocks(program)) {
+			if (Ic10CfgPasses.OutlineRepeatedBlocks(program, targetMaxLines, targetOpsPerTick)) {
 				Ic10Cfg.PruneUnreachable(program);
 				Ic10CfgPasses.RemoveUnusedLabels(program);
 			}
-			Ic10RegisterAllocator.RunAggressiveBackend(program);
+			Ic10RegisterAllocator.RunAggressiveBackend(program, targetMaxLines);
 		}
 
-		return Ic10CodeGen.Emit(program, enumResolver);
+		Ic10CompileResult result = Ic10CodeGen.Emit(program, enumResolver);
+		result.EstimatedMaxOpsPerTick = Ic10Cfg.EstimateMaxOpsBetweenYields(program);
+		return result;
 	}
 
 	/// <summary>Emits expanded lines without minification while recording the 1:1 source map.</summary>

@@ -296,4 +296,82 @@ internal static class Ic10Cfg {
 		}
 		return counts;
 	}
+
+	/// <summary>
+	/// Estimates the worst-case acyclic instruction count executed in a single tick between program
+	/// entry or <c>yield</c>/<c>sleep</c> boundaries. Loop back-edges are not traversed repeatedly,
+	/// so this serves as a fast lower bound on single-tick execution length.
+	/// </summary>
+	public static int EstimateMaxOpsBetweenYields(Ic10Program program) {
+		if (program == null || program.Instructions.Count == 0) {
+			return 0;
+		}
+
+		List<Ic10Instruction> insns = program.Instructions;
+		int n = insns.Count;
+		Dictionary<string, int> labelMap = BuildLabelMap(program);
+		int[] memo = new int[n];
+		for (int i = 0; i < n; i++) memo[i] = -1;
+		bool[] visiting = new bool[n];
+
+		int Eval(int idx) {
+			if (idx < 0 || idx >= n || visiting[idx]) return 0;
+			if (memo[idx] >= 0) return memo[idx];
+
+			Ic10Instruction insn = insns[idx];
+			if (insn.IsLabel) {
+				visiting[idx] = true;
+				int next = Eval(idx + 1);
+				visiting[idx] = false;
+				memo[idx] = next;
+				return next;
+			}
+
+			string op = insn.Opcode;
+			if (op == "yield" || op == "sleep" || op == "hcf") {
+				memo[idx] = 1;
+				return 1;
+			}
+
+			visiting[idx] = true;
+			int best = 0;
+
+			if (op == "j" && insn.Args.Count == 1) {
+				Ic10Operand target = insn.Args[0];
+				if (target.Kind == Ic10OperandKind.LabelRef && labelMap.TryGetValue(target.Text, out int targetIdx)) {
+					best = Eval(targetIdx);
+				}
+				// `j ra` or dynamic register jump ends the current acyclic trace.
+			} else if (op == "jal" && insn.Args.Count == 1 && insn.Args[0].Kind == Ic10OperandKind.LabelRef) {
+				int subCost = labelMap.TryGetValue(insn.Args[0].Text, out int subIdx) ? Eval(subIdx) : 0;
+				int contCost = Eval(idx + 1);
+				best = subCost + contCost;
+			} else if (Ic10Isa.IsConditionalBranch(op)) {
+				int fallthrough = Eval(idx + 1);
+				int taken = 0;
+				Ic10Operand target = insn.GetBranchTargetOperand();
+				if (target != null && target.Kind == Ic10OperandKind.LabelRef && labelMap.TryGetValue(target.Text, out int targetIdx)) {
+					taken = Eval(targetIdx);
+				}
+				best = Math.Max(fallthrough, taken);
+			} else {
+				best = Eval(idx + 1);
+			}
+
+			visiting[idx] = false;
+			int total = 1 + best;
+			memo[idx] = total;
+			return total;
+		}
+
+		int maxOps = Eval(0);
+		for (int i = 0; i < n - 1; i++) {
+			if (!insns[i].IsLabel && (insns[i].Opcode == "yield" || insns[i].Opcode == "sleep")) {
+				int afterYield = Eval(i + 1);
+				if (afterYield > maxOps) maxOps = afterYield;
+			}
+		}
+
+		return maxOps;
+	}
 }

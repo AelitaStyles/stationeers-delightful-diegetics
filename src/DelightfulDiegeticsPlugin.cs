@@ -156,6 +156,7 @@ public sealed class DelightfulDiegeticsPlugin : BaseUnityPlugin {
 		Lifecycle.OnShutdown(CctvCompat.Reset);
 		Lifecycle.OnShutdown(SignageCompat.Reset);
 		Lifecycle.OnShutdown(Ic10EditorCompat.Reset);
+		Lifecycle.OnShutdown(Ic10ChipLimitsApi.Clear);
 		Lifecycle.OnShutdown(CommsModCompat.Reset);
 		Lifecycle.OnShutdown(ProgrammableChipMotherboardAdapter.ClearSessionState);
 		Lifecycle.OnShutdown(CartridgeScreenHost.ClearSessionState);

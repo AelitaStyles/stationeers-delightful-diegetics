@@ -738,6 +738,198 @@ public sealed class Ic10EditorTests {
 	}
 
 	[Fact]
+	public void HoistLargeConstants_RespectsTargetMaxLines() {
+		// Build a 128-line script with 4 distinct uses of a long constant so hoisting saves bytes by inserting +1 line.
+		// Using `push` ensures the filler lines are observable side effects that earlier passes will not eliminate.
+		List<string> lines128 = new(128);
+		for (int i = 0; i < 4; i++) {
+			lines128.Add($"sb 1234567890 Setting {i}");
+		}
+		for (int i = 4; i < 127; i++) {
+			lines128.Add($"push {i}");
+		}
+		lines128.Add("yield");
+		string src128 = string.Join("\n", lines128);
+
+		// Vanilla 128-line target must NOT hoist and push the script to 129 lines.
+		Ic10CompileResult at128 = Ic10Compiler.Compile(src128, "TargetLimit128", minify: true, aggressive: true, targetMaxLines: 128);
+		Assert.True(at128.Success);
+		Assert.Equal(128, at128.LineCount);
+
+		// A 256-line target (IC08/IC8S) CAN hoist at 128 lines to save bytes.
+		Ic10CompileResult at256From128 = Ic10Compiler.Compile(src128, "TargetLimit256", minify: true, aggressive: true, targetMaxLines: 256);
+		Assert.True(at256From128.Success);
+		Assert.Equal(129, at256From128.LineCount);
+		Assert.True(at256From128.ByteCount < at128.ByteCount, "Expected constant hoisting to reduce byte count when targetMaxLines is 256.");
+
+		// Build a 256-line script; targeting 256 lines must NOT push it to 257 lines.
+		List<string> lines256 = new(256);
+		for (int i = 0; i < 4; i++) {
+			lines256.Add($"sb 1234567890 Setting {i}");
+		}
+		for (int i = 4; i < 255; i++) {
+			lines256.Add($"push {i}");
+		}
+		lines256.Add("yield");
+		string src256 = string.Join("\n", lines256);
+
+		Ic10CompileResult at256Exact = Ic10Compiler.Compile(src256, "TargetLimit256Exact", minify: true, aggressive: true, targetMaxLines: 256);
+		Assert.True(at256Exact.Success);
+		Assert.Equal(256, at256Exact.LineCount);
+	}
+
+	[Fact]
+	public void LowerSwitchesToPokeLut_SupportsMultipleSwitchesOffsetBaseAndRespectsStackLimit() {
+		string src = string.Join("\n", new[] {
+			"main:",
+			"l r0 d0 Mode",
+			"beq r0 10 a0",
+			"beq r0 11 a1",
+			"beq r0 12 a2",
+			"beq r0 13 a3",
+			"beq r0 14 a4",
+			"move r1 -1",
+			"j afterA",
+			"a0:",
+			"move r1 100",
+			"j afterA",
+			"a1:",
+			"move r1 200",
+			"j afterA",
+			"a2:",
+			"move r1 300",
+			"j afterA",
+			"a3:",
+			"move r1 400",
+			"j afterA",
+			"a4:",
+			"move r1 500",
+			"j afterA",
+			"afterA:",
+			"s d0 Setting r1",
+			"l r2 d1 Mode",
+			"beq r2 0 b0",
+			"beq r2 1 b1",
+			"beq r2 2 b2",
+			"beq r2 3 b3",
+			"beq r2 4 b4",
+			"move r3 -2",
+			"j afterB",
+			"b0:",
+			"move r3 11",
+			"j afterB",
+			"b1:",
+			"move r3 22",
+			"j afterB",
+			"b2:",
+			"move r3 33",
+			"j afterB",
+			"b3:",
+			"move r3 44",
+			"j afterB",
+			"b4:",
+			"move r3 55",
+			"j afterB",
+			"afterB:",
+			"s d1 Setting r3",
+			"yield",
+			"j main"
+		});
+
+		Ic10CompileResult unmin = Ic10Compiler.Compile(src, "MultiSwitchLut", minify: false);
+		Ic10CompileResult opt = Ic10Compiler.Compile(src, "MultiSwitchLut", minify: true, aggressive: true, targetMaxLines: 256, targetStackSize: 256);
+		Assert.True(unmin.Success);
+		Assert.True(opt.Success);
+		// Both 5-case switches should lower into 10 startup `poke` instructions (addresses 0..9).
+		int pokeCount = System.Linq.Enumerable.Count(opt.Code.Split('\n'), l => l.StartsWith("poke ", StringComparison.Ordinal));
+		Assert.Equal(10, pokeCount);
+
+		// Verify exact runtime parity for in-range, out-of-range, and fractional selectors.
+		AssertVmEquivalent(unmin.Code, opt.Code, ticks: 3, (_, vm) => { vm.SetDevice("d0", "Mode", 12); vm.SetDevice("d1", "Mode", 3); });
+		AssertVmEquivalent(unmin.Code, opt.Code, ticks: 3, (_, vm) => { vm.SetDevice("d0", "Mode", 10); vm.SetDevice("d1", "Mode", 0); });
+		AssertVmEquivalent(unmin.Code, opt.Code, ticks: 3, (_, vm) => { vm.SetDevice("d0", "Mode", 9); vm.SetDevice("d1", "Mode", 5); });
+		AssertVmEquivalent(unmin.Code, opt.Code, ticks: 3, (_, vm) => { vm.SetDevice("d0", "Mode", 11.5); vm.SetDevice("d1", "Mode", -1); });
+
+		// When targetStackSize only fits 6 slots, at most the first 5-slot switch may lower (never exceeding 6 slots).
+		Ic10CompileResult tinyStack = Ic10Compiler.Compile(src, "MultiSwitchLutTiny", minify: true, aggressive: true, targetMaxLines: 256, targetStackSize: 6);
+		Assert.True(tinyStack.Success);
+		int tinyPokeCount = System.Linq.Enumerable.Count(tinyStack.Code.Split('\n'), l => l.StartsWith("poke ", StringComparison.Ordinal));
+		Assert.Equal(5, tinyPokeCount);
+	}
+
+	[Fact]
+	public void ValidateSyntax_ChecksLocalStackBoundsAgainstChipStackSize() {
+		string code = "poke 256 42\nyield";
+		// Valid on 512-slot IC10, invalid on 256-slot IC08.
+		Assert.True(Ic10SyntaxHighlighter.ValidateSyntax(code, out _, out _, maxStackSize: 512));
+		Assert.False(Ic10SyntaxHighlighter.ValidateSyntax(code, out int errLine, out string errMsg, maxStackSize: 256));
+		Assert.Equal(0, errLine);
+		Assert.Contains("256", errMsg);
+		Assert.Contains("0..255", errMsg);
+
+		// `get r0 db 300` and `put db 300 r0` are checked, while `get r0 d0 300` (external device) is allowed.
+		Assert.False(Ic10SyntaxHighlighter.ValidateSyntax("get r0 db 300", out _, out _, maxStackSize: 256));
+		Assert.False(Ic10SyntaxHighlighter.ValidateSyntax("put db 300 r0", out _, out _, maxStackSize: 256));
+		Assert.True(Ic10SyntaxHighlighter.ValidateSyntax("get r0 d0 300", out _, out _, maxStackSize: 256));
+		Assert.True(Ic10SyntaxHighlighter.ValidateSyntax("get r0 db 1024", out _, out _, maxStackSize: 2048));
+	}
+
+	[Fact]
+	public void Compiler_OptimisesHeavilyCommentedRawSourceAbove32KB() {
+		// > 40 KB of comments followed by a foldable 4-line program must still run full optimisation.
+		string commentBlock = string.Join("\n", System.Linq.Enumerable.Repeat("# " + new string('x', 80), 520));
+		string src = commentBlock + "\nmove r0 2\nadd r1 r0 3\ns d0 Setting r1\nyield";
+		Assert.True(src.Length > 32768);
+
+		Ic10CompileResult res = Ic10Compiler.Compile(src, "BigCommented", minify: true, aggressive: true, targetMaxLines: 1024, targetStackSize: 1024, targetOpsPerTick: 128);
+		Assert.True(res.Success);
+		Assert.Contains("s d0 Setting 5", res.Code);
+		Assert.Equal(2, res.LineCount);
+	}
+
+	[Fact]
+	public void OutlineRepeatedBlocks_SkipsOnHighRomBaseClockChipWithHeadroom() {
+		string block = "l r0 d0 Setting\nadd r0 r0 1\nmul r0 r0 2\ns d1 Setting r0\nyield";
+		string src = string.Join("\n", new[] {
+			"main:",
+			block,
+			"s d2 Setting 10",
+			block,
+			"s d2 Setting 20",
+			block,
+			"j main"
+		});
+
+		// IC20 (1024L, 128 ops/tick) has huge ROM headroom -> skip `jal`/`j ra` outlining to preserve tick budget.
+		Ic10CompileResult ic20 = Ic10Compiler.Compile(src, "OutlineIc20", minify: true, aggressive: true, targetMaxLines: 1024, targetStackSize: 1024, targetOpsPerTick: 128);
+		Assert.True(ic20.Success);
+		Assert.DoesNotContain("jal", ic20.Code);
+
+		// IC2S (1024L, 256 ops/tick) has double clock speed -> outlining runs normally.
+		Ic10CompileResult ic2s = Ic10Compiler.Compile(src, "OutlineIc2S", minify: true, aggressive: true, targetMaxLines: 1024, targetStackSize: 2048, targetOpsPerTick: 256);
+		Assert.True(ic2s.Success);
+		Assert.Contains("jal", ic2s.Code);
+	}
+
+	[Fact]
+	public void EstimateMaxOpsBetweenYields_ComputesWorstCaseTickPath() {
+		List<string> longTick = new(152);
+		for (int i = 0; i < 150; i++) {
+			longTick.Add($"push {i}");
+		}
+		longTick.Add("yield");
+		Ic10CompileResult resLong = Ic10Compiler.Compile(string.Join("\n", longTick), "LongTick", minify: false);
+		Assert.True(resLong.Success);
+		Assert.Equal(151, resLong.EstimatedMaxOpsPerTick);
+
+		// Splitting with a mid-loop `yield` cuts the worst-case single-tick segment in half.
+		longTick.Insert(75, "yield");
+		Ic10CompileResult resSplit = Ic10Compiler.Compile(string.Join("\n", longTick), "SplitTick", minify: false);
+		Assert.True(resSplit.Success);
+		Assert.Equal(76, resSplit.EstimatedMaxOpsPerTick);
+	}
+
+	[Fact]
 	public void VirtualFileSystem_BrowsesFoldersEmptyVirtualFoldersAndBreadcrumbs() {
 		List<Ic10ScriptEntry> scripts = new() {
 			MakeEntry("dir1", "Solar Tracker"),

@@ -65,6 +65,19 @@ internal static class MedicalFormatting {
 		return $"{pct.ToString(CultureInfo.InvariantCulture)}%";
 	}
 
+	/// <summary>
+	/// Formats a non-negative ratio as a whole percentage string without clamping at 100%
+	/// (e.g. Hygiene reaching <c>150%</c> after showering).
+	/// </summary>
+	public static string FormatPercentUnclamped(float ratio, float maxRatio = 2f) {
+		if (float.IsNaN(ratio) || float.IsInfinity(ratio)) {
+			return "-";
+		}
+		float clamped = ratio < 0f ? 0f : (ratio > maxRatio ? maxRatio : ratio);
+		int pct = (int)Math.Round(clamped * 100f);
+		return $"{pct.ToString(CultureInfo.InvariantCulture)}%";
+	}
+
 	/// <summary>Formats an organic cardiac rate in BPM, or <c>0 BPM</c> when flatlined.</summary>
 	public static string FormatHeartRateBpm(float bpm) {
 		if (float.IsNaN(bpm) || float.IsInfinity(bpm) || bpm <= 0.5f) {
@@ -114,7 +127,9 @@ internal static class MedicalFormatting {
 		float toxic,
 		float radiation,
 		float stun,
-		List<MedicalInjuryEntry> destination
+		List<MedicalInjuryEntry> destination,
+		float organDamage = 0f,
+		string organLabel = null
 	) {
 		destination.Clear();
 		bool anyInjury = false;
@@ -125,6 +140,9 @@ internal static class MedicalFormatting {
 		anyInjury |= AddChannel("Toxic", toxic, destination);
 		anyInjury |= AddChannel("Radiation", radiation, destination);
 		anyInjury |= AddChannel("Stun", stun, destination);
+		if (!string.IsNullOrEmpty(organLabel)) {
+			anyInjury |= AddChannel(organLabel, organDamage, destination);
+		}
 
 		return anyInjury;
 	}

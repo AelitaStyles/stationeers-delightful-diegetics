@@ -49,6 +49,28 @@ public sealed class MedicalFormattingTests {
 	}
 
 	[Fact]
+	public void FormatPercentUnclamped_AllowsHygieneOver100Percent() {
+		Assert.Equal("0%", MedicalFormatting.FormatPercentUnclamped(-0.1f));
+		Assert.Equal("100%", MedicalFormatting.FormatPercentUnclamped(1.0f));
+		Assert.Equal("150%", MedicalFormatting.FormatPercentUnclamped(1.5f));
+		Assert.Equal("200%", MedicalFormatting.FormatPercentUnclamped(3.0f));
+		Assert.Equal("-", MedicalFormatting.FormatPercentUnclamped(float.NaN));
+	}
+
+	[Fact]
+	public void PopulateInjuryEntries_IncludesOrganDamageChannelWhenProvided() {
+		var entries = new List<MedicalInjuryEntry>();
+
+		bool any = MedicalFormatting.PopulateInjuryEntries(0f, 0f, 0f, 0f, 0f, 0f, entries, organDamage: 13f, organLabel: "Lungs");
+
+		Assert.True(any);
+		Assert.Equal(7, entries.Count);
+		Assert.Equal("Lungs", entries[6].Label);
+		Assert.Equal("13%", entries[6].PercentText);
+		Assert.Equal(MedicalSeverity.Minor, entries[6].Severity);
+	}
+
+	[Fact]
 	public void FormatHeartRateBpm_AndDroidBusHz_HandleNormalAndDeadStates() {
 		Assert.Equal("72 BPM", MedicalFormatting.FormatHeartRateBpm(71.8f));
 		Assert.Equal("0 BPM", MedicalFormatting.FormatHeartRateBpm(0f));
