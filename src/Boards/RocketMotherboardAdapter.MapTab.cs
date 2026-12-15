@@ -3,12 +3,14 @@
 
 using System;
 using System.Collections.Generic;
+using Assets.Scripts;
 using Assets.Scripts.Objects.Motherboards;
 using Assets.Scripts.Serialization;
 using Objects.Rockets;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace DelightfulDiegetics.Boards;
@@ -18,6 +20,23 @@ namespace DelightfulDiegetics.Boards;
 /// <see cref="RocketMotherboardAdapter"/>.
 /// </summary>
 internal sealed partial class RocketMotherboardAdapter {
+	/// <summary>Handles mouse-wheel zoom and left-drag panning directly on the orbital star chart.</summary>
+	private sealed class SpaceMapInputHandler : MonoBehaviour, IScrollHandler, IDragHandler {
+		public RocketMotherboardAdapter Owner;
+
+		/// <inheritdoc />
+		public void OnScroll(PointerEventData eventData) {
+			if (Owner == null || eventData == null || Mathf.Abs(eventData.scrollDelta.y) < 0.01f) return;
+			Owner.ZoomSpaceMap(eventData.scrollDelta.y > 0f ? 0.25f : -0.25f);
+		}
+
+		/// <inheritdoc />
+		public void OnDrag(PointerEventData eventData) {
+			if (Owner == null || eventData == null || eventData.button != PointerEventData.InputButton.Left) return;
+			Owner.PanSpaceMapByScreenDelta(eventData);
+		}
+	}
+
 	private RectTransform _spaceMapViewport;
 	private RectTransform _spaceMapContent;
 	private VectorMapCanvas _spaceMapGraphic;
@@ -43,7 +62,7 @@ internal sealed partial class RocketMotherboardAdapter {
 			rightPreferredWidth: 235f
 		);
 
-		// Left pane: flat dark orbital chart + legend + compact pan/zoom bar
+		// Left pane: flat dark orbital chart (drag to pan, scroll to zoom) + sprite legend + nav bar
 		GameObject vpGo = UiPrimitives.CreateChild(
 			leftPanel, "SpaceMapViewport", typeof(RectTransform), typeof(Image), typeof(RectMask2D), typeof(LayoutElement));
 		vpGo.GetComponent<Image>().color = ScreenTheme.LcdBlack;
@@ -51,6 +70,7 @@ internal sealed partial class RocketMotherboardAdapter {
 		vpLe.flexibleWidth = 1f;
 		vpLe.flexibleHeight = 1f;
 		_spaceMapViewport = vpGo.GetComponent<RectTransform>();
+		vpGo.AddComponent<SpaceMapInputHandler>().Owner = this;
 
 		GameObject contentGo = UiPrimitives.CreateChild(_spaceMapViewport, "SpaceMapContent", typeof(RectTransform));
 		_spaceMapContent = UiPrimitives.StretchFull(contentGo.GetComponent<RectTransform>());
@@ -63,28 +83,22 @@ internal sealed partial class RocketMotherboardAdapter {
 		GameObject buttonsGo = UiPrimitives.CreateChild(_spaceMapContent, "NodeButtons", typeof(RectTransform));
 		_spaceMapButtonsRoot = UiPrimitives.StretchFull(buttonsGo.GetComponent<RectTransform>());
 
-		// Compact legend strip inside the bottom of the map viewport
-		TextMeshProUGUI legend = UiPrimitives.CreateLabel(
-			leftPanel,
-			"● Rocket   ◎ Destination   ◇ Charted   ○ Uncharted",
-			9.5f,
-			ScreenTheme.TextMuted,
-			FontStyles.Normal
-		);
-		legend.alignment = TextAlignmentOptions.Center;
-		legend.enableWordWrapping = false;
-		legend.raycastTarget = false;
-		UiPrimitives.SetFixedHeight(legend.gameObject.AddComponent<LayoutElement>(), 13f, flexibleWidth: 1f);
+		// Crisp procedural-sprite legend strip (avoids missing Unicode glyphs in Stationeers' TMP font)
+		GameObject legendRow = ScreenBuilder.CreateRow(leftPanel, "SpaceMapLegend", height: 14f, spacing: 10f);
+		HorizontalLayoutGroup legHlg = legendRow.GetComponent<HorizontalLayoutGroup>();
+		legHlg.childAlignment = TextAnchor.MiddleCenter;
+		legHlg.childForceExpandWidth = false;
+		AddLegendEntry(legendRow.transform, ScreenAssets.CircleFill, ScreenTheme.VariantSuccess, "Rocket");
+		AddLegendEntry(legendRow.transform, ScreenAssets.CircleRing, ScreenTheme.VariantWarning, "Destination");
+		AddLegendEntry(legendRow.transform, ScreenAssets.CircleFill, ScreenTheme.TextPrimary, "Charted");
+		AddLegendEntry(legendRow.transform, ScreenAssets.CircleRing, ScreenTheme.TextMuted, "Uncharted");
 
-		GameObject navRow = ScreenBuilder.CreateRow(leftPanel, "SpaceMapNav", height: 24f, spacing: 3f);
-		ScreenButtonBuilder.CreateCompactButton(navRow.transform, "W", () => PanSpaceMap(36f, 0f), width: 25f, height: 22f);
-		ScreenButtonBuilder.CreateCompactButton(navRow.transform, "N", () => PanSpaceMap(0f, -36f), width: 25f, height: 22f);
-		ScreenButtonBuilder.CreateCompactButton(navRow.transform, "S", () => PanSpaceMap(0f, 36f), width: 25f, height: 22f);
-		ScreenButtonBuilder.CreateCompactButton(navRow.transform, "E", () => PanSpaceMap(-36f, 0f), width: 25f, height: 22f);
-		ScreenButtonBuilder.CreateCompactButton(navRow.transform, "-", () => ZoomSpaceMap(-0.25f), width: 25f, height: 22f);
-		ScreenButtonBuilder.CreateCompactButton(navRow.transform, "+", () => ZoomSpaceMap(0.25f), width: 25f, height: 22f);
-		ScreenButtonBuilder.CreateCompactButton(navRow.transform, "RESET", ResetSpaceMapView, width: 52f, height: 22f);
-		ScreenButtonBuilder.CreateCompactButton(navRow.transform, "LOCATE", FocusCurrentRocketOnMap, width: 56f, height: 22f);
+		GameObject navRow = ScreenBuilder.CreateRow(leftPanel, "SpaceMapNav", height: 24f, spacing: 4f);
+		ScreenButtonBuilder.CreateCompactButton(navRow.transform, "-", () => ZoomSpaceMap(-0.25f), width: 28f, height: 22f);
+		ScreenButtonBuilder.CreateCompactButton(navRow.transform, "+", () => ZoomSpaceMap(0.25f), width: 28f, height: 22f);
+		UiPrimitives.AddFlexSpacer(navRow.transform, "NavSpacer");
+		ScreenButtonBuilder.CreateCompactButton(navRow.transform, "RESET", ResetSpaceMapView, width: 58f, height: 22f);
+		ScreenButtonBuilder.CreateCompactButton(navRow.transform, "LOCATE", FocusCurrentRocketOnMap, width: 68f, height: 22f);
 
 		// Right pane: live site inspector, destination controls, deposit breakdown, and orbital commands
 		BuildSiteInspectorPane(rightPanel);
@@ -181,13 +195,32 @@ internal sealed partial class RocketMotherboardAdapter {
 			return;
 		}
 
+		Vector2[] nudgeOffsets = [
+			new Vector2(0f, -24f),
+			new Vector2(24f, 0f),
+			new Vector2(0f, 24f),
+			new Vector2(-24f, 0f),
+			new Vector2(20f, -20f),
+			new Vector2(-20f, -20f)
+		];
 		for (int i = 0; i < nodes.Count; i++) {
 			SpaceMapNode n = nodes[i];
 			if (n == null || n.BeingDestroyed || n.MapDisplayData == null) continue;
 			Vector3 pos = n.MapDisplayData.Position;
 			var (px, py) = HeavyMotherboardFormatting.ProjectSpaceNode(
 				pos.x, pos.y, minX, maxX, minY, maxY, vpW, vpH, padding: 26f);
-			_nodePositions[n] = new Vector2(px, py);
+			Vector2 candidate = new(px, py);
+			// Separate nodes that share identical coordinates in vanilla data (e.g. Entry and LowOrbitHub at 0,0).
+			if (OverlapsExistingNode(candidate)) {
+				for (int o = 0; o < nudgeOffsets.Length; o++) {
+					Vector2 shifted = candidate + nudgeOffsets[o];
+					if (!OverlapsExistingNode(shifted)) {
+						candidate = shifted;
+						break;
+					}
+				}
+			}
+			_nodePositions[n] = candidate;
 		}
 
 		// Draw orbital edges with full multi-hop route highlighting
@@ -297,7 +330,7 @@ internal sealed partial class RocketMotherboardAdapter {
 
 		if (showLabel) {
 			TextMeshProUGUI lbl = UiPrimitives.CreateLabel(
-				go.transform, node.DisplayName ?? string.Empty, 10f, ScreenTheme.TextPrimary, FontStyles.Bold);
+				go.transform, HeavyMotherboardFormatting.FormatNodeName(node.DisplayName), 10f, ScreenTheme.TextPrimary, FontStyles.Bold);
 			lbl.enableWordWrapping = false;
 			lbl.alignment = labelAbove ? TextAlignmentOptions.Bottom : TextAlignmentOptions.Top;
 			lbl.raycastTarget = false;
@@ -330,10 +363,40 @@ internal sealed partial class RocketMotherboardAdapter {
 		ConsoleBoardHost.NotifyDirty(_rocketBoard);
 	}
 
-	/// <summary>Offsets the space map pan position by (<paramref name="dx"/>, <paramref name="dy"/>).</summary>
-	private void PanSpaceMap(float dx, float dy) {
-		_spaceMapPan += new Vector2(dx, dy);
-		ApplySpaceMapTransform();
+	/// <summary>Adds a compact sprite-dot + text legend item inside the map legend strip.</summary>
+	private static void AddLegendEntry(Transform parent, Sprite glyph, Color color, string text) {
+		GameObject item = UiPrimitives.CreateChild(
+			parent, $"Legend_{text}", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(ContentSizeFitter));
+		HorizontalLayoutGroup hlg = item.GetComponent<HorizontalLayoutGroup>();
+		UiPrimitives.ConfigureHorizontalLayout(hlg, spacing: 3f, padding: new RectOffset(0, 0, 0, 0));
+		hlg.childAlignment = TextAnchor.MiddleLeft;
+		hlg.childForceExpandWidth = false;
+		hlg.childForceExpandHeight = false;
+		item.GetComponent<ContentSizeFitter>().horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+		GameObject dot = UiPrimitives.CreateChild(item.transform, "Glyph", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+		Image img = dot.GetComponent<Image>();
+		img.sprite = glyph;
+		img.color = color;
+		img.preserveAspect = true;
+		img.raycastTarget = false;
+		UiPrimitives.SetFixedSize(dot.GetComponent<LayoutElement>(), 7f, 7f);
+
+		TextMeshProUGUI lbl = UiPrimitives.CreateLabel(item.transform, text, 9.5f, ScreenTheme.TextMuted, FontStyles.Normal);
+		lbl.enableWordWrapping = false;
+		lbl.raycastTarget = false;
+		lbl.gameObject.AddComponent<ContentSizeFitter>().horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+	}
+
+	/// <summary>Converts a screen-space pointer drag delta into local viewport space and pans the orbital chart.</summary>
+	private void PanSpaceMapByScreenDelta(PointerEventData eventData) {
+		if (_spaceMapViewport == null) return;
+		Camera cam = eventData.pressEventCamera != null ? eventData.pressEventCamera : CameraController.CurrentCamera;
+		if (RectTransformUtility.ScreenPointToLocalPointInRectangle(_spaceMapViewport, eventData.position, cam, out Vector2 curr)
+			&& RectTransformUtility.ScreenPointToLocalPointInRectangle(_spaceMapViewport, eventData.position - eventData.delta, cam, out Vector2 prev)) {
+			_spaceMapPan += curr - prev;
+			ApplySpaceMapTransform();
+		}
 	}
 
 	/// <summary>Adjusts the space map zoom level within valid bounds.</summary>
@@ -359,6 +422,15 @@ internal sealed partial class RocketMotherboardAdapter {
 			_lastLocationSig = string.Empty;
 			ApplySpaceMapTransform();
 		}
+	}
+
+	private bool OverlapsExistingNode(Vector2 candidate) {
+		foreach (var kvp in _nodePositions) {
+			if ((kvp.Value - candidate).sqrMagnitude < 196f) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/// <summary>Clamps and applies current pan and zoom to the space map content rect.</summary>

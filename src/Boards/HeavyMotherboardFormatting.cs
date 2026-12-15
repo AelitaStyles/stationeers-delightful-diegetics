@@ -147,6 +147,13 @@ internal static class HeavyMotherboardFormatting {
 		return string.IsNullOrEmpty(formatted) ? "Unknown" : formatted;
 	}
 
+	/// <summary>Formats a space map node display name, spacing unspaced PascalCase keys such as <c>LowOrbitHub</c>.</summary>
+	public static string FormatNodeName(string rawName) {
+		if (string.IsNullOrWhiteSpace(rawName)) return "Site";
+		string trimmed = rawName.Trim();
+		return trimmed.IndexOf(' ') >= 0 ? trimmed : HumaniseEnumName(trimmed);
+	}
+
 	/// <summary>
 	/// Formats large read-only logic values using compact k / M / G suffixes to avoid raw digit walls,
 	/// while keeping small values exact to 2 decimal places.

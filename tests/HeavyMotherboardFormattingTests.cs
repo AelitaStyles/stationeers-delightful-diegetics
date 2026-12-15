@@ -78,6 +78,9 @@ public sealed class HeavyMotherboardFormattingTests {
 	public void FormatNodeTypeAndCompactLogicValue_FormatCleanly() {
 		Assert.Equal("Launch Pad", HeavyMotherboardFormatting.FormatNodeType("LaunchPad"));
 		Assert.Equal("Low Orbit Hub", HeavyMotherboardFormatting.FormatNodeType("LowOrbitHub"));
+		Assert.Equal("Low Orbit Hub", HeavyMotherboardFormatting.FormatNodeName("LowOrbitHub"));
+		Assert.Equal("Mars Orbit", HeavyMotherboardFormatting.FormatNodeName("Mars Orbit"));
+		Assert.Equal("Site", HeavyMotherboardFormatting.FormatNodeName(""));
 		Assert.Equal("3.6 M", HeavyMotherboardFormatting.FormatCompactLogicValue(3600000));
 		Assert.Equal("12.5 k", HeavyMotherboardFormatting.FormatCompactLogicValue(12500));
 		Assert.Equal("42", HeavyMotherboardFormatting.FormatCompactLogicValue(42));

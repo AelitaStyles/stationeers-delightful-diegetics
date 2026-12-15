@@ -433,7 +433,7 @@ internal sealed class CircuitboardConfigView {
 
 		if (badge.HasValue && !string.IsNullOrEmpty(badge.Value.RoleText)) {
 			if (tag == "OFFLINE") {
-				statusText = $"{badge.Value.RoleText} · OFFLINE";
+				statusText = $"{badge.Value.RoleText} | OFFLINE";
 				statusColor = ScreenTheme.VariantWarning;
 			} else {
 				statusText = badge.Value.RoleText;

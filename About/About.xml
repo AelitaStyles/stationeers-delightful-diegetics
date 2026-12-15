@@ -6,52 +6,46 @@
 	<ModID>stationeers-delightful-diegetics</ModID>
 	<Name>Delightful Diegetics</Name>
 	<Author>Snowy</Author>
-	<Version>0.0.0</Version>
+	<Version>1.0.0</Version>
 	<Description>[h1]Delightful Diegetics[/h1]
 
-		Replaces 2D HUD panels and popups with in-world UI and sensory health feedback.
+		Replaces 2D HUD panels and popups with in-world displays and sensory health cues.
 
 		[h2]Features[/h2]
 		[list]
-		[*][b]Fabricator Monitors:[/b] Direct 3D screens on survival printers replacing the 2D recipe popup, with custom MkI CRT fascias, DLC filtering, and continuous print queuing when materials are missing.
-		[*][b]Console Circuitboards &amp; Motherboards:[/b] Redesigned live and config screens for Gas Display, Power Control, Hash Display, Graph Display, Door Control, Mode Control, Solar Control, Air Control, Airlock Control, and Advanced Airlock Control (compatible with Large Consoles and Modular Consoles Reloaded). Split-pane terminal screens for Sorter, Logic, Comms, Map, Rocket, and Programmable Chip motherboards, including an in-world IC10 editor with menu bar, syntax highlighting, #include libraries, optimising minifier, and an Open/Save As/Backups file browser with folders. Includes optional safe interior-default airlock cancel and Emergency Override.
-		[*][b]Handheld Labeller &amp; Utility Cartridges:[/b] Monochrome LCD and zoom-in editing on the Labeller (renames and logic values), plus redesigned screens with Alt-zoom for Atmos Analyser, Network Analyser, Configuration, Deep Miner, Tracker, Access Controller, Ore Scanner, and craftable Medical cartridges.
-		[*][b]Cable &amp; Pipe Analyser LCDs:[/b] Live monochrome LCD readouts on Cable, Gas Pipe, and Liquid Pipe Analysers with optional tooltip suppression in Immersive/Custom presets.
-		[*][b]HUD Presets:[/b] None, Basic, Normal, Immersive, or Custom, plus optional auto-hide for hands and clothing strips (hold Alt to show).
-		[*][b]Helmet Visor &amp; Biometrics HUD:[/b] Suit telemetry, warnings, and comms on the 3D helmet visor. Craft a Sensor Processing Unit (Biometrics) in the Electronics Printer for world telemetry and compass overlays on Sensor Lenses.
-		[*][b]Stationpedia Cartridge:[/b] Craftable tablet cartridge for browsing Stationpedia in-world, with an optional toggle to disable F1 outside tutorials.
-		[*][b]Inline Input &amp; Popups:[/b] Type directly into Console and Tablet screens, and replace vanilla input and confirmation popups with cleaner matching dialogues.
-		[*][b]Sensory Feedback:[/b] Health and damage audio/visual cues with presets and accessibility toggles (tinnitus, camera motion, flashes).
+		[*][b]Fabricator Monitors:[/b] Browse and print recipes directly on survival printer screens instead of the 2D popup, with custom MkI CRT fascias and continuous queuing when materials are missing.
+		[*][b]Console &amp; Computer Screens:[/b] Redesigned in-world live and config screens for all vanilla circuitboards and motherboards, including an in-world IC10 editor (syntax highlighting, #include libraries, optimising minifier, and folder-based backups), plus safe airlock cancel and Emergency Override.
+		[*][b]Tablets, Labeller &amp; Analysers:[/b] Redesigned Alt-zoom screens for all utility cartridges, a craftable Medical cartridge, a monochrome LCD on the Labeller for in-place typing, and live LCD readouts on Cable and Pipe Analysers.
+		[*][b]In-World Stationpedia:[/b] Craftable Stationpedia tablet cartridge and console circuitboard, with an optional toggle to disable F1 outside tutorials.
+		[*][b]Helmet Visor &amp; HUD Presets:[/b] Projects suit telemetry, warnings, and multiplayer comms onto the 3D helmet visor. Craft a Sensor Processing Unit (Biometrics) in the Electronics Printer for world telemetry and compass overlays on Sensor Lenses. Includes HUD presets and auto-hiding hands/clothing strips (hold Alt to show).
+		[*][b]Sensory Feedback:[/b] Audio and visual health/damage cues with presets and accessibility toggles (tinnitus, camera motion, flashes).
 		[/list]
 
 		[h2]Optional Mod Support[/h2]
 		[list]
-		[*][b]Stationpedia Ascended:[/b] Renders extended pages and categories on the tablet cartridge.
-		[*][b]Player Communications:[/b] Displays voice range (Whisper / Normal / Shout) on the visor COMMS panel.
-		[*][b]BetterChatUI:[/b] Yields unhelmeted chat subtitles to BetterChatUI while keeping the visor COMMS feed when helmeted.
-		[*][b]CCTV:[/b] Renders CCTV camera feeds full-bleed with readable header overlays and config screens.
-		[*][b]Signage:[/b] Edits plain 1x1 and 1x2 Signage text signs directly on the Labeller LCD while yielding icon, flag, station, strip, and picture signs to Signage's pickers.
-		[*][b]StationeersIC10Editor:[/b] Automatically switches the IC10 motherboard to a clean launcher screen when StationeersIC10Editor is installed.
+		[*][b]Large Consoles &amp; Modular Consoles Reloaded:[/b] Circuitboards adapt automatically to wide, tall, and modular displays.
+		[*][b]StationeersIC10Editor:[/b] Switches the IC10 motherboard to a clean launcher screen when installed.
+		[*][b]Stationpedia Ascended:[/b] Renders extended pages and categories on the Stationpedia cartridge and console.
+		[*][b]Signage:[/b] Edits plain Signage text signs directly on the Labeller LCD while leaving custom Signage pickers untouched.
+		[*][b]CCTV:[/b] Full-bleed camera feeds with readable overlays and config screens.
+		[*][b]Player Communications &amp; BetterChatUI:[/b] Shows voice range on the visor COMMS panel and yields unhelmeted chat to BetterChatUI.
 		[/list]
 
 		[h2]Configuration[/h2]
-		Configure on first launch or via StationeersLaunchPad's mod config menu.
+		Pick a preset on first launch or adjust individual toggles in StationeersLaunchPad's mod config menu.
 
 		[h2]Requirements[/h2]
 		Requires [url=https://github.com/StationeersLaunchPad/StationeersLaunchPad]StationeersLaunchPad[/url] (BepInEx) and [b][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3849296913]Interactive Screen LOD[/url][/b]. Subscribing on Steam alone will not load this mod.
 
 		[h2]Bug Reports &amp; Contributions[/h2]
-		Source, issues, and PRs on [url=https://github.com/AelitaStyles/stationeers-delightful-diegetics]GitHub[/url].
-
-		[h2]Audio Credits[/h2]
-		POST beep adapted from [url=https://freesound.org/people/magedu/sounds/262223/]Freesound #262223[/url] by magedu ([url=https://creativecommons.org/licenses/by/4.0/]CC BY 4.0[/url]). Full credits in the GitHub README.
+		Source, bug reports, and pull requests live on [url=https://github.com/AelitaStyles/stationeers-delightful-diegetics]GitHub[/url].
 
 		[b]AI Disclosure:[/b] Designed and tested by me with human-made assets; AI is only used for C# coding assistance and every line is reviewed. If it breaks, yell at me and I'll fix it.
 	</Description>
 	<ChangeLog>
-		[h3]Version 0.0.0:[/h3]
+		[h3]Version 1.0.0:[/h3]
 		[list]
-		[*]Initial development release
+		[*]Initial release
 		[/list]
 	</ChangeLog>
 	<Tags>

@@ -90,11 +90,10 @@ internal sealed partial class RocketMotherboardAdapter {
 			rightPreferredWidth: 340f
 		);
 
-		// Left column: Flat sunken Flight Profile Strip + progressive Telemetry + Gauges + Autopilot
-		GameObject profWrap = UiPrimitives.CreateChild(leftPanel, "FlightProfileInset", typeof(RectTransform), typeof(Image), typeof(VerticalLayoutGroup), typeof(LayoutElement));
-		UiPrimitives.ConfigureSlicedImage(profWrap.GetComponent<Image>(), ScreenAssets.FlatFill, ScreenTheme.LcdBlack, raycastTarget: false);
-		UiPrimitives.ConfigureVerticalLayout(profWrap.GetComponent<VerticalLayoutGroup>(), spacing: 2f, padding: new RectOffset(5, 5, 4, 4));
-		UiPrimitives.SetFixedHeight(profWrap.GetComponent<LayoutElement>(), 42f, flexibleWidth: 1f);
+		// Left column: Seamless Flight Profile Strip + progressive Telemetry + Gauges + Autopilot
+		GameObject profWrap = UiPrimitives.CreateChild(leftPanel, "FlightProfileStrip", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(LayoutElement));
+		UiPrimitives.ConfigureVerticalLayout(profWrap.GetComponent<VerticalLayoutGroup>(), spacing: 2f, padding: new RectOffset(2, 2, 2, 2));
+		UiPrimitives.SetFixedHeight(profWrap.GetComponent<LayoutElement>(), 38f, flexibleWidth: 1f);
 
 		GameObject profGo = UiPrimitives.CreateChild(profWrap.transform, "ProfileGraphic", typeof(RectTransform), typeof(RocketFlightProfileGraphic), typeof(LayoutElement));
 		LayoutElement profLe = profGo.GetComponent<LayoutElement>();
@@ -111,6 +110,8 @@ internal sealed partial class RocketMotherboardAdapter {
 			st.raycastTarget = false;
 			st.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 		}
+
+		ScreenBuilder.CreateDivider(leftPanel);
 
 		_stateVal = CreateTelemetryRow(leftPanel, "STATE");
 		_routeVal = CreateTelemetryRow(leftPanel, "ROUTE");
@@ -231,9 +232,10 @@ internal sealed partial class RocketMotherboardAdapter {
 			_flightProfileGraphic.SetFlightState(stagePos, avionics.GetVelocity(), accent);
 		}
 		if (_routeVal != null) {
-			string loc = avionics.GetCurrentNode()?.DisplayName ?? "Uncharted";
+			SpaceMapNode cur = avionics.GetCurrentNode();
+			string loc = cur != null ? HeavyMotherboardFormatting.FormatNodeName(cur.DisplayName) : "Uncharted";
 			SpaceMapNode target = avionics.GetTarget();
-			_routeVal.text = target != null ? $"{loc} -> {target.DisplayName}" : loc;
+			_routeVal.text = target != null ? $"{loc} -> {HeavyMotherboardFormatting.FormatNodeName(target.DisplayName)}" : loc;
 		}
 		bool showFlightMetrics = rocket.RocketState != RocketState.OnLaunchMount;
 		if (_altitudeRow != null && _altitudeRow.activeSelf != showFlightMetrics) _altitudeRow.SetActive(showFlightMetrics);

@@ -140,7 +140,7 @@ internal sealed partial class MedicalCartridgeAdapter {
 						: MedicalSeverity.Nominal;
 			_liveEcgColor = GetEcgColor(hrSev);
 
-			_snapLeadText = isZrilian ? "ECG II · Z" : "ECG II";
+			_snapLeadText = isZrilian ? "ECG II - Z" : "ECG II";
 			_snapHrCaption = "HR";
 			_snapHrUnit = "BPM";
 			_snapHrValue = _liveFlatline ? "0" : Mathf.RoundToInt(bpm).ToString(CultureInfo.InvariantCulture);

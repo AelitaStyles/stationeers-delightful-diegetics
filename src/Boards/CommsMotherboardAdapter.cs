@@ -40,7 +40,8 @@ internal sealed class CommsMotherboardAdapter : ConsoleBoardAdapter {
 	private RectTransform _dishListContent;
 	private RectTransform _padListContent;
 	private CommsDishAttitudeGraphic _dishAttitudeGraphic;
-	private TextMeshProUGUI _dishAnglesLabel;
+	private TextMeshProUGUI _dishAzimuthLabel;
+	private TextMeshProUGUI _dishVerticalLabel;
 	private TextMeshProUGUI _dishStatusLabel;
 	private TextMeshProUGUI _dishAbortLabel;
 	private TextMeshProUGUI _padStatusLabel;
@@ -149,38 +150,44 @@ internal sealed class CommsMotherboardAdapter : ConsoleBoardAdapter {
 			rightPreferredWidth: 435f
 		);
 
-		// Left pane: Satellite dishes + flat sunken attitude LCD + single status row + landing pads
-		ScreenBuilder.CreateSectionHeader(leftPanel, "DISHES");
+		// Left pane: Satellite dishes + seamless dual attitude schematic + landing pads
+		GameObject dishHeaderRow = ScreenBuilder.CreateRow(leftPanel, "DishHeaderRow", height: 16f, spacing: 4f);
+		TextMeshProUGUI dishTitle = UiPrimitives.CreateLabel(dishHeaderRow.transform, "DISHES", 10.5f, ScreenTheme.TextMuted, FontStyles.Bold);
+		dishTitle.raycastTarget = false;
+		dishTitle.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+
+		_dishStatusLabel = UiPrimitives.CreateLabel(
+			dishHeaderRow.transform, "NO DISH", 10.5f, ScreenTheme.TextMuted, FontStyles.Bold);
+		_dishStatusLabel.alignment = TextAlignmentOptions.MidlineRight;
+		_dishStatusLabel.enableWordWrapping = false;
+		_dishStatusLabel.raycastTarget = false;
+		UiPrimitives.SetFixedWidth(_dishStatusLabel.gameObject.AddComponent<LayoutElement>(), 92f);
+
 		var (_, dishContent, _, _) = ScreenListBuilder.Create(
 			leftPanel, height: 38f, showFrame: false, autoHideStepButtons: true);
 		_dishListContent = dishContent;
 
-		// Flat sunken LCD inset (avoids frame-inside-a-frame clutter) holding the dual attitude schematic.
-		GameObject attBg = UiPrimitives.CreateChild(leftPanel, "AttitudeLcd", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
-		UiPrimitives.ConfigureSlicedImage(attBg.GetComponent<Image>(), ScreenAssets.FlatFill, ScreenTheme.LcdBlack, raycastTarget: false);
-		UiPrimitives.SetFixedHeight(attBg.GetComponent<LayoutElement>(), 96f, flexibleWidth: 1f);
-
-		GameObject attGo = UiPrimitives.CreateChild(attBg.transform, "AttitudeGraphic", typeof(RectTransform), typeof(CommsDishAttitudeGraphic));
-		UiPrimitives.StretchFull(attGo.GetComponent<RectTransform>(), paddingX: 4f, paddingY: 4f);
+		// Seamless dual dish schematic directly on the panel surface (matching SolarControlAdapter).
+		GameObject attGo = UiPrimitives.CreateChild(leftPanel, "AttitudeGraphic", typeof(RectTransform), typeof(CommsDishAttitudeGraphic), typeof(LayoutElement));
+		UiPrimitives.SetFixedHeight(attGo.GetComponent<LayoutElement>(), 96f, flexibleWidth: 1f);
 		_dishAttitudeGraphic = attGo.GetComponent<CommsDishAttitudeGraphic>();
 		_dishAttitudeGraphic.raycastTarget = false;
 
-		// Single clean status row: heading angles on left, live power / state on right.
-		GameObject attRow = ScreenBuilder.CreateRow(leftPanel, "DishAttitudeRow", height: 18f, spacing: 4f);
-		_dishAnglesLabel = UiPrimitives.CreateLabel(
-			attRow.transform, "---° / --°", 11f, ScreenTheme.TextMuted, FontStyles.Bold);
-		_dishAnglesLabel.enableWordWrapping = false;
-		_dishAnglesLabel.raycastTarget = false;
-		LayoutElement angLe = _dishAnglesLabel.gameObject.AddComponent<LayoutElement>();
-		angLe.preferredWidth = 0f;
-		angLe.flexibleWidth = 1f;
+		// Per-dial degree readouts aligned directly beneath Azimuth (left) and Vertical (right) dials.
+		GameObject attRow = ScreenBuilder.CreateRow(leftPanel, "DishAttitudeRow", height: 16f, spacing: 0f);
+		_dishAzimuthLabel = UiPrimitives.CreateLabel(
+			attRow.transform, "---°", 11f, ScreenTheme.TextPrimary, FontStyles.Bold);
+		_dishAzimuthLabel.alignment = TextAlignmentOptions.Center;
+		_dishAzimuthLabel.enableWordWrapping = false;
+		_dishAzimuthLabel.raycastTarget = false;
+		_dishAzimuthLabel.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
-		_dishStatusLabel = UiPrimitives.CreateLabel(
-			attRow.transform, "NO DISH", 11f, ScreenTheme.TextMuted, FontStyles.Bold);
-		_dishStatusLabel.alignment = TextAlignmentOptions.MidlineRight;
-		_dishStatusLabel.enableWordWrapping = false;
-		_dishStatusLabel.raycastTarget = false;
-		UiPrimitives.SetFixedWidth(_dishStatusLabel.gameObject.AddComponent<LayoutElement>(), 96f);
+		_dishVerticalLabel = UiPrimitives.CreateLabel(
+			attRow.transform, "--°", 11f, ScreenTheme.TextPrimary, FontStyles.Bold);
+		_dishVerticalLabel.alignment = TextAlignmentOptions.Center;
+		_dishVerticalLabel.enableWordWrapping = false;
+		_dishVerticalLabel.raycastTarget = false;
+		_dishVerticalLabel.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
 		_dishAbortLabel = UiPrimitives.CreateLabel(
 			leftPanel, string.Empty, 10.5f, ScreenTheme.VariantWarning, FontStyles.Bold);
@@ -451,8 +458,9 @@ internal sealed class CommsMotherboardAdapter : ConsoleBoardAdapter {
 		if (dish == null) {
 			_trackedInterrogatingContact = null;
 			_trackedInterrogatingDish = null;
-			_dishAttitudeGraphic?.SetAttitude(false, 0f, 0f, 60f, ScreenTheme.TextMuted);
-			if (_dishAnglesLabel != null) _dishAnglesLabel.text = "---° / --°";
+			_dishAttitudeGraphic?.SetAttitude(false, 0f, 0f, ScreenTheme.TextMuted);
+			if (_dishAzimuthLabel != null) _dishAzimuthLabel.text = "---°";
+			if (_dishVerticalLabel != null) _dishVerticalLabel.text = "--°";
 			_dishStatusLabel.text = "NO DISH";
 			_dishStatusLabel.color = ScreenTheme.TextMuted;
 			_dishAbortLabel?.gameObject.SetActive(false);
@@ -491,9 +499,16 @@ internal sealed class CommsMotherboardAdapter : ConsoleBoardAdapter {
 			_abortNotice = null;
 		}
 
+		// SatelliteDish.Horizontal and Vertical are normalised 0..1 ratios (multiplied by MaximumHorizontal/MaximumVertical for degrees).
+		float azDeg = (float)(dish.Horizontal * dish.MaximumHorizontal);
+		float vertDeg = (float)(dish.Vertical * dish.MaximumVertical);
 		bool isSlewing = dish.RotatableBehaviour != null && dish.RotatableBehaviour.IsMoving;
-		float targetAz = dish.RotatableBehaviour != null ? (float)(dish.RotatableBehaviour.TargetHorizontal * dish.MaximumHorizontal) : (float)dish.Horizontal;
-		float targetEl = dish.RotatableBehaviour != null ? (float)(dish.RotatableBehaviour.TargetVertical * dish.MaximumVertical) : (float)dish.Vertical;
+		float targetAz = dish.RotatableBehaviour != null
+			? (float)(dish.RotatableBehaviour.TargetHorizontal * dish.MaximumHorizontal)
+			: azDeg;
+		float targetVert = dish.RotatableBehaviour != null
+			? (float)(dish.RotatableBehaviour.TargetVertical * dish.MaximumVertical)
+			: vertDeg;
 
 		string statusText;
 		Color statusColor;
@@ -514,23 +529,24 @@ internal sealed class CommsMotherboardAdapter : ConsoleBoardAdapter {
 			statusColor = ScreenTheme.TextPrimary;
 		}
 
-		// Keep live dish needle crisp off-white during slewing so it stays visually distinct from the amber target rim tick.
-		Color beamColor = !dish.OnOff
+		Color pointerColor = !dish.OnOff
 			? ScreenTheme.TextMuted
 			: !dish.Powered
 				? ScreenTheme.VariantDanger
-				: dish.InterrogatingContact != null
-					? ScreenTheme.VariantWarning
-					: ScreenTheme.TextPrimary;
+				: ScreenTheme.VariantAccent;
 
-		float azDeg = (float)dish.Horizontal;
-		float elDeg = (float)dish.Vertical;
-		_dishAttitudeGraphic?.SetAttitude(true, azDeg, elDeg, dish.dishFov, beamColor, isSlewing, targetAz, targetEl);
+		_dishAttitudeGraphic?.SetAttitude(true, azDeg, vertDeg, pointerColor, isSlewing, targetAz, targetVert);
 
-		if (_dishAnglesLabel != null) {
-			string angleText = $"{Mathf.RoundToInt(azDeg):D3}° / {Mathf.RoundToInt(elDeg):D2}°";
-			if (_dishAnglesLabel.text != angleText) {
-				_dishAnglesLabel.text = angleText;
+		if (_dishAzimuthLabel != null) {
+			string azText = $"{Mathf.RoundToInt(azDeg)}°";
+			if (_dishAzimuthLabel.text != azText) {
+				_dishAzimuthLabel.text = azText;
+			}
+		}
+		if (_dishVerticalLabel != null) {
+			string vertText = $"{Mathf.RoundToInt(vertDeg)}°";
+			if (_dishVerticalLabel.text != vertText) {
+				_dishVerticalLabel.text = vertText;
 			}
 		}
 

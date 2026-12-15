@@ -80,9 +80,10 @@ internal sealed partial class ProgrammableChipMotherboardAdapter : ConsoleBoardA
 	private int _lastRawErrorLine = -1;
 	private int _highlightedErrorLine = -1;
 
-	/// <summary>Clears cached per-chip session sourcemaps on world teardown or shutdown.</summary>
+	/// <summary>Clears cached per-chip session sourcemaps and virtual folders on world teardown or shutdown.</summary>
 	public static void ClearSessionState() {
 		SessionSourceMaps.Clear();
+		Ic10ScriptLibrary.ClearSessionFolders();
 	}
 
 	/// <inheritdoc />

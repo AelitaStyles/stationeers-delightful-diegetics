@@ -16,9 +16,9 @@ using UnityEngine.UI;
 namespace DelightfulDiegetics.Boards;
 
 /// <summary>
-/// Full 3-tab 3D WorldSpace <see cref="ScreenStyle.Terminal"/> flight control console for
+/// Full 2-tab 3D WorldSpace <see cref="ScreenStyle.Terminal"/> flight control console for
 /// <see cref="RocketMotherboard"/> (<c>MotherboardRockets</c>), replacing vanilla's 2D
-/// <c>RocketCanvas</c> modal with diegetic <c>ROCKET</c>, <c>MAP</c>, and <c>LOCATION</c> tabs.
+/// <c>RocketCanvas</c> modal with diegetic <c>ROCKET</c> and unified <c>MAP</c> tabs.
 /// </summary>
 internal sealed partial class RocketMotherboardAdapter : ConsoleBoardAdapter {
 	private readonly RocketMotherboard _rocketBoard;

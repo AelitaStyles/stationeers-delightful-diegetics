@@ -98,15 +98,16 @@ internal sealed partial class RocketMotherboardAdapter {
 		bool isMannedInvalid = rocket.IsManned && !Rocket.IsValidMannedTarget(node);
 		bool canSetDest = node.IsCharted && !isHere && !isTarget && !isMannedInvalid;
 
-		if (_siteNameLabel != null && _siteNameLabel.text != node.DisplayName) {
-			_siteNameLabel.text = node.DisplayName ?? "Site";
+		string displayName = HeavyMotherboardFormatting.FormatNodeName(node.DisplayName);
+		if (_siteNameLabel != null && _siteNameLabel.text != displayName) {
+			_siteNameLabel.text = displayName;
 		}
 		if (_siteSubLabel != null) {
 			string typeStr = HeavyMotherboardFormatting.FormatNodeType(node.NodeType.ToString());
 			string sub = isHere
-				? $"{typeStr}  •  Rocket here"
+				? $"{typeStr} | Rocket here"
 				: isTarget
-					? $"{typeStr}  •  Destination"
+					? $"{typeStr} | Destination"
 					: node.IsCharted ? typeStr : "Uncharted";
 			if (_siteSubLabel.text != sub) _siteSubLabel.text = sub;
 		}
@@ -157,12 +158,13 @@ internal sealed partial class RocketMotherboardAdapter {
 		// Uncharted node: tell the player directly how to reveal it.
 		if (!node.IsCharted) {
 			SpaceMapNode parentNode = node.ParentConnection?.Parent;
+			string parentName = parentNode != null ? HeavyMotherboardFormatting.FormatNodeName(parentNode.DisplayName) : string.Empty;
 			string unlockMsg = parentNode != null && parentNode.IsCharted
-				? $"Chart from {parentNode.DisplayName} to reveal."
+				? $"Chart from {parentName} to reveal."
 				: "Chart parent route to reveal.";
 			CreateWrappedHint(_siteDetailsContent, unlockMsg);
 			if (parentNode != null && parentNode.IsCharted) {
-				AddNodeJumpButton(_siteDetailsContent, $"Go to {parentNode.DisplayName}", parentNode);
+				AddNodeJumpButton(_siteDetailsContent, $"Go to {parentName}", parentNode);
 			}
 			return;
 		}
@@ -239,10 +241,12 @@ internal sealed partial class RocketMotherboardAdapter {
 			}
 		}
 		if (neighbours.Count > 0) {
-			ScreenBuilder.CreateDivider(_siteDetailsContent);
+			if (_siteDetailsContent.childCount > 0) {
+				ScreenBuilder.CreateDivider(_siteDetailsContent);
+			}
 			ScreenBuilder.CreateSectionHeader(_siteDetailsContent, "ROUTES");
 			for (int i = 0; i < neighbours.Count; i++) {
-				AddNodeJumpButton(_siteDetailsContent, neighbours[i].DisplayName, neighbours[i]);
+				AddNodeJumpButton(_siteDetailsContent, HeavyMotherboardFormatting.FormatNodeName(neighbours[i].DisplayName), neighbours[i]);
 			}
 		}
 	}

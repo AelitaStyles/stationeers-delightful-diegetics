@@ -25,6 +25,9 @@ internal static class Ic10ScriptLibrary {
 	/// <summary>Session-scoped empty virtual folders created via "New Folder" or retained after deleting the last script in a folder.</summary>
 	private static readonly HashSet<string> SessionFolders = new(StringComparer.OrdinalIgnoreCase);
 
+	/// <summary>Clears session-scoped virtual folders on world unload.</summary>
+	public static void ClearSessionFolders() => SessionFolders.Clear();
+
 	/// <summary>Returns all saved scripts from Stationeers' local <c>scripts/</c> folder.</summary>
 	public static List<Ic10ScriptEntry> LoadAllScripts() {
 		List<Ic10ScriptEntry> results = new();
