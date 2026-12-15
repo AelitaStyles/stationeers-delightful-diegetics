@@ -32,7 +32,8 @@
 	<ItemGroup>
 		<EmbeddedResource Include="Assets/Icons/*.png" LogicalName="DelightfulDiegetics.Assets.Icons.%(Filename)%(Extension)" />
 	</ItemGroup>
-	<ItemGroup Condition="Exists('Assets/delightfuldiegetics.assets')">
-		<EmbeddedResource Include="Assets/delightfuldiegetics.assets" LogicalName="DelightfulDiegetics.Assets.delightfuldiegetics.assets" />
+	<ItemGroup>
+		<EmbeddedResource Include="Assets/Build/**/*.glb.gz;Assets/Build/**/*.glb;Assets/Build/**/*.dds.gz;Assets/Build/**/*.dds;Assets/Build/**/*.png;Assets/Build/**/*.wav"
+		                  LogicalName="$(AssemblyName).Assets.%(RecursiveDir)%(Filename)%(Extension)" />
 	</ItemGroup>
 </Project>

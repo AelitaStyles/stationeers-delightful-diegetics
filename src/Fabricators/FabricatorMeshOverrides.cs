@@ -29,8 +29,6 @@ internal static class FabricatorMeshOverrides {
 		public Vector3 MonitorScale = Vector3.one;
 	}
 
-	private const string BundleName = "delightfuldiegetics.assets";
-	private const string ResourceName = "DelightfulDiegetics.Assets.delightfuldiegetics.assets";
 	internal const string MonitorChildName = "DiegeticMonitor";
 
 	private static readonly Dictionary<string, string> PrefabToAssetName = new(StringComparer.Ordinal) {
@@ -53,7 +51,10 @@ internal static class FabricatorMeshOverrides {
 		"BoxColliderTriggerInfo8"
 	};
 
-	private static AssetBundle _bundle;
+	private static readonly EmbeddedAssetPack AssetPack = new(
+		Assembly.GetExecutingAssembly(),
+		"DelightfulDiegetics.Assets."
+	);
 	private static bool _loadAttempted;
 	private static readonly Dictionary<string, OverrideAssets> _loadedAssets = new(StringComparer.Ordinal);
 	private static Material _unpoweredGlassMat;
@@ -109,10 +110,7 @@ internal static class FabricatorMeshOverrides {
 			_unpoweredGlassMat = null;
 		}
 		_loadedAssets.Clear();
-		if (_bundle != null) {
-			_bundle.Unload(unloadAllLoadedObjects: true);
-			_bundle = null;
-		}
+		AssetPack.Unload();
 		_loadAttempted = false;
 	}
 
@@ -196,26 +194,16 @@ internal static class FabricatorMeshOverrides {
 	}
 
 	/// <summary>
-	/// Loads the embedded <c>delightfuldiegetics.assets</c> bundle once and caches all custom printer mesh overrides.
+	/// Loads embedded <c>.glb</c> fabricator models once and caches all custom printer mesh overrides.
 	/// </summary>
 	private static void EnsureLoaded() {
 		if (_loadAttempted) return;
 		_loadAttempted = true;
 
-		_bundle = EmbeddedBundleLoader.LoadEmbedded(
-			Assembly.GetExecutingAssembly(),
-			BundleName,
-			ResourceName
-		);
-		if (_bundle == null) {
-			DelightfulDiegeticsPlugin.Log?.LogWarning("[FabricatorMesh] Embedded delightfuldiegetics.assets bundle not found.");
-			return;
-		}
-
 		foreach (KeyValuePair<string, string> kvp in PrefabToAssetName) {
-			GameObject root = EmbeddedBundleLoader.FindAssetByNames(_bundle, kvp.Value);
+			GameObject root = AssetPack.LoadModel(kvp.Value);
 			if (root == null) {
-				DelightfulDiegeticsPlugin.Log?.LogWarning($"[FabricatorMesh] {kvp.Value} prefab missing from delightfuldiegetics.assets.");
+				DelightfulDiegeticsPlugin.Log?.LogWarning($"[FabricatorMesh] {kvp.Value}.glb missing from embedded assets.");
 				continue;
 			}
 
@@ -226,7 +214,7 @@ internal static class FabricatorMeshOverrides {
 		}
 
 		DelightfulDiegeticsPlugin.Log?.LogInfo(
-			$"[FabricatorMesh] Loaded {_loadedAssets.Count}/{PrefabToAssetName.Count} MkI fabricator overrides from delightfuldiegetics.assets."
+			$"[FabricatorMesh] Loaded {_loadedAssets.Count}/{PrefabToAssetName.Count} MkI fabricator overrides from embedded .glb models."
 		);
 	}
 
