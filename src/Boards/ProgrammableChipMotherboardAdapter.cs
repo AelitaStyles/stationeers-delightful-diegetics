@@ -312,10 +312,11 @@ internal sealed partial class ProgrammableChipMotherboardAdapter : ConsoleBoardA
 		_budgetLabel = UiPrimitives.CreateLabel(
 			statusRow.transform, "1L  0B", 11f, ScreenTheme.TextMuted, FontStyles.Bold);
 		_budgetLabel.enableWordWrapping = false;
+		_budgetLabel.overflowMode = TextOverflowModes.Ellipsis;
 		_budgetLabel.raycastTarget = false;
 		LayoutElement budLe = _budgetLabel.gameObject.AddComponent<LayoutElement>();
 		budLe.minWidth = 120f;
-		budLe.preferredWidth = 170f;
+		budLe.preferredWidth = 220f;
 
 		_errorJumpBtn = ScreenButtonBuilder.CreateCompactButton(
 			statusRow.transform, string.Empty, OnErrorJumpClicked, width: 140f, height: 19f);
