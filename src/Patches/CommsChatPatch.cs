@@ -72,29 +72,36 @@ internal static class CommsChatPatch {
 	[HarmonyPatch(typeof(InventoryManager), "HandleReturnInput")]
 	[HarmonyPrefix]
 	private static bool HandleReturnInputPrefix() {
-		if (GameManager.IsBatchMode || CommsModCompat.HasBetterChatUI) return true;
-		if (DiegeticsConfig.InlineChatInput != null && !DiegeticsConfig.InlineChatInput.Value) {
+		if (GameManager.IsBatchMode || CommsModCompat.HasBetterChatUI || !IsInlineChatEnabled()) {
 			return true;
 		}
 		if (!InventoryManager.ShowUi) {
 			return true;
 		}
-
 		if (InlineCommsInputController.IsTyping) {
 			return false;
 		}
-
-		if (InventoryManager.DropdownState == InputPanelState.Waiting
-			|| InputWindow.InputState == InputPanelState.Waiting
-			|| Stationpedia.IsOpen
-			|| InputWindowBase.IsInputWindow
-			|| ConsoleWindow.IsOpen
-			|| (RocketCanvas.Instance != null && RocketCanvas.Instance.IsVisible)) {
+		if (IsBlockingUiOpen()) {
 			return true;
 		}
 
 		InlineCommsInputController.BeginTyping();
 		return false;
+	}
+
+	/// <summary>Returns whether inline chat input is enabled in configuration.</summary>
+	private static bool IsInlineChatEnabled() {
+		return DiegeticsConfig.InlineChatInput == null || DiegeticsConfig.InlineChatInput.Value;
+	}
+
+	/// <summary>Returns whether a vanilla modal, console, Stationpedia, or rocket canvas is currently capturing Return.</summary>
+	private static bool IsBlockingUiOpen() {
+		return InventoryManager.DropdownState == InputPanelState.Waiting
+			|| InputWindow.InputState == InputPanelState.Waiting
+			|| Stationpedia.IsOpen
+			|| InputWindowBase.IsInputWindow
+			|| ConsoleWindow.IsOpen
+			|| (RocketCanvas.Instance != null && RocketCanvas.Instance.IsVisible);
 	}
 
 	/// <summary>

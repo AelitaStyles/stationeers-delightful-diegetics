@@ -13,6 +13,121 @@ namespace DelightfulDiegetics.Tests;
 /// between unminified and optimised compiler outputs across multi-tick execution.
 /// </summary>
 internal sealed class Ic10ReferenceVm {
+	private static double BoolToDouble(bool cond) => cond ? 1.0 : 0.0;
+
+	private static readonly Dictionary<string, Func<double, double>> UnaryOps = new(StringComparer.Ordinal) {
+		["move"] = a => a,
+		["abs"] = a => Math.Abs(a),
+		["sqrt"] = a => Math.Sqrt(a),
+		["round"] = a => Math.Round(a),
+		["trunc"] = a => Math.Truncate(a),
+		["ceil"] = a => Math.Ceiling(a),
+		["floor"] = a => Math.Floor(a),
+		["log"] = a => Math.Log(a),
+		["exp"] = a => Math.Exp(a),
+		["sin"] = a => Math.Sin(a),
+		["cos"] = a => Math.Cos(a),
+		["tan"] = a => Math.Tan(a),
+		["asin"] = a => Math.Asin(a),
+		["acos"] = a => Math.Acos(a),
+		["atan"] = a => Math.Atan(a),
+		["sgn"] = EvalSign,
+		["not"] = a => Ic10Isa.LongToDouble(~Ic10Isa.DoubleToLong(a)),
+		["seqz"] = a => BoolToDouble(Ic10Isa.IsZero(a)),
+		["snez"] = a => BoolToDouble(!Ic10Isa.IsZero(a)),
+		["sltz"] = a => BoolToDouble(a < 0.0),
+		["sgtz"] = a => BoolToDouble(a > 0.0),
+		["slez"] = a => BoolToDouble(a <= 0.0),
+		["sgez"] = a => BoolToDouble(a >= 0.0),
+		["snan"] = a => BoolToDouble(double.IsNaN(a)),
+		["snanz"] = a => BoolToDouble(!double.IsNaN(a))
+	};
+
+	private static readonly Dictionary<string, Func<double, double, double>> BinaryOps = new(StringComparer.Ordinal) {
+		["add"] = (a, b) => a + b,
+		["sub"] = (a, b) => a - b,
+		["mul"] = (a, b) => a * b,
+		["div"] = (a, b) => a / b,
+		["mod"] = EvalMod,
+		["pow"] = (a, b) => Math.Pow(a, b),
+		["min"] = (a, b) => Math.Min(a, b),
+		["max"] = (a, b) => Math.Max(a, b),
+		["atan2"] = (a, b) => Math.Atan2(a, b),
+		["and"] = (a, b) => Ic10Isa.LongToDouble(Ic10Isa.DoubleToLong(a) & Ic10Isa.DoubleToLong(b)),
+		["or"] = (a, b) => Ic10Isa.LongToDouble(Ic10Isa.DoubleToLong(a) | Ic10Isa.DoubleToLong(b)),
+		["xor"] = (a, b) => Ic10Isa.LongToDouble(Ic10Isa.DoubleToLong(a) ^ Ic10Isa.DoubleToLong(b)),
+		["nor"] = (a, b) => Ic10Isa.LongToDouble(~(Ic10Isa.DoubleToLong(a) | Ic10Isa.DoubleToLong(b))),
+		["sll"] = (a, b) => Ic10Isa.LongToDouble(Ic10Isa.DoubleToLong(a) << (int)b),
+		["sla"] = (a, b) => Ic10Isa.LongToDouble(Ic10Isa.DoubleToLong(a) << (int)b),
+		["srl"] = (a, b) => Ic10Isa.LongToDouble(Ic10Isa.DoubleToLong(a, signed: false) >> (int)b),
+		["sra"] = (a, b) => Ic10Isa.LongToDouble(Ic10Isa.DoubleToLong(a) >> (int)b),
+		["seq"] = (a, b) => Ic10Isa.AreNumbersEqual(a, b) ? 1.0 : 0.0,
+		["sne"] = (a, b) => !Ic10Isa.AreNumbersEqual(a, b) ? 1.0 : 0.0,
+		["slt"] = (a, b) => a < b ? 1.0 : 0.0,
+		["sgt"] = (a, b) => a > b ? 1.0 : 0.0,
+		["sle"] = (a, b) => a <= b ? 1.0 : 0.0,
+		["sge"] = (a, b) => a >= b ? 1.0 : 0.0
+	};
+
+	private static readonly Dictionary<string, Func<double, double, double, double>> TernaryOps = new(StringComparer.Ordinal) {
+		["clamp"] = (v, lo, hi) => Math.Min(Math.Max(v, lo), hi),
+		["lerp"] = (a, b, t) => a + (b - a) * Math.Max(0.0, Math.Min(1.0, t)),
+		["select"] = (c, whenTrue, whenFalse) => !Ic10Isa.IsZero(c) ? whenTrue : whenFalse
+	};
+
+	private static readonly Dictionary<string, Func<double, bool>> UnaryBranchPredicates = new(StringComparer.Ordinal) {
+		["beqz"] = a => Ic10Isa.IsZero(a),
+		["bnez"] = a => !Ic10Isa.IsZero(a),
+		["bltz"] = a => a < 0.0,
+		["bgtz"] = a => a > 0.0,
+		["blez"] = a => a <= 0.0,
+		["bgez"] = a => a >= 0.0,
+		["bnan"] = a => double.IsNaN(a),
+		["breqz"] = a => Ic10Isa.IsZero(a),
+		["brnez"] = a => !Ic10Isa.IsZero(a),
+		["brltz"] = a => a < 0.0,
+		["brgtz"] = a => a > 0.0,
+		["brlez"] = a => a <= 0.0,
+		["brgez"] = a => a >= 0.0,
+		["beqzal"] = a => Ic10Isa.IsZero(a),
+		["bnezal"] = a => !Ic10Isa.IsZero(a)
+	};
+
+	private static readonly Dictionary<string, Func<double, double, bool>> BinaryBranchPredicates = new(StringComparer.Ordinal) {
+		["beq"] = (a, b) => Ic10Isa.AreNumbersEqual(a, b),
+		["bne"] = (a, b) => !Ic10Isa.AreNumbersEqual(a, b),
+		["blt"] = (a, b) => a < b,
+		["bgt"] = (a, b) => a > b,
+		["ble"] = (a, b) => a <= b,
+		["bge"] = (a, b) => a >= b,
+		["breq"] = (a, b) => Ic10Isa.AreNumbersEqual(a, b),
+		["brne"] = (a, b) => !Ic10Isa.AreNumbersEqual(a, b),
+		["brlt"] = (a, b) => a < b,
+		["brgt"] = (a, b) => a > b,
+		["brle"] = (a, b) => a <= b,
+		["brge"] = (a, b) => a >= b,
+		["beqal"] = (a, b) => Ic10Isa.AreNumbersEqual(a, b),
+		["bneal"] = (a, b) => !Ic10Isa.AreNumbersEqual(a, b)
+	};
+
+	private static readonly Dictionary<string, Action<Ic10ReferenceVm, string[], int>> SpecialOps = new(StringComparer.Ordinal) {
+		["ext"] = (vm, tok, _) => vm.ExecExt(tok),
+		["ins"] = (vm, tok, _) => vm.ExecIns(tok),
+		["poke"] = (vm, tok, _) => vm.ExecPoke(tok),
+		["get"] = (vm, tok, _) => vm.ExecGet(tok),
+		["put"] = (vm, tok, _) => vm.ExecPut(tok),
+		["l"] = (vm, tok, _) => vm.WriteReg(tok[1], vm.GetDevice(vm.ResolveAlias(tok[2]), tok[3])),
+		["s"] = (vm, tok, _) => vm.ExecDeviceWrite(vm.ResolveAlias(tok[1]), tok[2], vm.ReadVal(tok[3])),
+		["sb"] = (vm, tok, _) => vm.ExecDeviceWrite("batch:" + vm.ReadVal(tok[1]).ToString(CultureInfo.InvariantCulture), tok[2], vm.ReadVal(tok[3])),
+		["lb"] = (vm, tok, _) => vm.WriteReg(tok[1], vm.GetDevice("batch:" + vm.ReadVal(tok[2]).ToString(CultureInfo.InvariantCulture), tok[3])),
+		["push"] = (vm, tok, _) => vm.ExecPush(tok),
+		["pop"] = (vm, tok, _) => vm.ExecPop(tok),
+		["peek"] = (vm, tok, _) => vm.ExecPeek(tok),
+		["j"] = (vm, tok, _) => vm._pc = (int)vm.ReadTarget(tok[1]),
+		["jr"] = (vm, tok, curPc) => vm._pc = curPc + (int)vm.ReadTarget(tok[1]),
+		["jal"] = (vm, tok, curPc) => { vm.Registers[Ic10Isa.RegRa] = curPc + 1; vm._pc = (int)vm.ReadTarget(tok[1]); }
+	};
+
 	public readonly double[] Registers = new double[18]; // 0..15 = r0..r15, 16 = sp, 17 = ra
 	public readonly double[] Stack = new double[512];
 	public readonly Dictionary<string, Dictionary<string, double>> Devices = new(StringComparer.Ordinal);
@@ -25,6 +140,18 @@ internal sealed class Ic10ReferenceVm {
 	private readonly List<string[]> _lines = new();
 	private int _pc;
 
+	private static double EvalSign(double v) {
+		if (v > 0.0) return 1.0;
+		if (v < 0.0) return -1.0;
+		return 0.0;
+	}
+
+	private static double EvalMod(double a, double b) {
+		double rem = a % b;
+		return rem < 0.0 ? rem + Math.Abs(b) : rem;
+	}
+
+	/// <summary>Sets a device property value in the simulated network.</summary>
 	public void SetDevice(string device, string property, double value) {
 		if (!Devices.TryGetValue(device, out Dictionary<string, double> props)) {
 			props = new Dictionary<string, double>(StringComparer.Ordinal);
@@ -33,6 +160,7 @@ internal sealed class Ic10ReferenceVm {
 		props[property] = value;
 	}
 
+	/// <summary>Reads a device property value from the simulated network, defaulting to <c>0</c>.</summary>
 	public double GetDevice(string device, string property) {
 		if (Devices.TryGetValue(device, out Dictionary<string, double> props) && props.TryGetValue(property, out double val)) {
 			return val;
@@ -40,6 +168,7 @@ internal sealed class Ic10ReferenceVm {
 		return 0.0;
 	}
 
+	/// <summary>Loads and parses an IC10 script into the VM.</summary>
 	public void Load(string code) {
 		_defines.Clear();
 		_aliases.Clear();
@@ -59,10 +188,8 @@ internal sealed class Ic10ReferenceVm {
 			if (tokens.Length == 1 && tokens[0].EndsWith(":", StringComparison.Ordinal)) {
 				string lbl = tokens[0].TrimEnd(':');
 				if (!string.IsNullOrEmpty(lbl)) _labels[lbl] = i;
-			} else if (tokens.Length >= 3 && tokens[0].Equals("define", StringComparison.OrdinalIgnoreCase)) {
-				if (TryEvalLiteral(tokens[2], out double val)) {
-					_defines[tokens[1]] = val;
-				}
+			} else if (tokens.Length >= 3 && tokens[0].Equals("define", StringComparison.OrdinalIgnoreCase) && TryEvalLiteral(tokens[2], out double val)) {
+				_defines[tokens[1]] = val;
 			}
 		}
 	}
@@ -71,242 +198,157 @@ internal sealed class Ic10ReferenceVm {
 	public void RunTicks(int ticks, Action<int, Ic10ReferenceVm> beforeTick = null) {
 		for (int tick = 0; tick < ticks; tick++) {
 			beforeTick?.Invoke(tick, this);
-			int steps = 0;
-			while (steps < 128 && _lines.Count > 0) {
-				// Matches ProgrammableChip.Execute: running past EOF halts the chip permanently.
-				if (_pc < 0 || _pc >= _lines.Count) {
-					break;
-				}
-
-				string[] tok = _lines[_pc];
-				int curPc = _pc;
-				_pc++;
-				steps++;
-				InstructionsExecuted++;
-
-				if (tok.Length == 0) continue;
-				if (tok.Length == 1 && tok[0].EndsWith(":", StringComparison.Ordinal)) continue;
-
-				string op = tok[0];
-				if (op == "define") continue;
-				if (op == "alias" && tok.Length >= 3) {
-					_aliases[tok[1]] = tok[2];
-					continue;
-				}
-				if (op == "yield" || op == "sleep") break;
-				if (op == "hcf") return;
-
-				ExecuteInstruction(op, tok, curPc);
-			}
+			if (!RunSingleTick()) return;
 		}
 	}
 
-	private void ExecuteInstruction(string op, string[] tok, int curPc) {
-		switch (op) {
-			case "move": WriteReg(tok[1], ReadVal(tok[2])); break;
-			case "add": WriteReg(tok[1], ReadVal(tok[2]) + ReadVal(tok[3])); break;
-			case "sub": WriteReg(tok[1], ReadVal(tok[2]) - ReadVal(tok[3])); break;
-			case "mul": WriteReg(tok[1], ReadVal(tok[2]) * ReadVal(tok[3])); break;
-			case "div": WriteReg(tok[1], ReadVal(tok[2]) / ReadVal(tok[3])); break;
-			case "mod": {
-				double a = ReadVal(tok[2]);
-				double b = ReadVal(tok[3]);
-				double rem = a % b;
-				WriteReg(tok[1], rem < 0 ? rem + Math.Abs(b) : rem);
-				break;
-			}
-			case "pow": WriteReg(tok[1], Math.Pow(ReadVal(tok[2]), ReadVal(tok[3]))); break;
-			case "min": WriteReg(tok[1], Math.Min(ReadVal(tok[2]), ReadVal(tok[3]))); break;
-			case "max": WriteReg(tok[1], Math.Max(ReadVal(tok[2]), ReadVal(tok[3]))); break;
-			case "abs": WriteReg(tok[1], Math.Abs(ReadVal(tok[2]))); break;
-			case "sqrt": WriteReg(tok[1], Math.Sqrt(ReadVal(tok[2]))); break;
-			case "round": WriteReg(tok[1], Math.Round(ReadVal(tok[2]))); break;
-			case "trunc": WriteReg(tok[1], Math.Truncate(ReadVal(tok[2]))); break;
-			case "ceil": WriteReg(tok[1], Math.Ceiling(ReadVal(tok[2]))); break;
-			case "floor": WriteReg(tok[1], Math.Floor(ReadVal(tok[2]))); break;
-			case "log": WriteReg(tok[1], Math.Log(ReadVal(tok[2]))); break;
-			case "exp": WriteReg(tok[1], Math.Exp(ReadVal(tok[2]))); break;
-			case "sin": WriteReg(tok[1], Math.Sin(ReadVal(tok[2]))); break;
-			case "cos": WriteReg(tok[1], Math.Cos(ReadVal(tok[2]))); break;
-			case "tan": WriteReg(tok[1], Math.Tan(ReadVal(tok[2]))); break;
-			case "asin": WriteReg(tok[1], Math.Asin(ReadVal(tok[2]))); break;
-			case "acos": WriteReg(tok[1], Math.Acos(ReadVal(tok[2]))); break;
-			case "atan": WriteReg(tok[1], Math.Atan(ReadVal(tok[2]))); break;
-			case "atan2": WriteReg(tok[1], Math.Atan2(ReadVal(tok[2]), ReadVal(tok[3]))); break;
-			case "sgn": {
-				double v = ReadVal(tok[2]);
-				WriteReg(tok[1], v > 0 ? 1 : (v < 0 ? -1 : 0));
-				break;
-			}
-			case "clamp": {
-				double v = ReadVal(tok[2]);
-				double lo = ReadVal(tok[3]);
-				double hi = ReadVal(tok[4]);
-				WriteReg(tok[1], Math.Min(Math.Max(v, lo), hi));
-				break;
-			}
-			case "lerp": {
-				double a = ReadVal(tok[2]);
-				double b = ReadVal(tok[3]);
-				double t = ReadVal(tok[4]);
-				WriteReg(tok[1], a + (b - a) * Math.Max(0.0, Math.Min(1.0, t)));
-				break;
-			}
-			case "select": {
-				double c = ReadVal(tok[2]);
-				WriteReg(tok[1], c != 0.0 ? ReadVal(tok[3]) : ReadVal(tok[4]));
-				break;
-			}
-			case "and": WriteReg(tok[1], Ic10Isa.LongToDouble(Ic10Isa.DoubleToLong(ReadVal(tok[2])) & Ic10Isa.DoubleToLong(ReadVal(tok[3])))); break;
-			case "or": WriteReg(tok[1], Ic10Isa.LongToDouble(Ic10Isa.DoubleToLong(ReadVal(tok[2])) | Ic10Isa.DoubleToLong(ReadVal(tok[3])))); break;
-			case "xor": WriteReg(tok[1], Ic10Isa.LongToDouble(Ic10Isa.DoubleToLong(ReadVal(tok[2])) ^ Ic10Isa.DoubleToLong(ReadVal(tok[3])))); break;
-			case "nor": WriteReg(tok[1], Ic10Isa.LongToDouble(~(Ic10Isa.DoubleToLong(ReadVal(tok[2])) | Ic10Isa.DoubleToLong(ReadVal(tok[3]))))); break;
-			case "not": WriteReg(tok[1], Ic10Isa.LongToDouble(~Ic10Isa.DoubleToLong(ReadVal(tok[2])))); break;
-			case "sll": case "sla": WriteReg(tok[1], Ic10Isa.LongToDouble(Ic10Isa.DoubleToLong(ReadVal(tok[2])) << (int)ReadVal(tok[3]))); break;
-			case "srl": WriteReg(tok[1], Ic10Isa.LongToDouble(Ic10Isa.DoubleToLong(ReadVal(tok[2]), signed: false) >> (int)ReadVal(tok[3]))); break;
-			case "sra": WriteReg(tok[1], Ic10Isa.LongToDouble(Ic10Isa.DoubleToLong(ReadVal(tok[2])) >> (int)ReadVal(tok[3]))); break;
-			case "ext": {
-				long raw = Ic10Isa.DoubleToLong(ReadVal(tok[2]), signed: false) & 0x1FFFFFFFFFFFFFL;
-				int off = (int)ReadVal(tok[3]);
-				int len = (int)ReadVal(tok[4]);
-				if (off < 0 || off >= 53 || len <= 0 || off + len > 53) throw new InvalidOperationException("ext out of range");
-				ulong mask = (ulong)(((len == 53) ? 9007199254740991L : ((1L << len) - 1)) << off);
-				WriteReg(tok[1], Ic10Isa.LongToDouble((long)(((ulong)raw & mask) >> off)));
-				break;
-			}
-			case "ins": {
-				int dstIdx = ResolveRegisterIndex(tok[1]);
-				long val = Ic10Isa.DoubleToLong(ReadVal(tok[2]), signed: false) & 0x1FFFFFFFFFFFFFL;
-				int off = (int)ReadVal(tok[3]);
-				int len = (int)ReadVal(tok[4]);
-				if (off < 0 || off >= 53 || len <= 0 || off + len > 53) throw new InvalidOperationException("ins out of range");
-				ulong full = 9007199254740991UL;
-				long baseVal = Ic10Isa.DoubleToLong(Registers[dstIdx], signed: false) & (long)full;
-				ulong fieldMask = len == 53 ? full : (ulong)((1L << len) - 1);
-				ulong shiftedMask = fieldMask << off;
-				ulong res = (((ulong)baseVal & ~shiftedMask) | ((((ulong)val & fieldMask) << off) & shiftedMask)) & full;
-				Registers[dstIdx] = Ic10Isa.LongToDouble((long)res);
-				break;
-			}
-			case "poke": {
-				int addr = (int)ReadVal(tok[1]);
-				if (addr < 0 || addr >= Stack.Length) throw new InvalidOperationException("poke out of bounds");
-				Stack[addr] = ReadVal(tok[2]);
-				break;
-			}
-			case "get": {
-				int addr = (int)ReadVal(tok[3]);
-				if (addr < 0 || addr >= Stack.Length) throw new InvalidOperationException("get out of bounds");
-				WriteReg(tok[1], Stack[addr]);
-				break;
-			}
-			case "put": {
-				int addr = (int)ReadVal(tok[2]);
-				if (addr < 0 || addr >= Stack.Length) throw new InvalidOperationException("put out of bounds");
-				Stack[addr] = ReadVal(tok[3]);
-				break;
-			}
+	private bool RunSingleTick() {
+		int steps = 0;
+		while (steps < 128 && _pc >= 0 && _pc < _lines.Count) {
+			string[] tok = _lines[_pc];
+			int curPc = _pc;
+			_pc++;
+			steps++;
+			InstructionsExecuted++;
 
-			case "seq": WriteReg(tok[1], ReadVal(tok[2]) == ReadVal(tok[3]) ? 1 : 0); break;
-			case "sne": WriteReg(tok[1], ReadVal(tok[2]) != ReadVal(tok[3]) ? 1 : 0); break;
-			case "slt": WriteReg(tok[1], ReadVal(tok[2]) < ReadVal(tok[3]) ? 1 : 0); break;
-			case "sgt": WriteReg(tok[1], ReadVal(tok[2]) > ReadVal(tok[3]) ? 1 : 0); break;
-			case "sle": WriteReg(tok[1], ReadVal(tok[2]) <= ReadVal(tok[3]) ? 1 : 0); break;
-			case "sge": WriteReg(tok[1], ReadVal(tok[2]) >= ReadVal(tok[3]) ? 1 : 0); break;
-			case "seqz": WriteReg(tok[1], ReadVal(tok[2]) == 0 ? 1 : 0); break;
-			case "snez": WriteReg(tok[1], ReadVal(tok[2]) != 0 ? 1 : 0); break;
-			case "sltz": WriteReg(tok[1], ReadVal(tok[2]) < 0 ? 1 : 0); break;
-			case "sgtz": WriteReg(tok[1], ReadVal(tok[2]) > 0 ? 1 : 0); break;
-			case "slez": WriteReg(tok[1], ReadVal(tok[2]) <= 0 ? 1 : 0); break;
-			case "sgez": WriteReg(tok[1], ReadVal(tok[2]) >= 0 ? 1 : 0); break;
-			case "snan": WriteReg(tok[1], double.IsNaN(ReadVal(tok[2])) ? 1 : 0); break;
-			case "snanz": WriteReg(tok[1], !double.IsNaN(ReadVal(tok[2])) ? 1 : 0); break;
-
-			case "l": {
-				string dev = ResolveAlias(tok[2]);
-				WriteReg(tok[1], GetDevice(dev, tok[3]));
-				break;
-			}
-			case "s": {
-				string dev = ResolveAlias(tok[1]);
-				double val = ReadVal(tok[3]);
-				SetDevice(dev, tok[2], val);
-				WriteTrace.Add((dev, tok[2], val));
-				break;
-			}
-			case "sb": {
-				string dev = "batch:" + ReadVal(tok[1]).ToString(CultureInfo.InvariantCulture);
-				double val = ReadVal(tok[3]);
-				SetDevice(dev, tok[2], val);
-				WriteTrace.Add((dev, tok[2], val));
-				break;
-			}
-			case "lb": {
-				string dev = "batch:" + ReadVal(tok[2]).ToString(CultureInfo.InvariantCulture);
-				WriteReg(tok[1], GetDevice(dev, tok[3]));
-				break;
-			}
-
-			case "push": {
-				int sp = (int)Registers[Ic10Isa.RegSp];
-				Stack[sp] = ReadVal(tok[1]);
-				Registers[Ic10Isa.RegSp] = sp + 1;
-				break;
-			}
-			case "pop": {
-				int sp = (int)Registers[Ic10Isa.RegSp] - 1;
-				Registers[Ic10Isa.RegSp] = sp;
-				WriteReg(tok[1], Stack[sp]);
-				break;
-			}
-			case "peek": {
-				int sp = (int)Registers[Ic10Isa.RegSp] - 1;
-				WriteReg(tok[1], Stack[sp]);
-				break;
-			}
-
-			case "j": _pc = (int)ReadTarget(tok[1]); break;
-			case "jr": _pc = curPc + (int)ReadTarget(tok[1]); break;
-			case "jal":
-				Registers[Ic10Isa.RegRa] = curPc + 1;
-				_pc = (int)ReadTarget(tok[1]);
-				break;
-
-			case "beq": if (ReadVal(tok[1]) == ReadVal(tok[2])) _pc = (int)ReadTarget(tok[3]); break;
-			case "bne": if (ReadVal(tok[1]) != ReadVal(tok[2])) _pc = (int)ReadTarget(tok[3]); break;
-			case "blt": if (ReadVal(tok[1]) < ReadVal(tok[2])) _pc = (int)ReadTarget(tok[3]); break;
-			case "bgt": if (ReadVal(tok[1]) > ReadVal(tok[2])) _pc = (int)ReadTarget(tok[3]); break;
-			case "ble": if (ReadVal(tok[1]) <= ReadVal(tok[2])) _pc = (int)ReadTarget(tok[3]); break;
-			case "bge": if (ReadVal(tok[1]) >= ReadVal(tok[2])) _pc = (int)ReadTarget(tok[3]); break;
-			case "beqz": if (ReadVal(tok[1]) == 0) _pc = (int)ReadTarget(tok[2]); break;
-			case "bnez": if (ReadVal(tok[1]) != 0) _pc = (int)ReadTarget(tok[2]); break;
-			case "bltz": if (ReadVal(tok[1]) < 0) _pc = (int)ReadTarget(tok[2]); break;
-			case "bgtz": if (ReadVal(tok[1]) > 0) _pc = (int)ReadTarget(tok[2]); break;
-			case "blez": if (ReadVal(tok[1]) <= 0) _pc = (int)ReadTarget(tok[2]); break;
-			case "bgez": if (ReadVal(tok[1]) >= 0) _pc = (int)ReadTarget(tok[2]); break;
-			case "bnan": if (double.IsNaN(ReadVal(tok[1]))) _pc = (int)ReadTarget(tok[2]); break;
-
-			case "breq": if (ReadVal(tok[1]) == ReadVal(tok[2])) _pc = curPc + (int)ReadTarget(tok[3]); break;
-			case "brne": if (ReadVal(tok[1]) != ReadVal(tok[2])) _pc = curPc + (int)ReadTarget(tok[3]); break;
-			case "brlt": if (ReadVal(tok[1]) < ReadVal(tok[2])) _pc = curPc + (int)ReadTarget(tok[3]); break;
-			case "brgt": if (ReadVal(tok[1]) > ReadVal(tok[2])) _pc = curPc + (int)ReadTarget(tok[3]); break;
-			case "brle": if (ReadVal(tok[1]) <= ReadVal(tok[2])) _pc = curPc + (int)ReadTarget(tok[3]); break;
-			case "brge": if (ReadVal(tok[1]) >= ReadVal(tok[2])) _pc = curPc + (int)ReadTarget(tok[3]); break;
-			case "breqz": if (ReadVal(tok[1]) == 0) _pc = curPc + (int)ReadTarget(tok[2]); break;
-			case "brnez": if (ReadVal(tok[1]) != 0) _pc = curPc + (int)ReadTarget(tok[2]); break;
-			case "brltz": if (ReadVal(tok[1]) < 0) _pc = curPc + (int)ReadTarget(tok[2]); break;
-			case "brgtz": if (ReadVal(tok[1]) > 0) _pc = curPc + (int)ReadTarget(tok[2]); break;
-			case "brlez": if (ReadVal(tok[1]) <= 0) _pc = curPc + (int)ReadTarget(tok[2]); break;
-			case "brgez": if (ReadVal(tok[1]) >= 0) _pc = curPc + (int)ReadTarget(tok[2]); break;
-
-			case "beqal": if (ReadVal(tok[1]) == ReadVal(tok[2])) { Registers[Ic10Isa.RegRa] = curPc + 1; _pc = (int)ReadTarget(tok[3]); } break;
-			case "bneal": if (ReadVal(tok[1]) != ReadVal(tok[2])) { Registers[Ic10Isa.RegRa] = curPc + 1; _pc = (int)ReadTarget(tok[3]); } break;
-			case "beqzal": if (ReadVal(tok[1]) == 0) { Registers[Ic10Isa.RegRa] = curPc + 1; _pc = (int)ReadTarget(tok[2]); } break;
-			case "bnezal": if (ReadVal(tok[1]) != 0) { Registers[Ic10Isa.RegRa] = curPc + 1; _pc = (int)ReadTarget(tok[2]); } break;
-
-			default:
-				throw new NotSupportedException($"IC10 Reference VM does not implement opcode '{op}' at line {curPc}");
+			TickStepResult step = ExecuteStep(tok, curPc);
+			if (step == TickStepResult.Yield) break;
+			if (step == TickStepResult.Halt) return false;
 		}
+		return true;
+	}
+
+	private enum TickStepResult {
+		Continue,
+		Yield,
+		Halt
+	}
+
+	private TickStepResult ExecuteStep(string[] tok, int curPc) {
+		if (tok.Length == 0 || (tok.Length == 1 && tok[0].EndsWith(":", StringComparison.Ordinal))) {
+			return TickStepResult.Continue;
+		}
+		string op = tok[0];
+		if (op == "define") return TickStepResult.Continue;
+		if (op == "alias" && tok.Length >= 3) {
+			_aliases[tok[1]] = tok[2];
+			return TickStepResult.Continue;
+		}
+		if (op == "yield" || op == "sleep") return TickStepResult.Yield;
+		if (op == "hcf") return TickStepResult.Halt;
+
+		ExecuteInstruction(op, tok, curPc);
+		return TickStepResult.Continue;
+	}
+
+	private void ExecuteInstruction(string op, string[] tok, int curPc) {
+		if (UnaryOps.TryGetValue(op, out Func<double, double> unary)) {
+			WriteReg(tok[1], unary(ReadVal(tok[2])));
+			return;
+		}
+		if (BinaryOps.TryGetValue(op, out Func<double, double, double> binary)) {
+			WriteReg(tok[1], binary(ReadVal(tok[2]), ReadVal(tok[3])));
+			return;
+		}
+		if (TernaryOps.TryGetValue(op, out Func<double, double, double, double> ternary)) {
+			WriteReg(tok[1], ternary(ReadVal(tok[2]), ReadVal(tok[3]), ReadVal(tok[4])));
+			return;
+		}
+		if (TryExecuteBranch(op, tok, curPc)) {
+			return;
+		}
+		if (SpecialOps.TryGetValue(op, out Action<Ic10ReferenceVm, string[], int> special)) {
+			special(this, tok, curPc);
+			return;
+		}
+		throw new NotSupportedException($"IC10 Reference VM does not implement opcode '{op}' at line {curPc}");
+	}
+
+	private bool TryExecuteBranch(string op, string[] tok, int curPc) {
+		if (UnaryBranchPredicates.TryGetValue(op, out Func<double, bool> unaryPred)) {
+			if (unaryPred(ReadVal(tok[1]))) {
+				ApplyBranchJump(op, tok[2], curPc);
+			}
+			return true;
+		}
+		if (BinaryBranchPredicates.TryGetValue(op, out Func<double, double, bool> binaryPred)) {
+			if (binaryPred(ReadVal(tok[1]), ReadVal(tok[2]))) {
+				ApplyBranchJump(op, tok[3], curPc);
+			}
+			return true;
+		}
+		return false;
+	}
+
+	private void ApplyBranchJump(string op, string targetToken, int curPc) {
+		if (Ic10Isa.IsCall(op)) {
+			Registers[Ic10Isa.RegRa] = curPc + 1;
+		}
+		int target = (int)ReadTarget(targetToken);
+		_pc = Ic10Isa.IsRelativeJump(op) ? (curPc + target) : target;
+	}
+
+	private void ExecExt(string[] tok) {
+		long raw = Ic10Isa.DoubleToLong(ReadVal(tok[2]), signed: false) & 0x1FFFFFFFFFFFFFL;
+		int off = (int)ReadVal(tok[3]);
+		int len = (int)ReadVal(tok[4]);
+		if (off < 0 || off >= 53 || len <= 0 || off + len > 53) throw new InvalidOperationException("ext out of range");
+		ulong mask = (ulong)(((len == 53) ? 9007199254740991L : ((1L << len) - 1)) << off);
+		WriteReg(tok[1], Ic10Isa.LongToDouble((long)(((ulong)raw & mask) >> off)));
+	}
+
+	private void ExecIns(string[] tok) {
+		int dstIdx = ResolveRegisterIndex(tok[1]);
+		long val = Ic10Isa.DoubleToLong(ReadVal(tok[2]), signed: false) & 0x1FFFFFFFFFFFFFL;
+		int off = (int)ReadVal(tok[3]);
+		int len = (int)ReadVal(tok[4]);
+		if (off < 0 || off >= 53 || len <= 0 || off + len > 53) throw new InvalidOperationException("ins out of range");
+		ulong full = 9007199254740991UL;
+		long baseVal = Ic10Isa.DoubleToLong(Registers[dstIdx], signed: false) & (long)full;
+		ulong fieldMask = len == 53 ? full : (ulong)((1L << len) - 1);
+		ulong shiftedMask = fieldMask << off;
+		ulong res = (((ulong)baseVal & ~shiftedMask) | ((((ulong)val & fieldMask) << off) & shiftedMask)) & full;
+		Registers[dstIdx] = Ic10Isa.LongToDouble((long)res);
+	}
+
+	private void ExecPoke(string[] tok) {
+		int addr = (int)ReadVal(tok[1]);
+		if (addr < 0 || addr >= Stack.Length) throw new InvalidOperationException("poke out of bounds");
+		Stack[addr] = ReadVal(tok[2]);
+	}
+
+	private void ExecGet(string[] tok) {
+		int addr = (int)ReadVal(tok[3]);
+		if (addr < 0 || addr >= Stack.Length) throw new InvalidOperationException("get out of bounds");
+		WriteReg(tok[1], Stack[addr]);
+	}
+
+	private void ExecPut(string[] tok) {
+		int addr = (int)ReadVal(tok[2]);
+		if (addr < 0 || addr >= Stack.Length) throw new InvalidOperationException("put out of bounds");
+		Stack[addr] = ReadVal(tok[3]);
+	}
+
+	private void ExecDeviceWrite(string dev, string prop, double val) {
+		SetDevice(dev, prop, val);
+		WriteTrace.Add((dev, prop, val));
+	}
+
+	private void ExecPush(string[] tok) {
+		int sp = (int)Registers[Ic10Isa.RegSp];
+		Stack[sp] = ReadVal(tok[1]);
+		Registers[Ic10Isa.RegSp] = sp + 1;
+	}
+
+	private void ExecPop(string[] tok) {
+		int sp = (int)Registers[Ic10Isa.RegSp] - 1;
+		Registers[Ic10Isa.RegSp] = sp;
+		WriteReg(tok[1], Stack[sp]);
+	}
+
+	private void ExecPeek(string[] tok) {
+		int sp = (int)Registers[Ic10Isa.RegSp] - 1;
+		WriteReg(tok[1], Stack[sp]);
 	}
 
 	private string ResolveAlias(string token) {
@@ -323,7 +365,6 @@ internal sealed class Ic10ReferenceVm {
 		if (Ic10Isa.TryParseRegister(resolved, out int idx)) {
 			return idx;
 		}
-		// Indirect register addressing (rr0, rrr0, ...).
 		if (resolved.Length >= 3 && resolved[0] == 'r' && resolved[1] == 'r') {
 			int inner = ResolveRegisterIndex(resolved.Substring(1));
 			return (int)Registers[inner];
@@ -358,35 +399,42 @@ internal sealed class Ic10ReferenceVm {
 	private static bool TryEvalLiteral(string token, out double value) {
 		value = 0.0;
 		if (string.IsNullOrEmpty(token)) return false;
+		if (TryEvalMacroLiteral(token, out value)) return true;
+		if (TryEvalPrefixedLiteral(token, out value)) return true;
+		// Match ProgrammableChip.DoubleValueVariable: NumberStyles.Number rejects scientific notation (1e5).
+		return double.TryParse(token, NumberStyles.Number, CultureInfo.InvariantCulture, out value);
+	}
 
+	private static bool TryEvalMacroLiteral(string token, out double value) {
+		value = 0.0;
 		if (token.StartsWith("HASH(\"", StringComparison.Ordinal) && token.EndsWith("\")", StringComparison.Ordinal)) {
 			value = Ic10CodeGen.ComputeCrc32Signed(token.Substring(6, token.Length - 8));
 			return true;
 		}
-		if (token.StartsWith("STR(\"", StringComparison.Ordinal) && token.EndsWith("\")", StringComparison.Ordinal)) {
-			if (Ic10CodeGen.TryPackAsciiString(token.Substring(5, token.Length - 7), out long packed)) {
-				value = packed;
-				return true;
-			}
-			return false;
+		if (token.StartsWith("STR(\"", StringComparison.Ordinal)
+			&& token.EndsWith("\")", StringComparison.Ordinal)
+			&& Ic10CodeGen.TryPackAsciiString(token.Substring(5, token.Length - 7), out long packed)) {
+			value = packed;
+			return true;
 		}
+		return false;
+	}
+
+	private static bool TryEvalPrefixedLiteral(string token, out double value) {
+		value = 0.0;
 		if (token[0] == '%' && token.Length > 1) {
-			string bits = token.Substring(1).Replace("_", string.Empty);
-			value = Convert.ToInt64(bits, 2);
+			value = Convert.ToInt64(token.Substring(1).Replace("_", string.Empty), 2);
 			return true;
 		}
 		if (token[0] == '$' && token.Length > 1) {
-			string hex = token.Substring(1).Replace("_", string.Empty);
-			value = Convert.ToInt64(hex, 16);
+			value = Convert.ToInt64(token.Substring(1).Replace("_", string.Empty), 16);
 			return true;
 		}
 		if (token.Length > 2 && token[0] == '-' && token[1] == '$') {
-			string hex = token.Substring(2).Replace("_", string.Empty);
-			value = -Convert.ToInt64(hex, 16);
+			value = -Convert.ToInt64(token.Substring(2).Replace("_", string.Empty), 16);
 			return true;
 		}
-		// Match ProgrammableChip.DoubleValueVariable: NumberStyles.Number rejects scientific notation (1e5).
-		return double.TryParse(token, NumberStyles.Number, CultureInfo.InvariantCulture, out value);
+		return false;
 	}
 
 	private static int FindUnquotedHash(string s) {
@@ -403,18 +451,31 @@ internal sealed class Ic10ReferenceVm {
 		List<string> tokens = new();
 		int i = 0;
 		while (i < code.Length) {
-			while (i < code.Length && (code[i] == ' ' || code[i] == '\t')) i++;
+			i = SkipWhitespace(code, i);
 			if (i >= code.Length) break;
 			int start = i;
-			bool inQuotes = false;
-			while (i < code.Length) {
-				char c = code[i];
-				if (c == '"') { inQuotes = !inQuotes; i++; continue; }
-				if (!inQuotes && (c == ' ' || c == '\t')) break;
-				i++;
-			}
+			i = ReadTokenEnd(code, i);
 			tokens.Add(code.Substring(start, i - start));
 		}
 		return tokens.ToArray();
+	}
+
+	private static int SkipWhitespace(string code, int i) {
+		while (i < code.Length && (code[i] == ' ' || code[i] == '\t')) i++;
+		return i;
+	}
+
+	private static int ReadTokenEnd(string code, int i) {
+		bool inQuotes = false;
+		while (i < code.Length) {
+			char c = code[i];
+			if (c == '"') {
+				inQuotes = !inQuotes;
+			} else if (!inQuotes && (c == ' ' || c == '\t')) {
+				break;
+			}
+			i++;
+		}
+		return i;
 	}
 }

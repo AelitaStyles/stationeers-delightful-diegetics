@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System.Collections.Generic;
+using System.Linq;
 using Assets.Scripts;
 using Assets.Scripts.GridSystem;
 using Assets.Scripts.Objects;
@@ -60,7 +61,7 @@ internal sealed class AnalyserScreenManager : MonoBehaviour {
 
 	/// <summary>Clears all tracked analyser screens on world unload.</summary>
 	public static void ClearSessionState() {
-		_instance?.ResetAll();
+		if (_instance != null) _instance.ResetAll();
 	}
 
 	/// <summary>Tears down all screens and destroys the manager GameObject on plugin unload.</summary>
@@ -78,7 +79,7 @@ internal sealed class AnalyserScreenManager : MonoBehaviour {
 		if (!isCable && device is not PipeAnalysizer) return;
 
 		EnsureInitialized();
-		_instance?.RegisterInternal(device, isCable);
+		if (_instance != null) _instance.RegisterInternal(device, isCable);
 	}
 
 	/// <summary>Unregisters a destroyed analyser and tears down its LCD view if mounted.</summary>
@@ -90,31 +91,19 @@ internal sealed class AnalyserScreenManager : MonoBehaviour {
 	/// <summary>Tears down all mounted analyser screens and clears the singleton reference.</summary>
 	private void OnDestroy() {
 		ResetAll();
-		if (ReferenceEquals(_instance, this)) {
+		ClearInstanceIfMatch(this);
+	}
+
+	/// <summary>Clears the static singleton reference when it points to <paramref name="manager"/>.</summary>
+	private static void ClearInstanceIfMatch(AnalyserScreenManager manager) {
+		if (ReferenceEquals(_instance, manager)) {
 			_instance = null;
 		}
 	}
 
 	/// <summary>Polls tracked cable and pipe analysers, lazily mounting and refreshing visible screens.</summary>
 	private void Update() {
-		if (GameManager.IsBatchMode) return;
-
-		if (GameManager.GameState != GameState.Running) {
-			if (GameManager.GameState == GameState.None && _slots.Count > 0) {
-				ResetAll();
-			}
-			return;
-		}
-
-		bool enabled = IsFeatureEnabled;
-		if (!enabled) {
-			if (_wasEnabled) {
-				_wasEnabled = false;
-				HideAllScreens();
-			}
-			return;
-		}
-		_wasEnabled = true;
+		if (!ShouldTickScreens()) return;
 
 		Camera cam = Camera.main;
 		if (cam == null) return;
@@ -125,44 +114,81 @@ internal sealed class AnalyserScreenManager : MonoBehaviour {
 
 		_pruneKeys.Clear();
 		foreach (KeyValuePair<long, AnalyserSlot> kvp in _slots) {
-			AnalyserSlot slot = kvp.Value;
-			Device dev = slot.Device;
-			if (!ThingLifetime.IsAlive(dev)) {
-				_pruneKeys.Add(kvp.Key);
-				continue;
-			}
-
-			bool currentlyVisible = slot.View != null && slot.View.IsValid && slot.View.IsDesiredActive;
-			float distSqr = (dev.transform.position - camPos).sqrMagnitude;
-			float maxRangeSqr = useScreenLod
-				? (currentlyVisible ? LodMountHideRangeSqr : LodMountShowRangeSqr)
-				: (currentlyVisible ? FallbackHideRangeSqr : FallbackShowRangeSqr);
-
-			bool shouldDisplay = distSqr <= maxRangeSqr && !dev.IsOccluded;
-			if (!shouldDisplay) {
-				if (currentlyVisible) {
-					slot.View.SetActive(false);
-				}
-				continue;
-			}
-
-			EnsureViewMounted(slot);
-			if (slot.View == null || !slot.View.IsValid) continue;
-
-			if (!slot.View.IsDesiredActive) {
-				slot.View.SetActive(true);
-				slot.NextRefreshTime = 0f;
-			}
-
-			if (now >= slot.NextRefreshTime) {
-				slot.NextRefreshTime = now + RefreshIntervalSeconds;
-				RefreshSlot(slot);
-			}
+			UpdateSlot(kvp.Key, kvp.Value, camPos, now, useScreenLod);
 		}
 
 		for (int i = 0; i < _pruneKeys.Count; i++) {
 			UnregisterInternal(_pruneKeys[i]);
 		}
+	}
+
+	/// <summary>Checks game state and feature toggle, hiding or clearing screens when inactive.</summary>
+	private bool ShouldTickScreens() {
+		if (GameManager.IsBatchMode) return false;
+
+		if (GameManager.GameState != GameState.Running) {
+			if (GameManager.GameState == GameState.None && _slots.Count > 0) {
+				ResetAll();
+			}
+			return false;
+		}
+
+		if (!IsFeatureEnabled) {
+			if (_wasEnabled) {
+				_wasEnabled = false;
+				HideAllScreens();
+			}
+			return false;
+		}
+
+		_wasEnabled = true;
+		return true;
+	}
+
+	/// <summary>Updates visibility, lazy mounting, and periodic telemetry refresh for one tracked analyser.</summary>
+	private void UpdateSlot(long key, AnalyserSlot slot, Vector3 camPos, float now, bool useScreenLod) {
+		Device dev = slot.Device;
+		if (!ThingLifetime.IsAlive(dev)) {
+			_pruneKeys.Add(key);
+			return;
+		}
+
+		bool currentlyVisible = slot.View != null && slot.View.IsValid && slot.View.IsDesiredActive;
+		float distSqr = (dev.transform.position - camPos).sqrMagnitude;
+		float maxRangeSqr = ComputeMaxRangeSqr(useScreenLod, currentlyVisible);
+
+		if (distSqr > maxRangeSqr || dev.IsOccluded) {
+			if (currentlyVisible) {
+				slot.View.SetActive(false);
+			}
+			return;
+		}
+
+		EnsureViewMounted(slot);
+		RefreshMountedView(slot, now);
+	}
+
+	/// <summary>Activates a mounted view if hidden and pushes telemetry when its refresh interval elapses.</summary>
+	private static void RefreshMountedView(AnalyserSlot slot, float now) {
+		if (slot.View == null || !slot.View.IsValid) return;
+
+		if (!slot.View.IsDesiredActive) {
+			slot.View.SetActive(true);
+			slot.NextRefreshTime = 0f;
+		}
+
+		if (now >= slot.NextRefreshTime) {
+			slot.NextRefreshTime = now + RefreshIntervalSeconds;
+			RefreshSlot(slot);
+		}
+	}
+
+	/// <summary>Returns the squared show/hide hysteresis distance for the current LOD mode.</summary>
+	private static float ComputeMaxRangeSqr(bool useScreenLod, bool currentlyVisible) {
+		if (useScreenLod) {
+			return currentlyVisible ? LodMountHideRangeSqr : LodMountShowRangeSqr;
+		}
+		return currentlyVisible ? FallbackHideRangeSqr : FallbackShowRangeSqr;
 	}
 
 	/// <summary>Tracks <paramref name="device"/> by reference ID for proximity-based screen mounting.</summary>
@@ -188,7 +214,7 @@ internal sealed class AnalyserScreenManager : MonoBehaviour {
 	}
 
 	/// <summary>Lazily mounts the monochrome WorldSpace LCD onto <paramref name="slot"/>'s analyser mesh.</summary>
-	private void EnsureViewMounted(AnalyserSlot slot) {
+	private static void EnsureViewMounted(AnalyserSlot slot) {
 		if (slot.PoseFailed || (slot.View != null && slot.View.IsValid)) return;
 
 		ScreenSurfacePose pose = AnalyserScreenGeometry.Resolve(slot.Device);
@@ -220,10 +246,8 @@ internal sealed class AnalyserScreenManager : MonoBehaviour {
 
 	/// <summary>Hides all mounted analyser screens without destroying them when disabled in config.</summary>
 	private void HideAllScreens() {
-		foreach (AnalyserSlot slot in _slots.Values) {
-			if (slot.View != null && slot.View.IsValid) {
-				slot.View.SetActive(false);
-			}
+		foreach (AnalyserScreenView view in _slots.Values.Select(slot => slot.View).Where(view => view != null && view.IsValid)) {
+			view.SetActive(false);
 		}
 	}
 

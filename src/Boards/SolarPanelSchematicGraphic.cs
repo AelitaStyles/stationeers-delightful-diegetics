@@ -89,17 +89,7 @@ internal sealed class SolarPanelSchematicGraphic : MaskableGraphic {
 		float bold
 	) {
 		VectorMeshHelpers.AddRing(vh, centre, ringRadius, thin, RingColor, CircleSegments);
-
-		// Eight 45-degree ticks (0, 45, 90, 135, 180, 225, 270, 315) clockwise from top.
-		for (int i = 0; i < 8; i++) {
-			float rad = i * (Mathf.PI * 0.25f);
-			bool isZero = i == 0;
-			bool isMajor = (i % 2) == 0;
-			float inner = ringRadius - (isMajor ? ringRadius * 0.13f : ringRadius * 0.08f);
-			float outer = ringRadius + (isZero ? ringRadius * 0.15f : isMajor ? ringRadius * 0.09f : ringRadius * 0.05f);
-			Color col = isZero ? AccentColor : isMajor ? MajorTickColor : MinorTickColor;
-			VectorMeshHelpers.AddLine(vh, VectorMeshHelpers.CirclePoint(centre, rad, inner), VectorMeshHelpers.CirclePoint(centre, rad, outer), isZero ? bold : thin, col);
-		}
+		DrawAzimuthTicks(vh, centre, ringRadius, thin, bold);
 
 		// Heading pointer extending from panel centre to compass ring rim.
 		float yawRad = _horizontal * Mathf.PI * 2f;
@@ -115,6 +105,32 @@ internal sealed class SolarPanelSchematicGraphic : MaskableGraphic {
 		float tipHalfW = ringRadius * 0.07f;
 		VectorMeshHelpers.AddTriangle(vh, ringTip, tipBase - right * tipHalfW, tipBase + right * tipHalfW, AccentColor);
 
+		DrawTopDownOctagonalPanel(vh, centre, forward, right, ringRadius, thin, med, bold);
+	}
+
+	private static void DrawAzimuthTicks(VertexHelper vh, Vector2 centre, float ringRadius, float thin, float bold) {
+		// Eight 45-degree ticks (0, 45, 90, 135, 180, 225, 270, 315) clockwise from top.
+		for (int i = 0; i < 8; i++) {
+			float rad = i * (Mathf.PI * 0.25f);
+			bool isZero = i == 0;
+			bool isMajor = (i % 2) == 0;
+			float inner = ringRadius - (isMajor ? ringRadius * 0.13f : ringRadius * 0.08f);
+			float outer = ringRadius + GetAzimuthTickOuterOffset(isZero, isMajor, ringRadius);
+			Color col = GetTickColor(isZero, isMajor);
+			VectorMeshHelpers.AddLine(vh, VectorMeshHelpers.CirclePoint(centre, rad, inner), VectorMeshHelpers.CirclePoint(centre, rad, outer), isZero ? bold : thin, col);
+		}
+	}
+
+	private void DrawTopDownOctagonalPanel(
+		VertexHelper vh,
+		Vector2 centre,
+		Vector2 forward,
+		Vector2 right,
+		float ringRadius,
+		float thin,
+		float med,
+		float bold
+	) {
 		// Top-down chamfered octagonal 3x3 solar panel silhouette, foreshortened by pitch away from flat (90 deg).
 		float pitchRad = (_vertical - 0.5f) * 150f * Mathf.Deg2Rad;
 		float tiltScale = Mathf.Lerp(0.62f, 1.0f, Mathf.Abs(Mathf.Cos(pitchRad)));
@@ -158,6 +174,20 @@ internal sealed class SolarPanelSchematicGraphic : MaskableGraphic {
 		}
 	}
 
+	private static float GetAzimuthTickOuterOffset(bool isZero, bool isMajor, float ringRadius) {
+		if (isZero) {
+			return ringRadius * 0.15f;
+		}
+		return isMajor ? ringRadius * 0.09f : ringRadius * 0.05f;
+	}
+
+	private static Color GetTickColor(bool isAccent, bool isMajor) {
+		if (isAccent) {
+			return AccentColor;
+		}
+		return isMajor ? MajorTickColor : MinorTickColor;
+	}
+
 	/// <summary>Draws the side-profile elevation arc, pedestal mast, and tilting solar panel head.</summary>
 	private void DrawSideProfileElevation(
 		VertexHelper vh,
@@ -190,7 +220,7 @@ internal sealed class SolarPanelSchematicGraphic : MaskableGraphic {
 			bool isEnd = Mathf.Abs(offset) > 70f;
 			float inner = arcRadius - (isTop || isEnd ? radius * 0.11f : radius * 0.07f);
 			float outer = arcRadius + (isTop ? radius * 0.13f : radius * 0.07f);
-			Color col = isTop ? AccentColor : isEnd ? MajorTickColor : MinorTickColor;
+			Color col = GetTickColor(isTop, isEnd);
 			VectorMeshHelpers.AddLine(vh, VectorMeshHelpers.CirclePoint(pivot, rad, inner), VectorMeshHelpers.CirclePoint(pivot, rad, outer), isTop ? bold : thin, col);
 		}
 

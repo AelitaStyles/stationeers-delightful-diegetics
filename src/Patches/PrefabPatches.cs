@@ -18,46 +18,24 @@ namespace DelightfulDiegetics.Patches;
 /// </summary>
 internal static class PrefabPatches {
 	/// <summary>Registers all custom prefabs added by Delightful Diegetics if not yet registered.</summary>
-	private static void EnsureAllPrefabsRegistered() {
+	internal static void EnsureAllPrefabsRegistered() {
 		CartridgePrefabBuilder.EnsureRegistered();
 		MedicalCartridgePrefabBuilder.EnsureRegistered();
+		LinkCartridgePrefabBuilder.EnsureRegistered();
 		StationpediaCircuitboardPrefabBuilder.EnsureRegistered();
 		BiometricsSensorPrefabBuilder.EnsureRegistered();
 	}
 
 	/// <summary>
-	/// Ensures custom prefabs are registered before fabricator UI population and syncs thumbnails afterwards.
+	/// Copies generated 3D thumbnails onto the new <see cref="PrefabReference"/> entries after
+	/// <see cref="InputPrefabs.PopulateList"/> completes.
 	/// </summary>
-	[HarmonyPatch(typeof(InputPrefabs), nameof(InputPrefabs.PopulateList))]
-	private static class InputPrefabsPopulateListPatch {
-		/// <summary>
-		/// Registers custom prefabs before <see cref="InputPrefabs.PopulateList"/> runs.
-		/// </summary>
-		[HarmonyPrefix]
-		private static void Prefix() => EnsureAllPrefabsRegistered();
-
-		/// <summary>
-		/// Copies generated 3D thumbnails onto the new <see cref="PrefabReference"/> entries.
-		/// </summary>
-		[HarmonyPostfix]
-		private static void Postfix() {
-			CartridgePrefabBuilder.SyncThumbnail();
-			MedicalCartridgePrefabBuilder.SyncThumbnail();
-			StationpediaCircuitboardPrefabBuilder.SyncThumbnail();
-			BiometricsSensorPrefabBuilder.SyncThumbnail();
-		}
-	}
-
-	/// <summary>
-	/// Ensures custom prefabs exist before <see cref="Stationpedia.Initialize"/> builds pages.
-	/// </summary>
-	[HarmonyPatch(typeof(Stationpedia), nameof(Stationpedia.Initialize))]
-	private static class StationpediaInitializePatch {
-		/// <summary>
-		/// Registers custom prefabs so Stationpedia generates pages for them.
-		/// </summary>
-		[HarmonyPrefix]
-		private static void Prefix() => EnsureAllPrefabsRegistered();
+	internal static void SyncAllThumbnails() {
+		CartridgePrefabBuilder.SyncThumbnail();
+		MedicalCartridgePrefabBuilder.SyncThumbnail();
+		LinkCartridgePrefabBuilder.SyncThumbnail();
+		StationpediaCircuitboardPrefabBuilder.SyncThumbnail();
+		BiometricsSensorPrefabBuilder.SyncThumbnail();
 	}
 
 	/// <summary>
@@ -86,6 +64,14 @@ internal static class PrefabPatches {
 			});
 
 			PrefabRecipeHelper.InjectRecipe(__instance, MedicalCartridgePrefabBuilder.PrefabName, new Recipe {
+				Iron = 1,
+				Copper = 1,
+				Gold = 1,
+				Time = 5f,
+				Energy = 100f
+			});
+
+			PrefabRecipeHelper.InjectRecipe(__instance, LinkCartridgePrefabBuilder.PrefabName, new Recipe {
 				Iron = 1,
 				Copper = 1,
 				Gold = 1,

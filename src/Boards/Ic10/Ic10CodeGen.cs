@@ -58,47 +58,52 @@ internal static class Ic10CodeGen {
 	/// <c>$HEX</c> / <c>-$HEX</c> preprocessing back to the exact same <see cref="double"/> value.
 	/// </summary>
 	public static string FormatShortestNumber(double value, string originalText = null, bool allowHex = true) {
-		if (double.IsNaN(value)) return "nan";
-		if (double.IsPositiveInfinity(value)) return "pinf";
-		if (double.IsNegativeInfinity(value)) return "ninf";
-		if (value == 0.0) return "0";
+		if (TryFormatSpecialNumber(value, out string special)) {
+			return special;
+		}
 
-		// Start with an exact non-scientific decimal representation.
 		string best = ToExactPlainDecimal(value);
-
 		if (!string.IsNullOrEmpty(originalText) && ParsesAsStationeersNumber(originalText, value)) {
 			best = PickShorter(best, originalText);
 		}
 
-		// Standard round-trip string (only if it has no 'E'/'e', because NumberStyles.Number forbids exponents).
+		TryShorterRoundTrip(value, ref best);
+		TryShorterDecimalVariants(value, ref best);
+		TryShorterIntegerOrHex(value, allowHex, ref best);
+		return best;
+	}
+
+	private static bool TryFormatSpecialNumber(double value, out string special) {
+		if (double.IsNaN(value)) { special = "nan"; return true; }
+		if (double.IsPositiveInfinity(value)) { special = "pinf"; return true; }
+		if (double.IsNegativeInfinity(value)) { special = "ninf"; return true; }
+		if (Ic10Isa.IsZero(value)) { special = "0"; return true; }
+		special = null;
+		return false;
+	}
+
+	private static void TryShorterRoundTrip(double value, ref string best) {
 		string rt = value.ToString("R", CultureInfo.InvariantCulture);
 		if (rt.IndexOf('E') < 0 && rt.IndexOf('e') < 0 && ParsesAsStationeersNumber(rt, value)) {
 			best = PickShorter(best, rt);
 		}
+	}
 
-		// Strip leading zero on fractional values: 0.5 -> .5, -0.5 -> -.5.
-		TryShorterDecimalVariants(value, ref best);
-
-		// Exact 53-bit integer decimal and $HEX / -$HEX candidates.
-		if (value >= -9007199254740992.0 && value <= 9007199254740992.0 && Math.Truncate(value) == value) {
-			long lv = (long)value;
-			string dec = lv.ToString(CultureInfo.InvariantCulture);
-			if (ParsesAsStationeersNumber(dec, value)) {
-				best = PickShorter(best, dec);
-			}
-
-			if (allowHex && lv != long.MinValue) {
-				long abs = Math.Abs(lv);
-				if (abs >= 16) {
-					string hex = (lv < 0 ? "-$" : "$") + abs.ToString("X", CultureInfo.InvariantCulture);
-					if (hex.Length < best.Length) {
-						best = hex;
-					}
-				}
-			}
+	private static void TryShorterIntegerOrHex(double value, bool allowHex, ref string best) {
+		if (value < -9007199254740992.0 || value > 9007199254740992.0 || !Ic10Isa.AreNumbersEqual(Math.Truncate(value), value)) {
+			return;
 		}
-
-		return best;
+		long lv = (long)value;
+		string dec = lv.ToString(CultureInfo.InvariantCulture);
+		if (ParsesAsStationeersNumber(dec, value)) {
+			best = PickShorter(best, dec);
+		}
+		if (!allowHex || lv == long.MinValue) return;
+		long abs = Math.Abs(lv);
+		if (abs >= 16) {
+			string hex = (lv < 0 ? "-$" : "$") + abs.ToString("X", CultureInfo.InvariantCulture);
+			best = PickShorter(best, hex);
+		}
 	}
 
 	/// <summary>
@@ -108,22 +113,8 @@ internal static class Ic10CodeGen {
 	/// </summary>
 	public static Ic10CompileResult Emit(Ic10Program program, Func<string, int?> enumResolver = null) {
 		List<Ic10Instruction> insns = program.Instructions;
+		Dictionary<string, int> labelLines = BuildLabelLineMap(insns);
 
-		// Pass 1: bind each label to the 0-based line index of the next real instruction
-		// (or total line count for trailing EOF labels, which halts per ProgrammableChip.Execute).
-		Dictionary<string, int> labelLines = new(StringComparer.Ordinal);
-		int runningLine = 0;
-		for (int i = 0; i < insns.Count; i++) {
-			if (insns[i].IsLabel) {
-				if (!labelLines.ContainsKey(insns[i].LabelName)) {
-					labelLines[insns[i].LabelName] = runningLine;
-				}
-			} else {
-				runningLine++;
-			}
-		}
-
-		// Pass 2: emit instructions and build exact line-by-line source map.
 		StringBuilder sb = new();
 		Ic10SourceMap sourceMap = new();
 		List<string> emittedTokens = new(8);
@@ -133,69 +124,8 @@ internal static class Ic10CodeGen {
 			Ic10Instruction insn = insns[i];
 			if (insn.IsLabel) continue;
 
-			emittedTokens.Clear();
-			bool isRelative = Ic10Isa.IsRelativeJump(insn.Opcode);
-			bool preserveFirstIdent = insn.Opcode == "define" || insn.Opcode == "alias";
-			int hexCountOnLine = 0;
-
-			for (int a = 0; a < insn.Args.Count; a++) {
-				Ic10Operand op = insn.Args[a];
-				string tok;
-				switch (op.Kind) {
-					case Ic10OperandKind.LabelRef:
-						if (labelLines.TryGetValue(op.Text, out int targetLine)) {
-							int value = isRelative ? (targetLine - curLine) : targetLine;
-							tok = value.ToString(CultureInfo.InvariantCulture);
-						} else {
-							tok = op.Text;
-						}
-						break;
-
-					case Ic10OperandKind.Number:
-						tok = FormatShortestNumber(op.NumberValue, op.Text, allowHex: true);
-						if (tok.IndexOf('$') >= 0) hexCountOnLine++;
-						break;
-
-					case Ic10OperandKind.Register:
-						tok = string.IsNullOrEmpty(op.Suffix) ? op.Text : (op.Text + op.Suffix);
-						break;
-
-					case Ic10OperandKind.Identifier:
-						tok = op.Text;
-						if (!insn.Keep && enumResolver != null && !(a == 0 && preserveFirstIdent)) {
-							int? enumVal = enumResolver(op.Text);
-							if (enumVal.HasValue) {
-								string intText = enumVal.Value.ToString(CultureInfo.InvariantCulture);
-								if (intText.Length < op.Text.Length) {
-									tok = intText;
-								}
-							}
-						}
-						break;
-
-					default:
-						tok = op.Text;
-						break;
-				}
-				emittedTokens.Add(tok);
-			}
-
-			// Guard against vanilla ProgrammableChip._LineOfCode's naive string.Replace bug when
-			// two $HEX literals on the same line share a prefix (e.g. $F and $FF -> "15F").
-			if (hexCountOnLine > 1 && HasSameLineHexPrefixCollision(emittedTokens)) {
-				for (int a = 0; a < insn.Args.Count; a++) {
-					if (insn.Args[a].Kind == Ic10OperandKind.Number && emittedTokens[a].IndexOf('$') >= 0) {
-						emittedTokens[a] = FormatShortestNumber(insn.Args[a].NumberValue, insn.Args[a].Text, allowHex: false);
-					}
-				}
-			}
-
-			if (curLine > 0) sb.Append('\n');
-			sb.Append(insn.Opcode);
-			for (int a = 0; a < emittedTokens.Count; a++) {
-				sb.Append(' ').Append(emittedTokens[a]);
-			}
-
+			FormatInstructionTokens(insn, curLine, labelLines, enumResolver, emittedTokens);
+			AppendEmittedLine(sb, curLine, insn.Opcode, emittedTokens);
 			sourceMap.AddMapping(insn.Origin);
 			curLine++;
 		}
@@ -208,6 +138,103 @@ internal static class Ic10CodeGen {
 			ByteCount = Encoding.UTF8.GetByteCount(code),
 			SourceMap = sourceMap
 		};
+	}
+
+	private static Dictionary<string, int> BuildLabelLineMap(List<Ic10Instruction> insns) {
+		Dictionary<string, int> labelLines = new(StringComparer.Ordinal);
+		int runningLine = 0;
+		for (int i = 0; i < insns.Count; i++) {
+			if (!insns[i].IsLabel) {
+				runningLine++;
+			} else if (!labelLines.ContainsKey(insns[i].LabelName)) {
+				labelLines[insns[i].LabelName] = runningLine;
+			}
+		}
+		return labelLines;
+	}
+
+	private static void FormatInstructionTokens(
+		Ic10Instruction insn,
+		int curLine,
+		Dictionary<string, int> labelLines,
+		Func<string, int?> enumResolver,
+		List<string> emittedTokens
+	) {
+		emittedTokens.Clear();
+		bool isRelative = Ic10Isa.IsRelativeJump(insn.Opcode);
+		bool preserveFirstIdent = insn.Opcode == "define" || insn.Opcode == "alias";
+		int hexCountOnLine = 0;
+
+		for (int a = 0; a < insn.Args.Count; a++) {
+			string tok = FormatOperand(insn.Args[a], a, insn.Keep, isRelative, preserveFirstIdent, curLine, labelLines, enumResolver);
+			if (insn.Args[a].Kind == Ic10OperandKind.Number && tok.IndexOf('$') >= 0) {
+				hexCountOnLine++;
+			}
+			emittedTokens.Add(tok);
+		}
+
+		if (hexCountOnLine > 1 && HasSameLineHexPrefixCollision(emittedTokens)) {
+			ResolveSameLineHexCollisions(insn, emittedTokens);
+		}
+	}
+
+	private static string FormatOperand(
+		Ic10Operand op,
+		int argIndex,
+		bool keep,
+		bool isRelative,
+		bool preserveFirstIdent,
+		int curLine,
+		Dictionary<string, int> labelLines,
+		Func<string, int?> enumResolver
+	) {
+		return op.Kind switch {
+			Ic10OperandKind.LabelRef => FormatLabelOperand(op.Text, isRelative, curLine, labelLines),
+			Ic10OperandKind.Number => FormatShortestNumber(op.NumberValue, op.Text, allowHex: true),
+			Ic10OperandKind.Register => string.IsNullOrEmpty(op.Suffix) ? op.Text : (op.Text + op.Suffix),
+			Ic10OperandKind.Identifier => FormatIdentifierOperand(op.Text, argIndex, keep, preserveFirstIdent, enumResolver),
+			_ => op.Text
+		};
+	}
+
+	private static string FormatLabelOperand(string labelName, bool isRelative, int curLine, Dictionary<string, int> labelLines) {
+		if (!labelLines.TryGetValue(labelName, out int targetLine)) {
+			return labelName;
+		}
+		int value = isRelative ? (targetLine - curLine) : targetLine;
+		return value.ToString(CultureInfo.InvariantCulture);
+	}
+
+	private static string FormatIdentifierOperand(
+		string text,
+		int argIndex,
+		bool keep,
+		bool preserveFirstIdent,
+		Func<string, int?> enumResolver
+	) {
+		if (keep || enumResolver == null || (argIndex == 0 && preserveFirstIdent)) {
+			return text;
+		}
+		int? enumVal = enumResolver(text);
+		if (!enumVal.HasValue) return text;
+		string intText = enumVal.Value.ToString(CultureInfo.InvariantCulture);
+		return intText.Length < text.Length ? intText : text;
+	}
+
+	private static void ResolveSameLineHexCollisions(Ic10Instruction insn, List<string> emittedTokens) {
+		for (int a = 0; a < insn.Args.Count; a++) {
+			if (insn.Args[a].Kind == Ic10OperandKind.Number && emittedTokens[a].IndexOf('$') >= 0) {
+				emittedTokens[a] = FormatShortestNumber(insn.Args[a].NumberValue, insn.Args[a].Text, allowHex: false);
+			}
+		}
+	}
+
+	private static void AppendEmittedLine(StringBuilder sb, int curLine, string opcode, List<string> emittedTokens) {
+		if (curLine > 0) sb.Append('\n');
+		sb.Append(opcode);
+		for (int a = 0; a < emittedTokens.Count; a++) {
+			sb.Append(' ').Append(emittedTokens[a]);
+		}
 	}
 
 	/// <summary>Returns <c>true</c> if a <c>$</c> hex literal collides with a vanilla same-line prefix bug.</summary>
@@ -262,7 +289,7 @@ internal static class Ic10CodeGen {
 		if (!double.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out double parsed)) {
 			return false;
 		}
-		return parsed == expected;
+		return Ic10Isa.AreNumbersEqual(parsed, expected);
 	}
 
 	/// <summary>Returns <paramref name="candidate"/> if it is strictly shorter than <paramref name="current"/>.</summary>

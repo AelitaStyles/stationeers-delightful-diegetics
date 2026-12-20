@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using Assets.Scripts;
 using Assets.Scripts.GridSystem;
 using Assets.Scripts.Networking;
@@ -31,14 +32,8 @@ internal sealed class ConsoleBoardHost : MonoBehaviour {
 
 	private ConsoleBoardAdapter _adapter;
 	private CircuitboardConfigView _configView;
-	private GameObject _liveRoot;
-	private GameObject _configRoot;
-	private ScreenViewportScaler _liveScaler;
-	private ScreenViewportScaler _configScaler;
-	private ScreenBootOverlay _liveBootOverlay;
-	private ScreenBootOverlay _configBootOverlay;
-	private SuppressedScreenState _suppressedLive;
-	private SuppressedScreenState _suppressedConfig;
+	private ConsoleBoardOverlaySlot _liveSlot;
+	private ConsoleBoardOverlaySlot _configSlot;
 	private bool _overlayActive;
 	private bool _powerStateInitialised;
 	private bool _wasPoweredOn;
@@ -58,8 +53,7 @@ internal sealed class ConsoleBoardHost : MonoBehaviour {
 		if (GameManager.IsBatchMode || board == null) {
 			return null;
 		}
-		bool isCustomBoard = StationpediaCircuitboardPrefabBuilder.IsStationpediaBoard(board);
-		if (!isCustomBoard && !DiegeticsConfig.IsDiegeticConsoleScreensEnabled) {
+		if (!ConsoleBoardHostHelpers.IsEligibleForOverlay(board)) {
 			return null;
 		}
 
@@ -69,7 +63,7 @@ internal sealed class ConsoleBoardHost : MonoBehaviour {
 			return existing;
 		}
 
-		ConsoleBoardAdapter adapter = ConsoleBoardRegistry.TryCreateAdapter(board);
+		ConsoleBoardAdapter adapter = ConsoleBoardHostHelpers.TryCreateAdapter(board);
 		if (adapter == null) {
 			return null;
 		}
@@ -89,6 +83,9 @@ internal sealed class ConsoleBoardHost : MonoBehaviour {
 		}
 		if (HostsByBoard.TryGetValue(board, out ConsoleBoardHost host) && !ReferenceEquals(host, null)) {
 			host.MarkDirty();
+		}
+		if (GameManager.IsMainThread && board != null && board.ParentComputer != null) {
+			ScreenLodBridge.NotifyDirty(board.ParentComputer.AsThing());
 		}
 	}
 
@@ -118,14 +115,7 @@ internal sealed class ConsoleBoardHost : MonoBehaviour {
 			return;
 		}
 		if (HostsByBoard.TryGetValue(board, out ConsoleBoardHost host) && host != null) {
-			host._configView?.BlurInputs();
-			host._configView?.Invalidate();
-			host._adapter?.OnDeactivated();
-			host._powerStateInitialised = false;
-			host._wasPoweredOn = false;
-			host._liveBootOverlay?.Cancel();
-			host._configBootOverlay?.Cancel();
-			host.MarkDirty();
+			host.ResetForRemoval();
 		}
 	}
 
@@ -138,24 +128,7 @@ internal sealed class ConsoleBoardHost : MonoBehaviour {
 			return;
 		}
 
-		bool enabled = DiegeticsConfig.IsDiegeticConsoleScreensEnabled;
-		foreach (ConsoleBoardHost host in ActiveHosts) {
-			if (host != null && !StationpediaCircuitboardPrefabBuilder.IsStationpediaBoard(host._adapter?.Board)) {
-				host.SetOverlayActive(enabled);
-			}
-		}
-
-		if (!enabled || GameManager.GameState != GameState.Running) {
-			return;
-		}
-
-		Motherboard[] boards = UnityEngine.Object.FindObjectsOfType<Motherboard>(includeInactive: true);
-		for (int i = 0; i < boards.Length; i++) {
-			Motherboard board = boards[i];
-			if (board != null && board.ParentComputer != null) {
-				EnsureAttached(board);
-			}
-		}
+		ConsoleBoardHostHelpers.ApplyConfigToggle(ActiveHosts);
 	}
 
 	/// <summary>
@@ -176,6 +149,44 @@ internal sealed class ConsoleBoardHost : MonoBehaviour {
 		} else {
 			HostsByBoard.Clear();
 		}
+	}
+
+	/// <summary>Shows or hides the UIKit overlays and correspondingly suppresses or restores the underlying vanilla screens.</summary>
+	public void SetOverlayActive(bool active) {
+		if (_overlayActive == active) {
+			return;
+		}
+		_overlayActive = active;
+
+		_liveSlot?.SetActive(active);
+		_configSlot?.SetActive(active);
+
+		if (active) {
+			EnsureActiveScreenIndex();
+			MarkDirty();
+			return;
+		}
+
+		_configView?.BlurInputs();
+		_adapter?.OnDeactivated();
+		ConsoleBoardHostHelpers.RefreshVanillaMultiScreen(_adapter?.Board);
+	}
+
+	/// <summary>Marks both live and config views for immediate refresh on the next main-thread frame.</summary>
+	public void MarkDirty() {
+		_liveDirty = true;
+		_configDirty = true;
+	}
+
+	private void ResetForRemoval() {
+		_configView?.BlurInputs();
+		_configView?.Invalidate();
+		_adapter?.OnDeactivated();
+		_powerStateInitialised = false;
+		_wasPoweredOn = false;
+		_liveSlot?.CancelBoot();
+		_configSlot?.CancelBoot();
+		MarkDirty();
 	}
 
 	/// <summary>Registers this host and mounts the adapter's live and config overlays.</summary>
@@ -211,28 +222,16 @@ internal sealed class ConsoleBoardHost : MonoBehaviour {
 			return;
 		}
 
-		GameObject vanillaRoot = board.Screens[liveIndex];
-		_suppressedLive = SuppressedScreenState.CaptureAndSuppress(vanillaRoot, LiveRootName, ConfigRootName);
-
-		var (root, content) = ScreenBuilder.Create(
+		_liveSlot = ConsoleBoardOverlaySlot.Mount(
+			board.Screens[liveIndex],
 			LiveRootName,
+			ConfigRootName,
 			_adapter.LiveScreenStyle,
 			_adapter.LiveReferenceSize,
-			vanillaRoot.transform,
-			_adapter.LiveScaleMode
+			_adapter.LiveScaleMode,
+			_adapter.BuildLiveScreen,
+			OnLiveViewportResized
 		);
-		ConfigureOverlayRoot(root);
-		_liveRoot = root;
-
-		_adapter.BuildLiveScreen(content);
-		_liveScaler = root.GetComponent<ScreenViewportScaler>();
-		if (_liveScaler != null) {
-			_liveScaler.OnViewportResized += OnLiveViewportResized;
-			if (_liveScaler.VirtualSize.x > 1f && _liveScaler.VirtualSize.y > 1f) {
-				_adapter.NotifyViewportResized(_liveScaler.VirtualSize);
-			}
-		}
-		_liveBootOverlay = ScreenBootOverlay.Attach(content);
 	}
 
 	/// <summary>Mounts the shared UIKit configuration view inside the vanilla <c>Screens[1]</c> root.</summary>
@@ -241,29 +240,17 @@ internal sealed class ConsoleBoardHost : MonoBehaviour {
 			return;
 		}
 
-		GameObject vanillaRoot = circuitboard.Screens[1];
-		_suppressedConfig = SuppressedScreenState.CaptureAndSuppress(vanillaRoot, LiveRootName, ConfigRootName);
-
-		var (root, content) = ScreenBuilder.Create(
+		_configView = new CircuitboardConfigView(circuitboard, _adapter);
+		_configSlot = ConsoleBoardOverlaySlot.Mount(
+			circuitboard.Screens[1],
 			ConfigRootName,
+			LiveRootName,
 			ScreenStyle.Terminal,
 			400f,
-			vanillaRoot.transform,
-			ScreenScaleMode.FitReference
+			ScreenScaleMode.FitReference,
+			_configView.Build,
+			OnConfigViewportResized
 		);
-		ConfigureOverlayRoot(root);
-		_configRoot = root;
-
-		_configView = new CircuitboardConfigView(circuitboard, _adapter);
-		_configView.Build(content);
-		_configScaler = root.GetComponent<ScreenViewportScaler>();
-		if (_configScaler != null) {
-			_configScaler.OnViewportResized += OnConfigViewportResized;
-			if (_configScaler.VirtualSize.x > 1f && _configScaler.VirtualSize.y > 1f) {
-				_configView.OnViewportResized(_configScaler.VirtualSize);
-			}
-		}
-		_configBootOverlay = ScreenBootOverlay.Attach(content);
 	}
 
 	/// <summary>Forwards live viewport resize events to the adapter and schedules a redraw.</summary>
@@ -278,82 +265,16 @@ internal sealed class ConsoleBoardHost : MonoBehaviour {
 		_configDirty = true;
 	}
 
-	/// <summary>Excludes an overlay root from parent layouts and keeps it on top of suppressed vanilla siblings.</summary>
-	private static void ConfigureOverlayRoot(GameObject root) {
-		LayoutElement le = root.AddComponent<LayoutElement>();
-		le.ignoreLayout = true;
-		root.transform.SetAsLastSibling();
-		root.GetComponent<ScreenViewportScaler>()?.UpdateViewportScale();
-	}
-
-	/// <summary>
-	/// Shows or hides the UIKit overlays and correspondingly suppresses or restores the underlying vanilla screens.
-	/// </summary>
-	public void SetOverlayActive(bool active) {
-		if (_overlayActive == active) {
-			return;
-		}
-		_overlayActive = active;
-
-		if (active) {
-			_suppressedLive?.Suppress();
-			_suppressedConfig?.Suppress();
-		} else {
-			_suppressedLive?.Restore();
-			_suppressedConfig?.Restore();
-		}
-
-		if (!active) {
-			_configView?.BlurInputs();
-			_adapter?.OnDeactivated();
-		}
-
-		if (_liveRoot != null) {
-			_liveRoot.SetActive(active);
-		}
-		if (_configRoot != null) {
-			_configRoot.SetActive(active);
-		}
-		if (active) {
-			EnsureActiveScreenIndex();
-			MarkDirty();
-		} else if (_adapter?.Board is MultiScreenMotherboard multi) {
-			multi.RefreshScreen();
-		}
-	}
-
 	/// <summary>
 	/// Keeps config-less and <see cref="MultiScreenMotherboard"/> overlays pinned to
 	/// <see cref="ConsoleBoardAdapter.LiveScreenIndex"/> and hides sibling vanilla screens.
 	/// </summary>
 	private void EnsureActiveScreenIndex() {
-		if (!_overlayActive || _adapter == null || _adapter.HasConfigScreen || _adapter.Board?.Screens == null) {
+		if (!_overlayActive || _adapter == null || _adapter.HasConfigScreen || _adapter.Board == null || _adapter.Board.Screens == null) {
 			return;
 		}
 
-		int liveIdx = _adapter.LiveScreenIndex;
-		if (_adapter.Board is MultiScreenMotherboard multi && multi.CurrentTab != liveIdx) {
-			multi._currentTab = liveIdx;
-			if (NetworkManager.IsServer) {
-				multi.NetworkUpdateFlags |= 256;
-			}
-		}
-
-		for (int i = 0; i < _adapter.Board.Screens.Count; i++) {
-			GameObject screen = _adapter.Board.Screens[i];
-			if (screen != null) {
-				bool shouldBeActive = i == liveIdx;
-				if (screen.activeSelf != shouldBeActive) {
-					screen.SetActive(shouldBeActive);
-				}
-			}
-		}
-	}
-
-	/// <summary>Marks both live and config views for immediate refresh on the next main-thread frame.</summary>
-	public void MarkDirty() {
-		_liveDirty = true;
-		_configDirty = true;
+		ConsoleBoardHostHelpers.SyncActiveScreenIndex(_adapter.Board, _adapter.LiveScreenIndex);
 	}
 
 	/// <summary>Tracks console power transitions and refreshes visible live and config views.</summary>
@@ -369,68 +290,64 @@ internal sealed class ConsoleBoardHost : MonoBehaviour {
 
 		var computerThing = board.ParentComputer.AsThing();
 		bool isPoweredOn = computerThing != null && computerThing.OnOff && computerThing.Powered;
-		if (!_powerStateInitialised) {
-			_powerStateInitialised = true;
-			_wasPoweredOn = isPoweredOn;
-		} else if (!_wasPoweredOn && isPoweredOn) {
-			_wasPoweredOn = true;
-			string bootLabel = !string.IsNullOrWhiteSpace(computerThing.CustomName)
-				? computerThing.CustomName
-				: board.DisplayName;
-			// Check vanilla screen activeSelf rather than activeInHierarchy because Computer.Screen
-			// may not activate until later on the same power-on frame.
-			bool configActive = _configRoot != null
-				&& board.Screens != null
-				&& board.Screens.Count > 1
-				&& board.Screens[1] != null
-				&& board.Screens[1].activeSelf;
-			if (DiegeticsConfig.IsScreenBootAnimationEnabled) {
-				if (configActive) {
-					_configBootOverlay?.Play(bootLabel, "DATA BUS");
-				} else {
-					_liveBootOverlay?.Play(bootLabel, "DATA BUS");
-				}
-			}
-		} else if (_wasPoweredOn && !isPoweredOn) {
-			_wasPoweredOn = false;
-			_liveBootOverlay?.Cancel();
-			_configBootOverlay?.Cancel();
-			_configView?.BlurInputs();
-			_adapter?.OnDeactivated();
-		}
-
+		UpdatePowerTransition(board, computerThing != null ? computerThing.CustomName : null, isPoweredOn);
 		if (!isPoweredOn) {
 			return;
 		}
 
 		float now = Time.unscaledTime;
+		RefreshLiveIfDue(board, now);
+		RefreshConfigIfDue(board, now);
+	}
 
-		if (_liveRoot != null && _liveRoot.activeInHierarchy) {
-			if (_liveDirty || now >= _nextLiveRefreshTime) {
-				_liveDirty = false;
-				_nextLiveRefreshTime = now + Math.Max(0.05f, _adapter.RefreshInterval);
-				try {
-					_adapter.RefreshLive();
-				} catch (Exception ex) {
-					DelightfulDiegeticsPlugin.Log?.LogError(
-						$"Error refreshing live screen for {board.GetType().Name}: {ex}"
-					);
-				}
-			}
+	private void UpdatePowerTransition(Motherboard board, string customName, bool isPoweredOn) {
+		if (!_powerStateInitialised) {
+			_powerStateInitialised = true;
+			_wasPoweredOn = isPoweredOn;
+			return;
 		}
 
-		if (_configRoot != null && _configRoot.activeInHierarchy && _configView != null) {
-			if (_configDirty || now >= _nextConfigRefreshTime) {
-				_configDirty = false;
-				_nextConfigRefreshTime = now + 0.35f;
-				try {
-					_configView.Refresh();
-				} catch (Exception ex) {
-					DelightfulDiegeticsPlugin.Log?.LogError(
-						$"Error refreshing config screen for {board.GetType().Name}: {ex}"
-					);
-				}
-			}
+		if (!_wasPoweredOn && isPoweredOn) {
+			_wasPoweredOn = true;
+			ConsoleBoardHostHelpers.PlayBootAnimationIfEnabled(board, customName, _liveSlot, _configSlot);
+		} else if (_wasPoweredOn && !isPoweredOn) {
+			_wasPoweredOn = false;
+			_liveSlot?.CancelBoot();
+			_configSlot?.CancelBoot();
+			_configView?.BlurInputs();
+			_adapter?.OnDeactivated();
+		}
+	}
+
+	private void RefreshLiveIfDue(Motherboard board, float now) {
+		if (_liveSlot == null || !_liveSlot.IsVisibleInHierarchy || (!_liveDirty && now < _nextLiveRefreshTime)) {
+			return;
+		}
+
+		_liveDirty = false;
+		_nextLiveRefreshTime = now + Math.Max(0.05f, _adapter.RefreshInterval);
+		try {
+			_adapter.RefreshLive();
+		} catch (Exception ex) {
+			DelightfulDiegeticsPlugin.Log?.LogError(
+				$"Error refreshing live screen for {board.GetType().Name}: {ex}"
+			);
+		}
+	}
+
+	private void RefreshConfigIfDue(Motherboard board, float now) {
+		if (_configSlot == null || !_configSlot.IsVisibleInHierarchy || _configView == null || (!_configDirty && now < _nextConfigRefreshTime)) {
+			return;
+		}
+
+		_configDirty = false;
+		_nextConfigRefreshTime = now + 0.35f;
+		try {
+			_configView.Refresh();
+		} catch (Exception ex) {
+			DelightfulDiegeticsPlugin.Log?.LogError(
+				$"Error refreshing config screen for {board.GetType().Name}: {ex}"
+			);
 		}
 	}
 
@@ -441,42 +358,209 @@ internal sealed class ConsoleBoardHost : MonoBehaviour {
 
 	/// <summary>Unsubscribes resize callbacks, optionally restores vanilla UI, and disposes the adapter.</summary>
 	private void Teardown(bool restoreVanilla) {
-		if (_liveScaler != null) {
-			_liveScaler.OnViewportResized -= OnLiveViewportResized;
-			_liveScaler = null;
-		}
-		if (_configScaler != null) {
-			_configScaler.OnViewportResized -= OnConfigViewportResized;
-			_configScaler = null;
-		}
-
 		Motherboard board = _adapter?.Board;
 		if (!ReferenceEquals(board, null)) {
 			HostsByBoard.TryRemove(board, out _);
 		}
 		ActiveHosts.Remove(this);
 
-		if (restoreVanilla) {
-			_suppressedLive?.Restore();
-			_suppressedConfig?.Restore();
-			if (_liveRoot != null) {
-				Destroy(_liveRoot);
-				_liveRoot = null;
-			}
-			if (_configRoot != null) {
-				Destroy(_configRoot);
-				_configRoot = null;
-			}
-		}
+		_liveSlot?.Teardown(restoreVanilla);
+		_configSlot?.Teardown(restoreVanilla);
+		_liveSlot = null;
+		_configSlot = null;
 
 		_overlayActive = false;
 		_configView?.BlurInputs();
 		_adapter?.OnDeactivated();
-		_liveBootOverlay = null;
-		_configBootOverlay = null;
 		_adapter?.Dispose();
 		_adapter = null;
 		_configView = null;
 	}
+}
 
+/// <summary>
+/// Encapsulates one mounted UIKit overlay slot (live or config) inside a vanilla board screen root,
+/// managing vanilla suppression, viewport scaling, boot animation, and teardown.
+/// </summary>
+internal sealed class ConsoleBoardOverlaySlot {
+	private GameObject _root;
+	private ScreenViewportScaler _scaler;
+	private ScreenBootOverlay _bootOverlay;
+	private SuppressedScreenState _suppressed;
+	private Action<Vector2> _resizeHandler;
+
+	/// <summary>Whether this overlay currently has a live root GameObject.</summary>
+	public bool HasRoot => _root != null;
+
+	/// <summary>Whether this overlay root is alive and active in the scene hierarchy.</summary>
+	public bool IsVisibleInHierarchy => _root != null && _root.activeInHierarchy;
+
+	/// <summary>Suppresses vanilla siblings and mounts a UIKit overlay inside <paramref name="vanillaRoot"/>.</summary>
+	public static ConsoleBoardOverlaySlot Mount(
+		GameObject vanillaRoot,
+		string rootName,
+		string siblingRootName,
+		ScreenStyle style,
+		float referenceSize,
+		ScreenScaleMode scaleMode,
+		Action<RectTransform> buildContent,
+		Action<Vector2> onResized
+	) {
+		ConsoleBoardOverlaySlot slot = new() {
+			_suppressed = SuppressedScreenState.CaptureAndSuppress(vanillaRoot, rootName, siblingRootName),
+			_resizeHandler = onResized
+		};
+
+		var (root, content) = ScreenBuilder.Create(
+			rootName,
+			style,
+			referenceSize,
+			vanillaRoot.transform,
+			scaleMode
+		);
+		LayoutElement le = root.AddComponent<LayoutElement>();
+		le.ignoreLayout = true;
+		root.transform.SetAsLastSibling();
+		ScreenViewportScaler scaler = root.GetComponent<ScreenViewportScaler>();
+		if (scaler != null) {
+			scaler.UpdateViewportScale();
+		}
+		slot._root = root;
+
+		buildContent(content);
+		slot._scaler = scaler;
+		if (slot._scaler != null) {
+			slot._scaler.OnViewportResized += onResized;
+			if (slot._scaler.VirtualSize.x > 1f && slot._scaler.VirtualSize.y > 1f) {
+				onResized(slot._scaler.VirtualSize);
+			}
+		}
+		slot._bootOverlay = ScreenBootOverlay.Attach(content);
+		return slot;
+	}
+
+	/// <summary>Toggles overlay visibility and correspondingly suppresses or restores vanilla siblings.</summary>
+	public void SetActive(bool active) {
+		if (active) {
+			_suppressed?.Suppress();
+		} else {
+			_suppressed?.Restore();
+		}
+		if (_root != null) {
+			_root.SetActive(active);
+		}
+	}
+
+	/// <summary>Plays the boot sweep animation if attached.</summary>
+	public void PlayBoot(string label, string subtitle) {
+		if (_bootOverlay != null) _bootOverlay.Play(label, subtitle);
+	}
+
+	/// <summary>Cancels any active boot sweep animation.</summary>
+	public void CancelBoot() {
+		if (_bootOverlay != null) _bootOverlay.Cancel();
+	}
+
+	/// <summary>Detaches resize callbacks and optionally restores vanilla children and destroys the overlay root.</summary>
+	public void Teardown(bool restoreVanilla) {
+		if (_scaler != null) {
+			_scaler.OnViewportResized -= _resizeHandler;
+			_scaler = null;
+		}
+		if (restoreVanilla) {
+			_suppressed?.Restore();
+			if (_root != null) {
+				UnityEngine.Object.Destroy(_root);
+				_root = null;
+			}
+		}
+		_bootOverlay = null;
+	}
+}
+
+/// <summary>
+/// Config, vanilla screen-index synchronisation, and boot-animation helpers for <see cref="ConsoleBoardHost"/>.
+/// </summary>
+internal static class ConsoleBoardHostHelpers {
+	/// <summary>Returns whether <paramref name="board"/> is eligible for a UIKit overlay.</summary>
+	public static bool IsEligibleForOverlay(Motherboard board) =>
+		StationpediaCircuitboardPrefabBuilder.IsStationpediaBoard(board) || DiegeticsConfig.IsDiegeticConsoleScreensEnabled;
+
+	/// <summary>Creates an adapter for <paramref name="board"/> via <see cref="ConsoleBoardRegistry"/>.</summary>
+	public static ConsoleBoardAdapter TryCreateAdapter(Motherboard board) =>
+		ConsoleBoardRegistry.TryCreateAdapter(board);
+
+	/// <summary>Applies a runtime toggle of diegetic console screens to all active hosts and mounted boards.</summary>
+	public static void ApplyConfigToggle(HashSet<ConsoleBoardHost> activeHosts) {
+		bool enabled = DiegeticsConfig.IsDiegeticConsoleScreensEnabled;
+		foreach (ConsoleBoardHost host in activeHosts.Where(IsToggleableHost)) {
+			host.SetOverlayActive(enabled);
+		}
+
+		if (enabled && GameManager.GameState == GameState.Running) {
+			Motherboard[] boards = UnityEngine.Object.FindObjectsOfType<Motherboard>(includeInactive: true);
+			for (int i = 0; i < boards.Length; i++) {
+				Motherboard board = boards[i];
+				if (board != null && board.ParentComputer != null) {
+					ConsoleBoardHost.EnsureAttached(board);
+				}
+			}
+		}
+	}
+
+	/// <summary>Refreshes a vanilla <see cref="MultiScreenMotherboard"/> when its UIKit overlay is disabled.</summary>
+	public static void RefreshVanillaMultiScreen(Motherboard board) {
+		if (board is MultiScreenMotherboard multi) {
+			multi.RefreshScreen();
+		}
+	}
+
+	/// <summary>Pins a config-less board's tab index and vanilla screen active flags to <paramref name="liveIdx"/>.</summary>
+	public static void SyncActiveScreenIndex(Motherboard board, int liveIdx) {
+		if (board is MultiScreenMotherboard multi && multi.CurrentTab != liveIdx) {
+			multi._currentTab = liveIdx;
+			if (NetworkManager.IsServer) {
+				multi.NetworkUpdateFlags |= 256;
+			}
+		}
+
+		List<GameObject> screens = board.Screens;
+		for (int i = 0; i < screens.Count; i++) {
+			GameObject screen = screens[i];
+			bool shouldBeActive = i == liveIdx;
+			if (screen != null && screen.activeSelf != shouldBeActive) {
+				screen.SetActive(shouldBeActive);
+			}
+		}
+	}
+
+	/// <summary>Triggers the console boot sweep animation on whichever overlay slot is active.</summary>
+	public static void PlayBootAnimationIfEnabled(
+		Motherboard board,
+		string customName,
+		ConsoleBoardOverlaySlot liveSlot,
+		ConsoleBoardOverlaySlot configSlot
+	) {
+		if (!DiegeticsConfig.IsScreenBootAnimationEnabled) {
+			return;
+		}
+
+		string bootLabel = !string.IsNullOrWhiteSpace(customName) ? customName : board.DisplayName;
+		// Check vanilla screen activeSelf rather than activeInHierarchy because Computer.Screen
+		// may not activate until later on the same power-on frame.
+		bool configActive = configSlot != null
+			&& configSlot.HasRoot
+			&& board.Screens != null
+			&& board.Screens.Count > 1
+			&& board.Screens[1] != null
+			&& board.Screens[1].activeSelf;
+		if (configActive) {
+			configSlot.PlayBoot(bootLabel, "DATA BUS");
+		} else {
+			liveSlot?.PlayBoot(bootLabel, "DATA BUS");
+		}
+	}
+
+	private static bool IsToggleableHost(ConsoleBoardHost host) =>
+		host != null && !StationpediaCircuitboardPrefabBuilder.IsStationpediaBoard(host.Adapter?.Board);
 }

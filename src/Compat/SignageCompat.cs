@@ -5,6 +5,7 @@ using System;
 using System.Reflection;
 using Assets.Scripts.Objects;
 using HarmonyLib;
+using LaunchPadBooster.Utils;
 using Stationeers.ModKit;
 using UnityEngine;
 
@@ -32,8 +33,7 @@ internal enum SignageLabellerTarget {
 internal static class SignageCompat {
 	private static readonly AssemblyProbe _assemblyProbe = new();
 	private static Type _signControllerType;
-	private static Type _doorLabelTextType;
-	private static MethodInfo _isTwoSidedDoorMethod;
+	private static Func<object, bool> _isTwoSidedDoor;
 	private static PropertyInfo _isPictureSignProp;
 	private static PropertyInfo _isIconSignProp;
 	private static PropertyInfo _isFlagSignProp;
@@ -57,36 +57,45 @@ internal static class SignageCompat {
 		}
 
 		EnsureResolved();
-		if (_isTwoSidedDoorMethod != null) {
-			try {
-				if (_isTwoSidedDoorMethod.Invoke(null, new object[] { thing }) is true) {
-					return SignageLabellerTarget.CustomPicker;
-				}
-			} catch {
-				// Fall through to the standard flow if the bridge fails.
-			}
+		if (IsTwoSidedDoor(thing)) {
+			return SignageLabellerTarget.CustomPicker;
 		}
 		if (_signControllerType == null) {
 			return SignageLabellerTarget.None;
 		}
-
 		if (thing is PictureFrame) {
 			return SignageLabellerTarget.CustomPicker;
 		}
 
 		Component sign = thing.GetComponent(_signControllerType);
-		if (sign != null) {
-			if (ReadBool(_isPictureSignProp, sign)
-				|| ReadBool(_isIconSignProp, sign)
-				|| ReadBool(_isFlagSignProp, sign)
-				|| ReadBool(_isStationSignProp, sign)
-				|| ReadBool(_isStripLabelProp, sign)) {
-				return SignageLabellerTarget.CustomPicker;
-			}
-			return SignageLabellerTarget.PlainTextSign;
+		if (sign == null) {
+			return SignageLabellerTarget.None;
 		}
 
-		return SignageLabellerTarget.None;
+		return IsCustomPickerSign(sign)
+			? SignageLabellerTarget.CustomPicker
+			: SignageLabellerTarget.PlainTextSign;
+	}
+
+	/// <summary>Returns whether <paramref name="thing"/> is a Signage two-sided door label target.</summary>
+	private static bool IsTwoSidedDoor(Thing thing) {
+		if (_isTwoSidedDoor == null) {
+			return false;
+		}
+		try {
+			return _isTwoSidedDoor(thing);
+		} catch {
+			return false;
+		}
+	}
+
+	/// <summary>Returns whether <paramref name="sign"/> uses one of Signage's custom visual pickers.</summary>
+	private static bool IsCustomPickerSign(Component sign) {
+		return ReadBool(_isPictureSignProp, sign)
+			|| ReadBool(_isIconSignProp, sign)
+			|| ReadBool(_isFlagSignProp, sign)
+			|| ReadBool(_isStationSignProp, sign)
+			|| ReadBool(_isStripLabelProp, sign);
 	}
 
 	/// <summary>
@@ -109,8 +118,7 @@ internal static class SignageCompat {
 	public static void Reset() {
 		_assemblyProbe.Reset();
 		_signControllerType = null;
-		_doorLabelTextType = null;
-		_isTwoSidedDoorMethod = null;
+		_isTwoSidedDoor = null;
 		_isPictureSignProp = null;
 		_isIconSignProp = null;
 		_isFlagSignProp = null;
@@ -131,9 +139,8 @@ internal static class SignageCompat {
 		}
 
 		SoftModCompat.TryFindType("Signage.Signs.SignController", out _signControllerType);
-		SoftModCompat.TryFindType("Signage.Doors.DoorLabelText", out _doorLabelTextType);
-		if (_doorLabelTextType != null) {
-			_isTwoSidedDoorMethod = AccessTools.Method(_doorLabelTextType, "IsTwoSided");
+		if (SoftModCompat.TryFindType("Signage.Doors.DoorLabelText", out Type doorLabelTextType)) {
+			CompatUtils.TryMakeDelegate(doorLabelTextType, "IsTwoSided", out _isTwoSidedDoor);
 		}
 
 		if (_signControllerType != null) {

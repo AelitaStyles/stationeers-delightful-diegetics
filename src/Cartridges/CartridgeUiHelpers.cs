@@ -76,7 +76,21 @@ internal static class CartridgeUiHelpers {
 	/// <summary>
 	/// Creates a prominent 3-column <c>X / Y / Z</c> world-coordinate hero strip shared by GPS and Deep Miner cartridges.
 	/// </summary>
-	public static (TextMeshProUGUI X, TextMeshProUGUI Y, TextMeshProUGUI Z) CreateHeroCoordsWell(Transform parent) {
+	public static (TextMeshProUGUI X, TextMeshProUGUI Y, TextMeshProUGUI Z) CreateHeroCoordsWell(Transform parent) =>
+		CartridgeHeroCoordsBuilder.Create(parent);
+
+	/// <summary>
+	/// Resolves the geographic region name at <paramref name="worldPos"/> in the current world,
+	/// returning <paramref name="fallback"/> when none is defined.
+	/// </summary>
+	public static string ResolveRegionName(Vector3 worldPos, string fallback = "") =>
+		CartridgeWorldRegions.Resolve(worldPos, fallback);
+}
+
+/// <summary>Builds the 3-column X/Y/Z coordinate strip for GPS and Deep Miner cartridges.</summary>
+internal static class CartridgeHeroCoordsBuilder {
+	/// <summary>Creates a framed 3-axis hero coordinate well under <paramref name="parent"/>.</summary>
+	public static (TextMeshProUGUI X, TextMeshProUGUI Y, TextMeshProUGUI Z) Create(Transform parent) {
 		GameObject coordWell = UiPrimitives.CreateChild(
 			parent, "HeroCoordsWell", typeof(RectTransform), typeof(Image), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
 		UiPrimitives.ConfigureSlicedImage(coordWell.GetComponent<Image>(), ScreenAssets.FramedWell, Color.white, raycastTarget: false);
@@ -85,14 +99,13 @@ internal static class CartridgeUiHelpers {
 		UiPrimitives.SetFixedHeight(coordWell.GetComponent<LayoutElement>(), 56f, flexibleWidth: 1f);
 
 		return (
-			CreateHeroAxisCell(coordWell.transform, "X"),
-			CreateHeroAxisCell(coordWell.transform, "Y"),
-			CreateHeroAxisCell(coordWell.transform, "Z")
+			CreateAxisCell(coordWell.transform, "X"),
+			CreateAxisCell(coordWell.transform, "Y"),
+			CreateAxisCell(coordWell.transform, "Z")
 		);
 	}
 
-	/// <summary>Creates a single X/Y/Z axis readout cell inside a hero coordinate strip.</summary>
-	private static TextMeshProUGUI CreateHeroAxisCell(Transform parent, string axis) {
+	private static TextMeshProUGUI CreateAxisCell(Transform parent, string axis) {
 		GameObject cell = UiPrimitives.CreateChild(
 			parent, $"Hero_{axis}", typeof(RectTransform), typeof(Image), typeof(VerticalLayoutGroup), typeof(LayoutElement));
 		UiPrimitives.ConfigureSlicedImage(cell.GetComponent<Image>(), ScreenAssets.FlatFill, ScreenTheme.RowFill, raycastTarget: false);
@@ -118,12 +131,12 @@ internal static class CartridgeUiHelpers {
 
 		return valLbl;
 	}
+}
 
-	/// <summary>
-	/// Resolves the geographic region name at <paramref name="worldPos"/> in the current world,
-	/// returning <paramref name="fallback"/> when none is defined.
-	/// </summary>
-	public static string ResolveRegionName(Vector3 worldPos, string fallback = "") {
+/// <summary>Resolves geographic region names from world positions.</summary>
+internal static class CartridgeWorldRegions {
+	/// <summary>Returns the region name at <paramref name="worldPos"/>, or <paramref name="fallback"/> if none.</summary>
+	public static string Resolve(Vector3 worldPos, string fallback = "") {
 		GeographicRegionData geo = WorldSetting.Current?.Data?.GeographicRegionData;
 		if (geo == null) {
 			return fallback;

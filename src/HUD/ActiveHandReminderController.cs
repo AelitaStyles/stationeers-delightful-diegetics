@@ -1,18 +1,14 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
-using Stationeers.SensoryKit;
-using System.Collections.Generic;
 using Assets.Scripts;
 using Assets.Scripts.GridSystem;
 using Assets.Scripts.Inventory;
 using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Entities;
-using Assets.Scripts.Sound;
 using Assets.Scripts.UI;
-using Assets.Scripts.Util;
+using Stationeers.SensoryKit;
 using UnityEngine;
-using UnityEngine.Audio;
 
 namespace DelightfulDiegetics.HUD;
 
@@ -24,27 +20,18 @@ namespace DelightfulDiegetics.HUD;
 /// </summary>
 [DefaultExecutionOrder(-2000)]
 internal sealed class ActiveHandReminderController : MonoBehaviour {
-	private const float ToolHeftDuration = 0.38f;
 	private const float SlotShakeDuration = 0.34f;
 	private const float RetriggerCooldown = 0.28f;
 
 	private static ActiveHandReminderController _instance;
 
-	private AudioSource _foleySource;
+	private ActiveHandFoleyPlayer _foleyPlayer;
+	private readonly ActiveHandHeftSolver _heftSolver = new();
 
 	private Slot _activeReminderSlot;
-	private float _heftElapsed = ToolHeftDuration;
 	private float _slotShakeElapsed = SlotShakeDuration;
 	private float _lastTriggerTime = -10f;
-	private bool _toolHeftActive;
 	private bool _slotShakeActive;
-
-	// Pre-heft bone rotations restored every Update() prior to Animator evaluation.
-	private Transform _savedLowerArm;
-	private Transform _savedHand;
-	private Quaternion _savedLowerLocalRot;
-	private Quaternion _savedHandLocalRot;
-	private bool _hasSavedArmPose;
 
 	// Pre-shake UI slot transform state restored every Update() prior to UI animation/layout.
 	private Transform _savedSlotTransform;
@@ -63,7 +50,7 @@ internal sealed class ActiveHandReminderController : MonoBehaviour {
 		/// Applies the active-slot UI shake after vanilla layout and animations finish.
 		/// </summary>
 		private void LateUpdate() {
-			Owner?.ApplySlotShakeLateUpdate();
+			if (Owner != null) Owner.ApplySlotShakeLateUpdate();
 		}
 	}
 
@@ -76,7 +63,7 @@ internal sealed class ActiveHandReminderController : MonoBehaviour {
 		GameObject host = new("DelightfulDiegetics_ActiveHandReminder");
 		DontDestroyOnLoad(host);
 		_instance = host.AddComponent<ActiveHandReminderController>();
-		_instance.InitAudioSource();
+		_instance._foleyPlayer = new ActiveHandFoleyPlayer(host);
 		host.AddComponent<LateUiShakeDriver>().Owner = _instance;
 	}
 
@@ -85,20 +72,13 @@ internal sealed class ActiveHandReminderController : MonoBehaviour {
 	/// </summary>
 	public static void ClearSessionState() {
 		if (_instance == null) return;
-		_instance.RestoreSavedArmPose();
+		_instance._heftSolver.ClearSessionState();
 		_instance.RestoreSavedSlotPose();
-		_instance._toolHeftActive = false;
 		_instance._slotShakeActive = false;
 		_instance._activeReminderSlot = null;
-		_instance._heftElapsed = ToolHeftDuration;
 		_instance._slotShakeElapsed = SlotShakeDuration;
 		_instance._lastTriggerTime = -10f;
-		if (_instance._foleySource != null) {
-			if (_instance._foleySource.isPlaying) {
-				_instance._foleySource.Stop();
-			}
-			_instance._foleySource.outputAudioMixerGroup = null;
-		}
+		_instance._foleyPlayer?.ClearSessionState();
 	}
 
 	/// <summary>
@@ -126,16 +106,16 @@ internal sealed class ActiveHandReminderController : MonoBehaviour {
 	/// a <c>PrecisionIk</c> tool (which already sits cleanly in first-person view with a proper handle grip).
 	/// </summary>
 	public static void ApplyFirstPersonHandHeft(Human human) {
-		if (GameManager.IsBatchMode || _instance == null || !_instance._toolHeftActive) return;
+		if (GameManager.IsBatchMode || _instance == null || !_instance._heftSolver.IsActive) return;
 		if (human == null || human != InventoryManager.ParentHuman) return;
-		_instance.TickAndSolveToolHeft(human);
+		_instance._heftSolver.TickAndSolve(human);
 	}
 
 	/// <summary>
 	/// Restores pre-offset arm and UI slot transforms at the start of every frame before <c>Animator</c> runs.
 	/// </summary>
 	private void Update() {
-		RestoreSavedArmPose();
+		_heftSolver.RestoreSavedArmPose();
 		RestoreSavedSlotPose();
 	}
 
@@ -143,35 +123,15 @@ internal sealed class ActiveHandReminderController : MonoBehaviour {
 	/// Restores transforms and clears singleton reference on destruction.
 	/// </summary>
 	private void OnDestroy() {
-		RestoreSavedArmPose();
+		_heftSolver.RestoreSavedArmPose();
 		RestoreSavedSlotPose();
-		if (ReferenceEquals(_instance, this)) {
+		ClearInstanceIfCurrent(this);
+	}
+
+	private static void ClearInstanceIfCurrent(ActiveHandReminderController candidate) {
+		if (ReferenceEquals(_instance, candidate)) {
 			_instance = null;
 		}
-	}
-
-	/// <summary>
-	/// Creates the dedicated 2D stereo-panned <see cref="AudioSource"/> used for repurposed vanilla item foley.
-	/// </summary>
-	private void InitAudioSource() {
-		_foleySource = gameObject.AddComponent<AudioSource>();
-		_foleySource.playOnAwake = false;
-		_foleySource.loop = false;
-		_foleySource.spatialBlend = 0f;
-		_foleySource.bypassReverbZones = true;
-		_foleySource.volume = 1f;
-	}
-
-	/// <summary>
-	/// Restores forearm and hand rotations modified during the previous frame's <c>LateUpdate</c>.
-	/// </summary>
-	private void RestoreSavedArmPose() {
-		if (!_hasSavedArmPose) return;
-		if (_savedLowerArm != null) _savedLowerArm.localRotation = _savedLowerLocalRot;
-		if (_savedHand != null) _savedHand.localRotation = _savedHandLocalRot;
-		_savedLowerArm = null;
-		_savedHand = null;
-		_hasSavedArmPose = false;
 	}
 
 	/// <summary>
@@ -201,73 +161,13 @@ internal sealed class ActiveHandReminderController : MonoBehaviour {
 		_activeReminderSlot = activeSlot;
 		_slotShakeElapsed = 0f;
 		_slotShakeActive = true;
-
-		// Only physically bob items that already use PrecisionIk (tools with proper handle grips in 1st-person).
-		bool hasProperToolGrip = held is Item { PrecisionIk: true };
-		_toolHeftActive = hasProperToolGrip;
-		_heftElapsed = hasProperToolGrip ? 0f : ToolHeftDuration;
+		_heftSolver.StartIfSupported(activeSlot, held);
 
 		DiegeticHudController.WakeContextualHud();
-		activeSlot.Display?.Animate(SlotDisplayState.Highlighted);
+		if (activeSlot.Display != null) activeSlot.Display.Animate(SlotDisplayState.Highlighted);
 
 		bool isLeft = activeSlot == human.LeftHandSlot;
-		PlayHeldItemFoley(human, held, isLeft);
-	}
-
-	/// <summary>
-	/// Applies a subtle damped upward/inward tool bob on top of vanilla's <c>IkSolveHand</c> pose
-	/// without pulling the glove close to the camera or altering finger grip.
-	/// </summary>
-	private void TickAndSolveToolHeft(Human human) {
-		if ((DiegeticsConfig.ActiveHandReminder != null && !DiegeticsConfig.ActiveHandReminder.Value)
-			|| (SensoryConfig.EffectiveSensoryVisuals && !SensoryConfig.EffectiveSensoryMotionEffects)) {
-			_toolHeftActive = false;
-			return;
-		}
-
-		if (!WorldManager.IsGamePaused) {
-			if (InventoryManager.ActiveHandSlot != _activeReminderSlot
-				|| !(_activeReminderSlot?.Get() is Item { PrecisionIk: true })) {
-				_toolHeftActive = false;
-				return;
-			}
-			_heftElapsed += Time.unscaledDeltaTime;
-			if (_heftElapsed >= ToolHeftDuration) {
-				_toolHeftActive = false;
-				return;
-			}
-		}
-
-		if (CameraController.IsThirdPerson || CameraController.CinematicMode || human.DisableIks() || human.Animator == null) {
-			return;
-		}
-
-		bool isLeft = _activeReminderSlot == human.LeftHandSlot;
-		Transform lowerArm = human.Animator.GetBoneTransform(isLeft ? HumanBodyBones.LeftLowerArm : HumanBodyBones.RightLowerArm);
-		Transform hand = human.Animator.GetBoneTransform(isLeft ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand);
-		Camera cam = CameraController.CurrentCamera != null ? CameraController.CurrentCamera : Camera.main;
-		if (lowerArm == null || hand == null || cam == null) return;
-
-		float u = Mathf.Clamp01(_heftElapsed / ToolHeftDuration);
-		// Quick rise + gentle damped second settle right around vanilla's existing PrecisionIk pose
-		float liftEnv = Mathf.Sin(u * Mathf.PI) * Mathf.Exp(-1.8f * u) * 1.45f;
-		float heftWobble = Mathf.Sin(u * Mathf.PI * 2.5f) * (1f - u);
-
-		_savedLowerArm = lowerArm;
-		_savedHand = hand;
-		_savedLowerLocalRot = lowerArm.localRotation;
-		_savedHandLocalRot = hand.localRotation;
-		_hasSavedArmPose = true;
-
-		Transform camTf = cam.transform;
-		float sideSign = isLeft ? -1f : 1f;
-
-		Quaternion forearmPitch = Quaternion.AngleAxis(-(9.5f * liftEnv + 3.0f * heftWobble), camTf.right);
-		Quaternion forearmInward = Quaternion.AngleAxis(-sideSign * (4.5f * liftEnv), camTf.up);
-		lowerArm.rotation = forearmInward * forearmPitch * lowerArm.rotation;
-
-		Quaternion handNod = Quaternion.AngleAxis(-(6.0f * liftEnv + 4.0f * heftWobble), camTf.right);
-		hand.rotation = handNod * hand.rotation;
+		_foleyPlayer?.PlayHeldItemFoley(human, held, isLeft);
 	}
 
 	/// <summary>
@@ -276,32 +176,44 @@ internal sealed class ActiveHandReminderController : MonoBehaviour {
 	private void ApplySlotShakeLateUpdate() {
 		if (!_slotShakeActive) return;
 
-		if (GameManager.GameState != GameState.Running
-			|| _activeReminderSlot == null
-			|| !InventoryManager.ShowUi
-			|| (DiegeticsConfig.ActiveHandReminder != null && !DiegeticsConfig.ActiveHandReminder.Value)
-			|| (SensoryConfig.EffectiveSensoryVisuals && !SensoryConfig.EffectiveSensoryMotionEffects)) {
+		if (!CanContinueSlotShake() || !AdvanceSlotShakeTimer()) {
 			_slotShakeActive = false;
 			return;
 		}
 
-		if (!WorldManager.IsGamePaused) {
-			if (InventoryManager.ActiveHandSlot != _activeReminderSlot || _activeReminderSlot.Get() == null) {
-				_slotShakeActive = false;
-				return;
-			}
-			_slotShakeElapsed += Time.unscaledDeltaTime;
-			if (_slotShakeElapsed >= SlotShakeDuration) {
-				_slotShakeActive = false;
-				return;
-			}
+		if (!TryResolveActiveSlotTransform(out Transform targetTf)) return;
+
+		ApplySlotShakePose(targetTf);
+	}
+
+	private bool CanContinueSlotShake() {
+		if (GameManager.GameState != GameState.Running || _activeReminderSlot == null || !InventoryManager.ShowUi) {
+			return false;
 		}
+		if (DiegeticsConfig.ActiveHandReminder != null && !DiegeticsConfig.ActiveHandReminder.Value) {
+			return false;
+		}
+		return !SensoryConfig.EffectiveSensoryVisuals || SensoryConfig.EffectiveSensoryMotionEffects;
+	}
 
-		Transform targetTf = _activeReminderSlot.Display?.SlotDisplayButton != null
-			? _activeReminderSlot.Display.SlotDisplayButton.transform
+	private bool AdvanceSlotShakeTimer() {
+		if (WorldManager.IsGamePaused) return true;
+		if (InventoryManager.ActiveHandSlot != _activeReminderSlot || _activeReminderSlot.Get() == null) {
+			return false;
+		}
+		_slotShakeElapsed += Time.unscaledDeltaTime;
+		return _slotShakeElapsed < SlotShakeDuration;
+	}
+
+	private bool TryResolveActiveSlotTransform(out Transform targetTf) {
+		SlotDisplay display = _activeReminderSlot.Display;
+		targetTf = display != null && display.SlotDisplayButton != null
+			? display.SlotDisplayButton.transform
 			: null;
-		if (targetTf == null || !targetTf.gameObject.activeInHierarchy) return;
+		return targetTf != null && targetTf.gameObject.activeInHierarchy;
+	}
 
+	private void ApplySlotShakePose(Transform targetTf) {
 		float u = Mathf.Clamp01(_slotShakeElapsed / SlotShakeDuration);
 		float damp = (1f - u) * (1f - u);
 		float shakeX = Mathf.Sin(u * Mathf.PI * 6f) * 7.5f * damp;
@@ -314,46 +226,5 @@ internal sealed class ActiveHandReminderController : MonoBehaviour {
 
 		targetTf.localPosition = _savedSlotLocalPos + new Vector3(shakeX, 0f, 0f);
 		targetTf.localScale = _savedSlotLocalScale * scaleBoost;
-	}
-
-	/// <summary>
-	/// Plays the held item's own vanilla <c>EquipSoundHash</c> (falling back to <c>SFX_UI_ObjectIntoHand</c>)
-	/// panned to the active hand's ear, muffled appropriately when helmeted or in vacuum.
-	/// </summary>
-	private void PlayHeldItemFoley(Human human, DynamicThing held, bool isLeft) {
-		if (_foleySource == null) return;
-		AudioManager audioMgr = Singleton<AudioManager>.Instance;
-		if (audioMgr == null) return;
-
-		AudioClip clip = TryPickVanillaClip(audioMgr, held.EquipSoundHash)
-			?? TryPickVanillaClip(audioMgr, UIAudioManager.UiObjectIntoHandHash);
-		if (clip == null) return;
-
-		bool inVacuum = human.WorldAtmosphere == null || human.WorldAtmosphere.PressureGassesAndLiquids.ToFloat() < 3f;
-		bool closedHelmet = PlayerStateHelper.GetClosedEvaHelmet(human) != null;
-		bool muffled = inVacuum || closedHelmet;
-
-		AudioMixerGroup targetGroup = muffled && SensoryAudioMixers.Occluded != null
-			? SensoryAudioMixers.Occluded
-			: SensoryAudioMixers.Sfx;
-		if (targetGroup != null) {
-			_foleySource.outputAudioMixerGroup = targetGroup;
-		}
-
-		_foleySource.panStereo = isLeft ? -0.58f : 0.58f;
-		_foleySource.pitch = Random.Range(0.95f, 1.05f);
-		float gain = inVacuum ? 0.36f : 0.52f;
-		_foleySource.PlayOneShot(clip, gain);
-	}
-
-	/// <summary>
-	/// Resolves a random <see cref="AudioClip"/> from vanilla <see cref="AudioManager.GetClipData"/> for <paramref name="hash"/>.
-	/// </summary>
-	private static AudioClip TryPickVanillaClip(AudioManager audioMgr, int hash) {
-		if (hash == 0 || hash == -1) return null;
-		GameAudioClipsData data = audioMgr.GetClipData(hash);
-		List<AudioClip> clips = data?.Clips;
-		if (clips == null || clips.Count == 0) return null;
-		return clips[Random.Range(0, clips.Count)];
 	}
 }

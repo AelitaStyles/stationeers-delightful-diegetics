@@ -19,19 +19,13 @@ namespace DelightfulDiegetics.Boards;
 /// and exterior/interior vent slot role badges.
 /// </summary>
 internal sealed class AdvancedAirlockControlAdapter : AirlockBoardAdapterBase {
-	private const int CommandSetExternalPressure = 18;
-	private const int CommandSetInternalPressure = 19;
-
 	private readonly AdvancedAirlockControl _adv;
-
-	private Button _internalPressureButton;
-	private ScreenInlineInput _internalInlineInput;
-	private Button _externalPressureButton;
-	private ScreenInlineInput _externalInlineInput;
+	private readonly AdvancedAirlockPressureConfig _pressureConfig;
 
 	/// <summary>Creates a UIKit adapter for the given <see cref="AdvancedAirlockControl"/> board.</summary>
 	public AdvancedAirlockControlAdapter(AdvancedAirlockControl board) : base(board) {
 		_adv = board;
+		_pressureConfig = new AdvancedAirlockPressureConfig(board);
 	}
 
 	/// <inheritdoc />
@@ -40,15 +34,11 @@ internal sealed class AdvancedAirlockControlAdapter : AirlockBoardAdapterBase {
 	) {
 		AdvancedAirlockControl source = effective as AdvancedAirlockControl ?? _adv;
 		if (!source.IsOperable) {
-			bool doorsUnlocked = source.ExteriorAirlock != null && source.InteriorAirlock != null
-				&& (!source.ExteriorAirlock.IsLocked || !source.InteriorAirlock.IsLocked)
-				&& source.GasSensors != null && source.GasSensors.Count > 0
-				&& IsVentAlive(source.ExteriorPoweredVent) && IsVentAlive(source.InteriorPoweredVent);
-			return (doorsUnlocked ? "DOORS UNLOCKED" : "NOT SET UP", ScreenVariant.Neutral, false, false, string.Empty);
+			string title = AreDoorsUnlocked(source) ? "DOORS UNLOCKED" : "NOT SET UP";
+			return (title, ScreenVariant.Neutral, false, false, string.Empty);
 		}
 
-		AdvancedAirlockState state = source.AirlockControlState;
-		return state switch {
+		return source.AirlockControlState switch {
 			AdvancedAirlockState.PressurizedInternal => ("CYCLE TO EXTERIOR", ScreenVariant.Neutral, true, false, "INTERIOR"),
 			AdvancedAirlockState.PressurizedExternal => ("CYCLE TO INTERIOR", ScreenVariant.Neutral, true, false, "EXTERIOR"),
 			AdvancedAirlockState.PressurizingInternal => ("CANCEL", ScreenVariant.Warning, true, true, "PRESSURISING TO INTERIOR"),
@@ -81,13 +71,63 @@ internal sealed class AdvancedAirlockControlAdapter : AirlockBoardAdapterBase {
 
 	/// <inheritdoc />
 	public override void BuildConfigExtras(RectTransform extrasContainer) {
+		_pressureConfig.Build(extrasContainer);
+		base.BuildConfigExtras(extrasContainer);
+	}
+
+	/// <inheritdoc />
+	public override void RefreshConfigExtras() {
+		_pressureConfig.Refresh();
+		base.RefreshConfigExtras();
+	}
+
+	/// <inheritdoc />
+	public override void OnDeactivated() => _pressureConfig.BlurInputs();
+
+	/// <inheritdoc />
+	protected override void Dispose(bool disposing) {
+		if (disposing) {
+			OnDeactivated();
+		}
+	}
+
+	private static bool AreDoorsUnlocked(AdvancedAirlockControl source) =>
+		source.ExteriorAirlock != null
+		&& source.InteriorAirlock != null
+		&& (!source.ExteriorAirlock.IsLocked || !source.InteriorAirlock.IsLocked)
+		&& source.GasSensors != null
+		&& source.GasSensors.Count > 0
+		&& IsVentAlive(source.ExteriorPoweredVent)
+		&& IsVentAlive(source.InteriorPoweredVent);
+
+	private static bool IsVentAlive(IPoweredVent vent) => vent is UnityEngine.Object obj && obj != null;
+}
+
+/// <summary>
+/// Inline target-pressure config controls (internal and external kPa) for <see cref="AdvancedAirlockControlAdapter"/>.
+/// </summary>
+internal sealed class AdvancedAirlockPressureConfig {
+	private const int CommandSetExternalPressure = 18;
+	private const int CommandSetInternalPressure = 19;
+
+	private readonly AdvancedAirlockControl _adv;
+	private Button _internalPressureButton;
+	private ScreenInlineInput _internalInlineInput;
+	private Button _externalPressureButton;
+	private ScreenInlineInput _externalInlineInput;
+
+	public AdvancedAirlockPressureConfig(AdvancedAirlockControl board) {
+		_adv = board;
+	}
+
+	public void Build(RectTransform extrasContainer) {
 		AddCompactTag(extrasContainer, "INT kPa");
 		(_internalPressureButton, _) = ScreenInputBuilder.CreatePrompt(
 			extrasContainer,
 			promptTitle: "Internal Target Pressure (kPa)",
 			placeholder: "101",
 			initialValue: FormatRoundedKpa(_adv.PressureInternal.ToFloat()),
-			onSubmitted: OnInternalPressureSubmitted,
+			onSubmitted: value => SubmitTargetPressure(value, CommandSetInternalPressure),
 			height: 32f
 		);
 		_internalInlineInput = _internalPressureButton != null
@@ -100,31 +140,25 @@ internal sealed class AdvancedAirlockControlAdapter : AirlockBoardAdapterBase {
 			promptTitle: "External Target Pressure (kPa)",
 			placeholder: "101",
 			initialValue: FormatRoundedKpa(_adv.PressureExternal.ToFloat()),
-			onSubmitted: OnExternalPressureSubmitted,
+			onSubmitted: value => SubmitTargetPressure(value, CommandSetExternalPressure),
 			height: 32f
 		);
 		_externalInlineInput = _externalPressureButton != null
 			? _externalPressureButton.GetComponent<ScreenInlineInput>()
 			: null;
-
-		base.BuildConfigExtras(extrasContainer);
 	}
 
-	/// <inheritdoc />
-	public override void RefreshConfigExtras() {
+	public void Refresh() {
 		if (_adv == null) {
 			return;
 		}
-
 		AdvancedAirlockControl source = _adv.MasterMotherboard as AdvancedAirlockControl ?? _adv;
 		bool editable = _adv.MasterMotherboard == null;
 		SyncPressurePrompt(_internalPressureButton, _internalInlineInput, source.PressureInternal.ToFloat(), editable);
 		SyncPressurePrompt(_externalPressureButton, _externalInlineInput, source.PressureExternal.ToFloat(), editable);
-		base.RefreshConfigExtras();
 	}
 
-	/// <inheritdoc />
-	public override void OnDeactivated() {
+	public void BlurInputs() {
 		if (_internalInlineInput != null && _internalInlineInput.IsFocused) {
 			_internalInlineInput.Blur(submit: false, silent: true);
 		}
@@ -133,12 +167,6 @@ internal sealed class AdvancedAirlockControlAdapter : AirlockBoardAdapterBase {
 		}
 	}
 
-	/// <inheritdoc />
-	public override void Dispose() {
-		OnDeactivated();
-	}
-
-	/// <summary>Creates a compact fixed-width unit label beside an inline target pressure input.</summary>
 	private static void AddCompactTag(Transform parent, string text) {
 		TextMeshProUGUI label = UiPrimitives.CreateLabel(parent, text, 11f, ScreenTheme.TextMuted, FontStyles.Bold);
 		label.alignment = TextAlignmentOptions.MidlineRight;
@@ -151,7 +179,6 @@ internal sealed class AdvancedAirlockControlAdapter : AirlockBoardAdapterBase {
 		le.preferredHeight = 32f;
 	}
 
-	/// <summary>Synchronises a target-pressure prompt button with the board's current kPa setting.</summary>
 	private static void SyncPressurePrompt(Button button, ScreenInlineInput inlineInput, float kPa, bool editable) {
 		if (button == null) {
 			return;
@@ -167,22 +194,9 @@ internal sealed class AdvancedAirlockControlAdapter : AirlockBoardAdapterBase {
 		button.interactable = editable;
 	}
 
-	/// <summary>Formats a non-negative kPa value as an invariant rounded integer string.</summary>
-	private static string FormatRoundedKpa(float kPa) {
-		return Mathf.RoundToInt(Mathf.Max(0f, kPa)).ToString(CultureInfo.InvariantCulture);
-	}
+	private static string FormatRoundedKpa(float kPa) =>
+		Mathf.RoundToInt(Mathf.Max(0f, kPa)).ToString(CultureInfo.InvariantCulture);
 
-	/// <summary>Submits an edited internal target pressure to the board.</summary>
-	private void OnInternalPressureSubmitted(string value) {
-		SubmitTargetPressure(value, CommandSetInternalPressure);
-	}
-
-	/// <summary>Submits an edited external target pressure to the board.</summary>
-	private void OnExternalPressureSubmitted(string value) {
-		SubmitTargetPressure(value, CommandSetExternalPressure);
-	}
-
-	/// <summary>Parses and sends a target-pressure command to the authoritative airlock board.</summary>
 	private void SubmitTargetPressure(string value, int command) {
 		if (_adv == null || _adv.MasterMotherboard != null) {
 			return;
@@ -193,10 +207,5 @@ internal sealed class AdvancedAirlockControlAdapter : AirlockBoardAdapterBase {
 		}
 		Motherboard.UseComputer(command, _adv.ReferenceId, _adv.ReferenceId, kPa, sendToAll: false);
 		ConsoleBoardHost.NotifyDirty(_adv);
-	}
-
-	/// <summary>Returns <c>true</c> when <paramref name="vent"/> wraps a non-destroyed Unity object.</summary>
-	private static bool IsVentAlive(IPoweredVent vent) {
-		return vent is UnityEngine.Object obj && obj != null;
 	}
 }

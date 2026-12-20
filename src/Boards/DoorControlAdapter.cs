@@ -31,9 +31,23 @@ internal sealed class DoorControlAdapter : LinkedCircuitboardAdapter {
 
 	/// <inheritdoc />
 	protected override string DescribeDeviceSummary() {
+		(int totalDoors, int onlineDoors, int openDoors) = CountDoors();
+		if (totalDoors == 0) {
+			return string.Empty;
+		}
+		if (onlineDoors < totalDoors) {
+			return $"{openDoors} / {onlineDoors} open ({totalDoors - onlineDoors} offline)";
+		}
+		if (onlineDoors == 1) {
+			return openDoors == 1 ? "1 door open" : "1 door closed";
+		}
+		return $"{openDoors} / {onlineDoors} doors open";
+	}
+
+	private (int Total, int Online, int Open) CountDoors() {
 		var devices = EffectiveBoard.LinkedDevices;
 		if (devices == null || devices.Count == 0) {
-			return string.Empty;
+			return (0, 0, 0);
 		}
 
 		int totalDoors = 0;
@@ -44,23 +58,15 @@ internal sealed class DoorControlAdapter : LinkedCircuitboardAdapter {
 				continue;
 			}
 			totalDoors++;
-			if (EffectiveBoard.IsDeviceConnected(door)) {
-				onlineDoors++;
-				if (door.IsOpen) {
-					openDoors++;
-				}
+			if (!EffectiveBoard.IsDeviceConnected(door)) {
+				continue;
+			}
+			onlineDoors++;
+			if (door.IsOpen) {
+				openDoors++;
 			}
 		}
-
-		if (totalDoors == 0) {
-			return string.Empty;
-		}
-		if (onlineDoors < totalDoors) {
-			return $"{openDoors} / {onlineDoors} open ({totalDoors - onlineDoors} offline)";
-		}
-		return onlineDoors == 1
-			? (openDoors == 1 ? "1 door open" : "1 door closed")
-			: $"{openDoors} / {onlineDoors} doors open";
+		return (totalDoors, onlineDoors, openDoors);
 	}
 
 	/// <inheritdoc />

@@ -3,7 +3,7 @@
 
 using System;
 using System.Collections.Generic;
-using System.Globalization;
+using System.Linq;
 using Assets.Scripts.Atmospherics;
 using Assets.Scripts.Objects.Items;
 using Assets.Scripts.UI;
@@ -15,360 +15,161 @@ using UnityEngine.UI;
 
 namespace DelightfulDiegetics.Cartridges;
 
-/// <summary>
-/// UIKit screen adapter for vanilla <see cref="AtmosAnalyser"/> Tablet Cartridges.
-/// Provides a landscape 4-card telemetry strip, Mix/Thermal tabs, C/K and %/kPa toggles,
-/// target HOLD freeze, flammable gas highlighting, and visual composition bars.
-/// </summary>
-internal sealed class AtmosAnalyserAdapter : CartridgeScreenAdapter {
-	/// <summary>UI row widgets for a single gas species composition bar.</summary>
-	private sealed class GasRow {
-		public GameObject Root;
-		public RectTransform FillBar;
-		public Image FillImage;
-		public Image Icon;
-		public TextMeshProUGUI NameLabel;
-		public TextMeshProUGUI MolesLabel;
-		public TextMeshProUGUI ShareLabel;
+/// <summary>Frozen gas species telemetry entry captured for HOLD-safe rendering.</summary>
+internal readonly struct AtmosGasSnapshot {
+	public readonly Sprite Icon;
+	public readonly string Name;
+	public readonly bool Flammable;
+	public readonly string MolesText;
+	public readonly float Ratio;
+	public readonly string PercentText;
+	public readonly float PartialPressureKpa;
+
+	public AtmosGasSnapshot(
+		Sprite icon,
+		string name,
+		bool flammable,
+		string molesText,
+		float ratio,
+		string percentText,
+		float partialPressureKpa
+	) {
+		Icon = icon;
+		Name = name;
+		Flammable = flammable;
+		MolesText = molesText;
+		Ratio = ratio;
+		PercentText = percentText;
+		PartialPressureKpa = partialPressureKpa;
 	}
+}
 
-	/// <summary>Frozen gas species telemetry entry captured for HOLD-safe rendering.</summary>
-	private readonly struct GasSnapshot {
-		public readonly Sprite Icon;
-		public readonly string Name;
-		public readonly bool Flammable;
-		public readonly string MolesText;
-		public readonly float Ratio;
-		public readonly string PercentText;
-		public readonly float PartialPressureKpa;
+/// <summary>Frozen snapshot of Atmos Analyser telemetry so unit/tab toggles work while HOLD is active.</summary>
+internal sealed class AtmosTelemetrySnapshot {
+	public string Title = "ATMOS";
+	public bool HasStress;
+	public float StressPct;
+	public AtmosSeverity StressSeverity;
+	public string Pressure = "-";
+	public float TempKelvin;
+	public string TempFallback = "-";
+	public string Volume = "-";
+	public string Liquid = "-";
+	public bool HasAtmosphere;
+	public bool HasThermal;
+	public string Conv = "-";
+	public string Rad = "-";
+	public string Latent = "-";
+	public readonly List<AtmosGasSnapshot> Gases = new();
+}
 
-		public GasSnapshot(
-			Sprite icon,
-			string name,
-			bool flammable,
-			string molesText,
-			float ratio,
-			string percentText,
-			float partialPressureKpa
-		) {
-			Icon = icon;
-			Name = name;
-			Flammable = flammable;
-			MolesText = molesText;
-			Ratio = ratio;
-			PercentText = percentText;
-			PartialPressureKpa = partialPressureKpa;
-		}
-	}
-
-	private static readonly Color StandardBarColor = new(1f, 1f, 1f, 0.14f);
-	private static readonly Color FlammableBarColor = new(0.95f, 0.68f, 0.16f, 0.24f);
+/// <summary>Samples live telemetry from an <see cref="AtmosAnalyser"/> into an <see cref="AtmosTelemetrySnapshot"/>.</summary>
+internal static class AtmosTelemetrySampler {
 	private static readonly Comparison<GasItem> CompareByMolesDescending =
 		(a, b) => b.MolesValue.CompareTo(a.MolesValue);
 	private static readonly Dictionary<int, string> GasTypeNames = new();
 
-	private readonly AtmosAnalyser _atmos;
-	private readonly List<GasItem> _activeItems = new();
-	private readonly List<GasSnapshot> _snapshotGases = new();
-	private readonly List<GasRow> _rowPool = new();
+	/// <summary>Captures pressure, temperature, thermal transfer, and gas mix into <paramref name="snap"/>.</summary>
+	public static void Capture(AtmosAnalyser atmosCart, List<GasItem> activeScratch, AtmosTelemetrySnapshot snap) {
+		snap.Title = string.IsNullOrWhiteSpace(atmosCart._selectedText) ? "ATMOS" : atmosCart._selectedText;
+		Atmosphere atmos = atmosCart.ScannedAtmosphere;
+		snap.HasAtmosphere = atmos != null;
+		CapturePipeStress(atmosCart, atmos, snap);
 
-	private TextMeshProUGUI _headerTitle;
-	private TextMeshProUGUI _stressBadge;
-	private Button _holdButton;
+		snap.Pressure = CleanOrDash(atmosCart._pressureValueText);
+		snap.TempKelvin = atmos != null ? atmos.Temperature.ToFloat() : 0f;
+		snap.TempFallback = CleanOrDash(atmosCart._temperatureValueText);
+		snap.Volume = CleanOrDash(atmosCart._capacityValueText);
+		snap.Liquid = CleanOrDash(atmosCart._liquidVolumeValueText);
 
-	private Button _mixTab;
-	private Button _thermalTab;
-	private Button _tempUnitButton;
-	private Button _shareUnitButton;
+		snap.HasThermal = atmosCart._showThermalValues;
+		snap.Conv = CleanOrDash(atmosCart._energyConvectedText);
+		snap.Rad = CleanOrDash(atmosCart._energyRadiatedText);
+		snap.Latent = CleanOrDash(atmosCart._latentText);
 
-	private TextMeshProUGUI _pressureValue;
-	private TextMeshProUGUI _tempValue;
-	private TextMeshProUGUI _volumeValue;
-	private TextMeshProUGUI _liquidValue;
-
-	private GameObject _mixContainer;
-	private RectTransform _listContent;
-	private TextMeshProUGUI _emptyLabel;
-
-	private GameObject _thermalContainer;
-	private TextMeshProUGUI _convValue;
-	private TextMeshProUGUI _radValue;
-	private TextMeshProUGUI _latentValue;
-	private TextMeshProUGUI _thermalEmptyLabel;
-
-	private bool _held;
-	private bool _showThermalTab;
-	private bool _useKelvin;
-	private bool _showPartialPressure;
-
-	// Frozen snapshot fields so unit/tab switches still work while HOLD is active.
-	private string _snapTitle = "ATMOS";
-	private bool _snapHasStress;
-	private float _snapStressPct;
-	private AtmosSeverity _snapStressSeverity;
-	private string _snapPressure = "-";
-	private float _snapTempKelvin;
-	private string _snapTempFallback = "-";
-	private string _snapVolume = "-";
-	private string _snapLiquid = "-";
-	private bool _snapHasAtmosphere;
-	private bool _snapHasThermal;
-	private string _snapConv = "-";
-	private string _snapRad = "-";
-	private string _snapLatent = "-";
-
-	/// <summary>Creates a UIKit adapter for <paramref name="cartridge"/>.</summary>
-	public AtmosAnalyserAdapter(AtmosAnalyser cartridge) : base(cartridge) {
-		_atmos = cartridge;
+		CaptureGasMix(atmosCart, atmos, activeScratch, snap);
 	}
 
-	/// <inheritdoc />
-	public override void BuildScreen(RectTransform content) {
-		(_headerTitle, _stressBadge, _holdButton) = CartridgeUiHelpers.CreateHeader(content, "ATMOS", ToggleHold);
-
-		// Mode and unit control strip.
-		GameObject toolbar = ScreenBuilder.CreateRow(content, "AtmosToolbar", height: 22f, spacing: 4f);
-		_mixTab = CartridgeUiHelpers.CreateCompactButton(toolbar.transform, "Mix", () => SetTab(false), width: 64f);
-		_thermalTab = CartridgeUiHelpers.CreateCompactButton(toolbar.transform, "Thermal", () => SetTab(true), width: 76f);
-
-		GameObject flexSpacer = UiPrimitives.CreateChild(toolbar.transform, "Spacer", typeof(RectTransform), typeof(LayoutElement));
-		flexSpacer.GetComponent<LayoutElement>().flexibleWidth = 1f;
-
-		_tempUnitButton = CartridgeUiHelpers.CreateCompactButton(toolbar.transform, "\u00B0C", ToggleTempUnit, width: 42f);
-		_shareUnitButton = CartridgeUiHelpers.CreateCompactButton(toolbar.transform, "%", ToggleShareUnit, width: 44f);
-
-		// Landscape 4-card telemetry strip.
-		GameObject telemetryRow = ScreenBuilder.CreateRow(content, "TelemetryStrip", height: 42f, spacing: 5f);
-		_pressureValue = CartridgeUiHelpers.CreateStatCard(telemetryRow.transform, "Pressure", "-");
-		_tempValue = CartridgeUiHelpers.CreateStatCard(telemetryRow.transform, "Temp", "-");
-		_volumeValue = CartridgeUiHelpers.CreateStatCard(telemetryRow.transform, "Volume", "-");
-		_liquidValue = CartridgeUiHelpers.CreateStatCard(telemetryRow.transform, "Liquid", "-");
-
-		// Mix view: scrollable composition list with step buttons.
-		var (scrollRect, listContent, _, _) = ScreenListBuilder.Create(
-			content, height: -1f, showFrame: true, autoHideStepButtons: true);
-		ScrollView = scrollRect;
-		_listContent = listContent;
-		_mixContainer = scrollRect.transform.parent.gameObject;
-
-		_emptyLabel = ScreenLayoutBuilder.CreateFooterLabel(_listContent, "Vacuum", fontSize: 13f, height: 48f);
-		_emptyLabel.gameObject.SetActive(false);
-
-		// Thermal view: dedicated framed well for energy transfer metrics.
-		_thermalContainer = ScreenLayoutBuilder.CreateWell(
-			content, "ThermalWell", verticalLayout: true, padding: 12, spacing: 8f);
-		VerticalLayoutGroup thermLayout = _thermalContainer.GetComponent<VerticalLayoutGroup>();
-		thermLayout.childAlignment = TextAnchor.MiddleCenter;
-
-		GameObject thermRow = ScreenBuilder.CreateRow(_thermalContainer.transform, "ThermalCards", height: 56f, spacing: 6f);
-		_convValue = CartridgeUiHelpers.CreateStatCard(thermRow.transform, "Convected", "-", height: 56f);
-		_radValue = CartridgeUiHelpers.CreateStatCard(thermRow.transform, "Radiated", "-", height: 56f);
-		_latentValue = CartridgeUiHelpers.CreateStatCard(thermRow.transform, "Latent", "-", height: 56f);
-
-		_thermalEmptyLabel = ScreenLayoutBuilder.CreateFooterLabel(
-			_thermalContainer.transform, "No thermal data", fontSize: 12f, height: 24f);
-		_thermalContainer.SetActive(false);
-
-		UpdateToolbarVisuals();
-	}
-
-	/// <inheritdoc />
-	public override void Refresh() {
-		if (_atmos == null) {
+	private static void CapturePipeStress(AtmosAnalyser atmosCart, Atmosphere atmos, AtmosTelemetrySnapshot snap) {
+		snap.HasStress = false;
+		if (!atmosCart._isGasPipe || atmos == null || atmos.Volume.ToDouble() <= 0.0001) {
 			return;
 		}
-
-		if (!_held) {
-			CaptureSnapshot();
-		}
-		RenderSnapshot();
+		float ratio = (atmos.TotalVolumeLiquids / atmos.Volume).ToFloat();
+		snap.StressSeverity = CartridgeFormatting.ClassifyPipeLiquidStress(ratio, out snap.StressPct);
+		snap.HasStress = snap.StressPct >= 0.5f;
 	}
 
-	/// <summary>Samples the targeted or ambient atmosphere's pressure, temperature, thermal metrics, and gas mix.</summary>
-	private void CaptureSnapshot() {
-		_snapTitle = string.IsNullOrWhiteSpace(_atmos._selectedText) ? "ATMOS" : _atmos._selectedText;
-
-		Atmosphere atmos = _atmos.ScannedAtmosphere;
-		_snapHasAtmosphere = atmos != null;
-		_snapHasStress = false;
-		if (_atmos._isGasPipe && atmos != null && atmos.Volume.ToDouble() > 0.0001) {
-			float ratio = (atmos.TotalVolumeLiquids / atmos.Volume).ToFloat();
-			_snapStressSeverity = CartridgeFormatting.ClassifyPipeLiquidStress(ratio, out _snapStressPct);
-			_snapHasStress = _snapStressPct >= 0.5f;
-		}
-
-		_snapPressure = CleanOrDash(_atmos._pressureValueText);
-		_snapTempKelvin = atmos != null ? atmos.Temperature.ToFloat() : 0f;
-		_snapTempFallback = CleanOrDash(_atmos._temperatureValueText);
-		_snapVolume = CleanOrDash(_atmos._capacityValueText);
-		_snapLiquid = CleanOrDash(_atmos._liquidVolumeValueText);
-
-		_snapHasThermal = _atmos._showThermalValues;
-		_snapConv = CleanOrDash(_atmos._energyConvectedText);
-		_snapRad = CleanOrDash(_atmos._energyRadiatedText);
-		_snapLatent = CleanOrDash(_atmos._latentText);
-
-		_activeItems.Clear();
-		if (_atmos._gasItems != null) {
-			foreach (GasItem item in _atmos._gasItems) {
-				if (item != null && item.IsActive) {
-					_activeItems.Add(item);
-				}
+	private static void CaptureGasMix(
+		AtmosAnalyser atmosCart,
+		Atmosphere atmos,
+		List<GasItem> activeItems,
+		AtmosTelemetrySnapshot snap
+	) {
+		activeItems.Clear();
+		if (atmosCart._gasItems != null) {
+			foreach (GasItem item in atmosCart._gasItems.Where(g => g != null && g.IsActive)) {
+				activeItems.Add(item);
 			}
 		}
-		_activeItems.Sort(CompareByMolesDescending);
+		activeItems.Sort(CompareByMolesDescending);
 
-		float totalMoles = 0f;
-		for (int i = 0; i < _activeItems.Count; i++) {
-			totalMoles += Mathf.Max(0f, _activeItems[i].MolesValue);
-		}
+		float totalMoles = SumActiveMoles(activeItems);
 		float totalPressureKpa = atmos != null ? atmos.PressureGassesAndLiquids.ToFloat() : 0f;
 		bool showVolume = atmos != null && atmos.Mode != AtmosphereHelper.AtmosphereMode.World;
 
-		_snapshotGases.Clear();
-		for (int i = 0; i < _activeItems.Count; i++) {
-			GasItem item = _activeItems[i];
-			int gasKey = ResolveGasTypeKey(item);
-			string label = ResolveGasLabel(gasKey);
-			bool flammable = CartridgeFormatting.IsFlammableGasType((uint)gasKey);
-			Sprite sprite = item.GasSymbol != null ? item.GasSymbol.sprite : null;
-			float ratio = totalMoles > 0.0001f ? Mathf.Clamp01(item.MolesValue / totalMoles) : 0f;
-			string moles = item.Moles ?? string.Empty;
-			string molesText = (showVolume && item.VolumeValue > 0f && !string.IsNullOrEmpty(item.Volume))
-				? $"{moles} ({item.Volume})"
-				: moles;
-
-			_snapshotGases.Add(new GasSnapshot(
-				sprite,
-				label,
-				flammable,
-				molesText,
-				ratio,
-				item.Percent ?? string.Empty,
-				totalPressureKpa * ratio
-			));
+		snap.Gases.Clear();
+		for (int i = 0; i < activeItems.Count; i++) {
+			snap.Gases.Add(BuildGasSnapshot(atmosCart, activeItems[i], totalMoles, totalPressureKpa, showVolume));
 		}
 	}
 
-	/// <summary>Applies the cached atmosphere snapshot to the Gas Mix or Thermal tab.</summary>
-	private void RenderSnapshot() {
-		_headerTitle.text = _snapTitle;
-		_stressBadge.gameObject.SetActive(_snapHasStress);
-		if (_snapHasStress) {
-			_stressBadge.text = $"STRESS {Mathf.RoundToInt(_snapStressPct)}%";
-			_stressBadge.color = _snapStressSeverity switch {
-				AtmosSeverity.Critical => ScreenTheme.VariantDanger,
-				AtmosSeverity.Caution => ScreenTheme.VariantWarning,
-				_ => ScreenTheme.TextMuted
-			};
+	private static float SumActiveMoles(List<GasItem> activeItems) {
+		float total = 0f;
+		for (int i = 0; i < activeItems.Count; i++) {
+			total += Mathf.Max(0f, activeItems[i].MolesValue);
 		}
-
-		_pressureValue.text = _snapPressure;
-		_tempValue.text = _snapTempKelvin > 0.01f
-			? CartridgeFormatting.FormatTemperature(_snapTempKelvin, _useKelvin)
-			: _snapTempFallback;
-		_volumeValue.text = _snapVolume;
-		_liquidValue.text = _snapLiquid;
-
-		if (_showThermalTab) {
-			_convValue.text = _snapHasThermal ? _snapConv : "-";
-			_radValue.text = _snapHasThermal ? _snapRad : "-";
-			_latentValue.text = _snapHasThermal ? _snapLatent : "-";
-			_thermalEmptyLabel.gameObject.SetActive(!_snapHasThermal);
-			return;
-		}
-
-		bool isEmpty = _snapshotGases.Count == 0;
-		_emptyLabel.gameObject.SetActive(isEmpty);
-		if (isEmpty) {
-			_emptyLabel.text = _snapHasAtmosphere ? "Vacuum" : "No atmosphere";
-		}
-
-		while (_rowPool.Count < _snapshotGases.Count) {
-			_rowPool.Add(CreateGasRow());
-		}
-
-		for (int i = 0; i < _rowPool.Count; i++) {
-			GasRow row = _rowPool[i];
-			if (i >= _snapshotGases.Count) {
-				row.Root.SetActive(false);
-				continue;
-			}
-
-			GasSnapshot gas = _snapshotGases[i];
-			row.Root.SetActive(true);
-			row.FillBar.anchorMax = new Vector2(Mathf.Clamp01(gas.Ratio), 1f);
-			row.FillImage.color = gas.Flammable ? FlammableBarColor : StandardBarColor;
-
-			row.Icon.sprite = gas.Icon;
-			row.Icon.enabled = gas.Icon != null;
-
-			Color textColor = gas.Flammable ? ScreenTheme.VariantWarning : ScreenTheme.TextPrimary;
-			row.NameLabel.text = gas.Name;
-			row.NameLabel.color = textColor;
-			row.MolesLabel.text = gas.MolesText;
-			row.ShareLabel.text = _showPartialPressure
-				? CartridgeFormatting.FormatPartialPressureKpa(gas.PartialPressureKpa)
-				: gas.PercentText;
-			row.ShareLabel.color = textColor;
-		}
+		return total;
 	}
 
-	/// <summary>Toggles reading freeze so the player can inspect an atmospheric sample after looking away.</summary>
-	private void ToggleHold() {
-		_held = !_held;
-		CartridgeUiHelpers.SetHoldState(_holdButton, _held);
-		if (!_held) {
-			CaptureSnapshot();
-			RenderSnapshot();
+	private static AtmosGasSnapshot BuildGasSnapshot(
+		AtmosAnalyser atmosCart,
+		GasItem item,
+		float totalMoles,
+		float totalPressureKpa,
+		bool showVolume
+	) {
+		int gasKey = ResolveGasTypeKey(atmosCart, item);
+		string label = ResolveGasLabel(gasKey);
+		bool flammable = CartridgeFormatting.IsFlammableGasType((uint)gasKey);
+		Sprite sprite = item.GasSymbol != null ? item.GasSymbol.sprite : null;
+		float ratio = totalMoles > 0.0001f ? Mathf.Clamp01(item.MolesValue / totalMoles) : 0f;
+		string moles = item.Moles ?? string.Empty;
+		string molesText = showVolume && item.VolumeValue > 0f && !string.IsNullOrEmpty(item.Volume)
+			? $"{moles} ({item.Volume})"
+			: moles;
+
+		return new AtmosGasSnapshot(
+			sprite,
+			label,
+			flammable,
+			molesText,
+			ratio,
+			item.Percent ?? string.Empty,
+			totalPressureKpa * ratio
+		);
+	}
+
+	private static int ResolveGasTypeKey(AtmosAnalyser atmosCart, GasItem item) {
+		if (atmosCart._moleDisplay == null) {
+			return 0;
 		}
+		return atmosCart._moleDisplay
+			.Where(kvp => ReferenceEquals(kvp.Value, item))
+			.Select(kvp => kvp.Key)
+			.FirstOrDefault();
 	}
 
-	/// <summary>Switches between the Gas Mix and Thermal tabs.</summary>
-	private void SetTab(bool thermal) {
-		_showThermalTab = thermal;
-		_mixContainer.SetActive(!thermal);
-		_thermalContainer.SetActive(thermal);
-		UpdateToolbarVisuals();
-		RenderSnapshot();
-	}
-
-	/// <summary>Toggles temperature readout between Celsius and Kelvin.</summary>
-	private void ToggleTempUnit() {
-		_useKelvin = !_useKelvin;
-		UpdateToolbarVisuals();
-		RenderSnapshot();
-	}
-
-	/// <summary>Toggles gas species share readout between percentage and raw moles.</summary>
-	private void ToggleShareUnit() {
-		_showPartialPressure = !_showPartialPressure;
-		UpdateToolbarVisuals();
-		RenderSnapshot();
-	}
-
-	/// <summary>Synchronises toolbar button labels and active highlights with current display toggles.</summary>
-	private void UpdateToolbarVisuals() {
-		CartridgeUiHelpers.SetSegmentedActive(_mixTab, !_showThermalTab);
-		CartridgeUiHelpers.SetSegmentedActive(_thermalTab, _showThermalTab);
-		ScreenButtonBuilder.SetLabel(_tempUnitButton, _useKelvin ? "K" : "\u00B0C");
-		ScreenButtonBuilder.SetLabel(_shareUnitButton, _showPartialPressure ? "kPa" : "%");
-		_shareUnitButton.gameObject.SetActive(!_showThermalTab);
-	}
-
-	/// <summary>Resolves a stable integer key for a vanilla <see cref="GasItem"/> entry.</summary>
-	private int ResolveGasTypeKey(GasItem item) {
-		if (_atmos._moleDisplay != null) {
-			foreach (var kvp in _atmos._moleDisplay) {
-				if (ReferenceEquals(kvp.Value, item)) {
-					return kvp.Key;
-				}
-			}
-		}
-		return 0;
-	}
-
-	/// <summary>Returns the short chemical formula or name for <paramref name="gasKey"/>.</summary>
 	private static string ResolveGasLabel(int gasKey) {
 		if (gasKey == 0) {
 			return "Gas";
@@ -380,16 +181,114 @@ internal sealed class AtmosAnalyserAdapter : CartridgeScreenAdapter {
 		return name;
 	}
 
-	/// <summary>Creates a pooled gas-species row with icon, name, bar, and value label.</summary>
-	private GasRow CreateGasRow() {
+	private static string CleanOrDash(string value) {
+		return string.IsNullOrWhiteSpace(value) || string.Equals(value, "N/A", StringComparison.OrdinalIgnoreCase)
+			? "-"
+			: value;
+	}
+}
+
+/// <summary>
+/// UIKit screen adapter for vanilla <see cref="AtmosAnalyser"/> Tablet Cartridges.
+/// Provides a landscape 4-card telemetry strip, Mix/Thermal tabs, C/K and %/kPa toggles,
+/// target HOLD freeze, flammable gas highlighting, and visual composition bars.
+/// </summary>
+internal sealed class AtmosAnalyserAdapter : CartridgeScreenAdapter {
+	private readonly AtmosAnalyser _atmos;
+	private readonly List<GasItem> _activeItems = new();
+	private readonly AtmosTelemetrySnapshot _snap = new();
+
+	private AtmosAnalyserView _view;
+	private bool _held;
+	private bool _showThermalTab;
+	private bool _useKelvin;
+	private bool _showPartialPressure;
+
+	/// <summary>Creates a UIKit adapter for <paramref name="cartridge"/>.</summary>
+	public AtmosAnalyserAdapter(AtmosAnalyser cartridge) : base(cartridge) {
+		_atmos = cartridge;
+	}
+
+	/// <inheritdoc />
+	public override void BuildScreen(RectTransform content) {
+		_view = new AtmosAnalyserView(
+			content,
+			onToggleHold: ToggleHold,
+			onSetTab: SetTab,
+			onToggleTempUnit: ToggleTempUnit,
+			onToggleShareUnit: ToggleShareUnit
+		);
+		ScrollView = _view.ScrollRect;
+		_view.UpdateToolbarVisuals(_showThermalTab, _useKelvin, _showPartialPressure);
+	}
+
+	/// <inheritdoc />
+	public override void Refresh() {
+		if (_atmos == null || _view == null) {
+			return;
+		}
+
+		if (!_held) {
+			AtmosTelemetrySampler.Capture(_atmos, _activeItems, _snap);
+		}
+		RenderSnapshot();
+	}
+
+	private void RenderSnapshot() {
+		_view.Render(_snap, _showThermalTab, _useKelvin, _showPartialPressure);
+	}
+
+	private void ToggleHold() {
+		_held = !_held;
+		_view.SetHoldState(_held);
+		if (!_held) {
+			AtmosTelemetrySampler.Capture(_atmos, _activeItems, _snap);
+			RenderSnapshot();
+		}
+	}
+
+	private void SetTab(bool thermal) {
+		_showThermalTab = thermal;
+		_view.SetTab(thermal);
+		_view.UpdateToolbarVisuals(_showThermalTab, _useKelvin, _showPartialPressure);
+		RenderSnapshot();
+	}
+
+	private void ToggleTempUnit() {
+		_useKelvin = !_useKelvin;
+		_view.UpdateToolbarVisuals(_showThermalTab, _useKelvin, _showPartialPressure);
+		RenderSnapshot();
+	}
+
+	private void ToggleShareUnit() {
+		_showPartialPressure = !_showPartialPressure;
+		_view.UpdateToolbarVisuals(_showThermalTab, _useKelvin, _showPartialPressure);
+		RenderSnapshot();
+	}
+}
+
+/// <summary>Pooled UI row widgets for a single gas species composition bar.</summary>
+internal sealed class AtmosGasRow {
+	private static readonly Color StandardBarColor = new(1f, 1f, 1f, 0.14f);
+	private static readonly Color FlammableBarColor = new(0.95f, 0.68f, 0.16f, 0.24f);
+
+	public GameObject Root;
+	public RectTransform FillBar;
+	public Image FillImage;
+	public Image Icon;
+	public TextMeshProUGUI NameLabel;
+	public TextMeshProUGUI MolesLabel;
+	public TextMeshProUGUI ShareLabel;
+
+	/// <summary>Creates a pooled gas-species row under <paramref name="parent"/>.</summary>
+	public static AtmosGasRow Create(Transform parent) {
 		GameObject rowGo = UiPrimitives.CreateChild(
-			_listContent, "GasRow", typeof(RectTransform), typeof(Image), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+			parent, "GasRow", typeof(RectTransform), typeof(Image), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
 		UiPrimitives.ConfigureSlicedImage(rowGo.GetComponent<Image>(), ScreenAssets.FlatFill, ScreenTheme.RowFill, raycastTarget: false);
 		UiPrimitives.ConfigureHorizontalLayout(
 			rowGo.GetComponent<HorizontalLayoutGroup>(), spacing: 6f, padding: new RectOffset(6, 8, 2, 2), expandWidth: false, expandHeight: false, alignment: TextAnchor.MiddleLeft);
 		UiPrimitives.SetFixedHeight(rowGo.GetComponent<LayoutElement>(), 26f, flexibleWidth: 1f);
 
-		// Proportional fill bar anchored behind row content.
 		GameObject fillGo = UiPrimitives.CreateChild(rowGo.transform, "ShareBar", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
 		fillGo.GetComponent<LayoutElement>().ignoreLayout = true;
 		RectTransform fillRt = fillGo.GetComponent<RectTransform>();
@@ -428,7 +327,7 @@ internal sealed class AtmosAnalyserAdapter : CartridgeScreenAdapter {
 		shareLe.preferredWidth = 54f;
 		shareLe.preferredHeight = 22f;
 
-		return new GasRow {
+		return new AtmosGasRow {
 			Root = rowGo,
 			FillBar = fillRt,
 			FillImage = fillImg,
@@ -439,10 +338,193 @@ internal sealed class AtmosAnalyserAdapter : CartridgeScreenAdapter {
 		};
 	}
 
-	/// <summary>Returns <paramref name="value"/> trimmed, or a dash placeholder when empty.</summary>
-	private static string CleanOrDash(string value) {
-		return string.IsNullOrWhiteSpace(value) || string.Equals(value, "N/A", StringComparison.OrdinalIgnoreCase)
-			? "-"
-			: value;
+	/// <summary>Binds this row to <paramref name="gas"/>.</summary>
+	public void Bind(AtmosGasSnapshot gas, bool showPartialPressure) {
+		Root.SetActive(true);
+		FillBar.anchorMax = new Vector2(Mathf.Clamp01(gas.Ratio), 1f);
+		FillImage.color = gas.Flammable ? FlammableBarColor : StandardBarColor;
+
+		Icon.sprite = gas.Icon;
+		Icon.enabled = gas.Icon != null;
+
+		Color textColor = gas.Flammable ? ScreenTheme.VariantWarning : ScreenTheme.TextPrimary;
+		NameLabel.text = gas.Name;
+		NameLabel.color = textColor;
+		MolesLabel.text = gas.MolesText;
+		ShareLabel.text = showPartialPressure
+			? CartridgeFormatting.FormatPartialPressureKpa(gas.PartialPressureKpa)
+			: gas.PercentText;
+		ShareLabel.color = textColor;
+	}
+}
+
+/// <summary>Builds static layout panels for <see cref="AtmosAnalyserView"/>.</summary>
+internal static class AtmosAnalyserLayout {
+	/// <summary>Creates the mode and unit toggle toolbar row.</summary>
+	public static (Button MixTab, Button ThermalTab, Button TempUnit, Button ShareUnit) BuildToolbar(
+		RectTransform content,
+		Action<bool> onSetTab,
+		Action onToggleTempUnit,
+		Action onToggleShareUnit
+	) {
+		GameObject toolbar = ScreenBuilder.CreateRow(content, "AtmosToolbar", height: 22f, spacing: 4f);
+		Button mixTab = CartridgeUiHelpers.CreateCompactButton(toolbar.transform, "Mix", () => onSetTab(false), width: 64f);
+		Button thermalTab = CartridgeUiHelpers.CreateCompactButton(toolbar.transform, "Thermal", () => onSetTab(true), width: 76f);
+		GameObject flexSpacer = UiPrimitives.CreateChild(toolbar.transform, "Spacer", typeof(RectTransform), typeof(LayoutElement));
+		flexSpacer.GetComponent<LayoutElement>().flexibleWidth = 1f;
+		Button tempUnit = CartridgeUiHelpers.CreateCompactButton(toolbar.transform, "\u00B0C", onToggleTempUnit, width: 42f);
+		Button shareUnit = CartridgeUiHelpers.CreateCompactButton(toolbar.transform, "%", onToggleShareUnit, width: 44f);
+		return (mixTab, thermalTab, tempUnit, shareUnit);
+	}
+
+	/// <summary>Creates the dedicated Thermal energy-transfer panel.</summary>
+	public static (GameObject Container, TextMeshProUGUI Conv, TextMeshProUGUI Rad, TextMeshProUGUI Latent, TextMeshProUGUI Empty) BuildThermalPanel(
+		Transform parent
+	) {
+		GameObject container = ScreenLayoutBuilder.CreateWell(
+			parent, "ThermalWell", verticalLayout: true, padding: 12, spacing: 8f);
+		container.GetComponent<VerticalLayoutGroup>().childAlignment = TextAnchor.MiddleCenter;
+
+		GameObject thermRow = ScreenBuilder.CreateRow(container.transform, "ThermalCards", height: 56f, spacing: 6f);
+		TextMeshProUGUI conv = CartridgeUiHelpers.CreateStatCard(thermRow.transform, "Convected", "-", height: 56f);
+		TextMeshProUGUI rad = CartridgeUiHelpers.CreateStatCard(thermRow.transform, "Radiated", "-", height: 56f);
+		TextMeshProUGUI latent = CartridgeUiHelpers.CreateStatCard(thermRow.transform, "Latent", "-", height: 56f);
+
+		TextMeshProUGUI empty = ScreenLayoutBuilder.CreateFooterLabel(
+			container.transform, "No thermal data", fontSize: 12f, height: 24f);
+		container.SetActive(false);
+		return (container, conv, rad, latent, empty);
+	}
+}
+
+/// <summary>UIKit view hierarchy for <see cref="AtmosAnalyserAdapter"/>.</summary>
+internal sealed class AtmosAnalyserView {
+	private readonly List<AtmosGasRow> _rowPool = new();
+	private readonly TextMeshProUGUI _headerTitle;
+	private readonly TextMeshProUGUI _stressBadge;
+	private readonly Button _holdButton;
+	private readonly Button _mixTab;
+	private readonly Button _thermalTab;
+	private readonly Button _tempUnitButton;
+	private readonly Button _shareUnitButton;
+	private readonly TextMeshProUGUI _pressureValue;
+	private readonly TextMeshProUGUI _tempValue;
+	private readonly TextMeshProUGUI _volumeValue;
+	private readonly TextMeshProUGUI _liquidValue;
+	private readonly GameObject _mixContainer;
+	private readonly RectTransform _listContent;
+	private readonly TextMeshProUGUI _emptyLabel;
+	private readonly GameObject _thermalContainer;
+	private readonly TextMeshProUGUI _convValue;
+	private readonly TextMeshProUGUI _radValue;
+	private readonly TextMeshProUGUI _latentValue;
+	private readonly TextMeshProUGUI _thermalEmptyLabel;
+
+	/// <summary>Scroll view for the gas composition list.</summary>
+	public ScrollRect ScrollRect { get; }
+
+	/// <summary>Builds the Atmos Analyser screen inside <paramref name="content"/>.</summary>
+	public AtmosAnalyserView(
+		RectTransform content,
+		Action onToggleHold,
+		Action<bool> onSetTab,
+		Action onToggleTempUnit,
+		Action onToggleShareUnit
+	) {
+		(_headerTitle, _stressBadge, _holdButton) = CartridgeUiHelpers.CreateHeader(content, "ATMOS", onToggleHold);
+		(_mixTab, _thermalTab, _tempUnitButton, _shareUnitButton) =
+			AtmosAnalyserLayout.BuildToolbar(content, onSetTab, onToggleTempUnit, onToggleShareUnit);
+
+		GameObject telemetryRow = ScreenBuilder.CreateRow(content, "TelemetryStrip", height: 42f, spacing: 5f);
+		_pressureValue = CartridgeUiHelpers.CreateStatCard(telemetryRow.transform, "Pressure", "-");
+		_tempValue = CartridgeUiHelpers.CreateStatCard(telemetryRow.transform, "Temp", "-");
+		_volumeValue = CartridgeUiHelpers.CreateStatCard(telemetryRow.transform, "Volume", "-");
+		_liquidValue = CartridgeUiHelpers.CreateStatCard(telemetryRow.transform, "Liquid", "-");
+
+		var (scrollRect, listContent, _, _) = ScreenListBuilder.Create(
+			content, height: -1f, showFrame: true, autoHideStepButtons: true);
+		ScrollRect = scrollRect;
+		_listContent = listContent;
+		_mixContainer = scrollRect.transform.parent.gameObject;
+		_emptyLabel = ScreenLayoutBuilder.CreateFooterLabel(_listContent, "Vacuum", fontSize: 13f, height: 48f);
+		_emptyLabel.gameObject.SetActive(false);
+
+		(_thermalContainer, _convValue, _radValue, _latentValue, _thermalEmptyLabel) =
+			AtmosAnalyserLayout.BuildThermalPanel(content);
+	}
+
+	/// <summary>Updates the HOLD/LIVE button visual state.</summary>
+	public void SetHoldState(bool held) => CartridgeUiHelpers.SetHoldState(_holdButton, held);
+
+	/// <summary>Switches between the Gas Mix and Thermal tab containers.</summary>
+	public void SetTab(bool thermal) {
+		_mixContainer.SetActive(!thermal);
+		_thermalContainer.SetActive(thermal);
+	}
+
+	/// <summary>Synchronises toolbar button labels and active highlights with current display toggles.</summary>
+	public void UpdateToolbarVisuals(bool showThermalTab, bool useKelvin, bool showPartialPressure) {
+		CartridgeUiHelpers.SetSegmentedActive(_mixTab, !showThermalTab);
+		CartridgeUiHelpers.SetSegmentedActive(_thermalTab, showThermalTab);
+		ScreenButtonBuilder.SetLabel(_tempUnitButton, useKelvin ? "K" : "\u00B0C");
+		ScreenButtonBuilder.SetLabel(_shareUnitButton, showPartialPressure ? "kPa" : "%");
+		_shareUnitButton.gameObject.SetActive(!showThermalTab);
+	}
+
+	/// <summary>Applies <paramref name="snap"/> to the header, cards, and active tab.</summary>
+	public void Render(AtmosTelemetrySnapshot snap, bool showThermalTab, bool useKelvin, bool showPartialPressure) {
+		RenderHeaderAndCards(snap, useKelvin);
+		if (showThermalTab) {
+			RenderThermalTab(snap);
+		} else {
+			RenderMixTab(snap, showPartialPressure);
+		}
+	}
+
+	private void RenderHeaderAndCards(AtmosTelemetrySnapshot snap, bool useKelvin) {
+		_headerTitle.text = snap.Title;
+		_stressBadge.gameObject.SetActive(snap.HasStress);
+		if (snap.HasStress) {
+			_stressBadge.text = $"STRESS {Mathf.RoundToInt(snap.StressPct)}%";
+			_stressBadge.color = snap.StressSeverity switch {
+				AtmosSeverity.Critical => ScreenTheme.VariantDanger,
+				AtmosSeverity.Caution => ScreenTheme.VariantWarning,
+				_ => ScreenTheme.TextMuted
+			};
+		}
+
+		_pressureValue.text = snap.Pressure;
+		_tempValue.text = snap.TempKelvin > 0.01f
+			? CartridgeFormatting.FormatTemperature(snap.TempKelvin, useKelvin)
+			: snap.TempFallback;
+		_volumeValue.text = snap.Volume;
+		_liquidValue.text = snap.Liquid;
+	}
+
+	private void RenderThermalTab(AtmosTelemetrySnapshot snap) {
+		_convValue.text = snap.HasThermal ? snap.Conv : "-";
+		_radValue.text = snap.HasThermal ? snap.Rad : "-";
+		_latentValue.text = snap.HasThermal ? snap.Latent : "-";
+		_thermalEmptyLabel.gameObject.SetActive(!snap.HasThermal);
+	}
+
+	private void RenderMixTab(AtmosTelemetrySnapshot snap, bool showPartialPressure) {
+		bool isEmpty = snap.Gases.Count == 0;
+		_emptyLabel.gameObject.SetActive(isEmpty);
+		if (isEmpty) {
+			_emptyLabel.text = snap.HasAtmosphere ? "Vacuum" : "No atmosphere";
+		}
+
+		while (_rowPool.Count < snap.Gases.Count) {
+			_rowPool.Add(AtmosGasRow.Create(_listContent));
+		}
+
+		for (int i = 0; i < _rowPool.Count; i++) {
+			if (i >= snap.Gases.Count) {
+				_rowPool[i].Root.SetActive(false);
+			} else {
+				_rowPool[i].Bind(snap.Gases[i], showPartialPressure);
+			}
+		}
 	}
 }

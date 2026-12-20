@@ -20,26 +20,11 @@ namespace DelightfulDiegetics.Cartridges;
 /// and structured deep-minable deposit rows underneath.
 /// </summary>
 internal sealed class DeepMinerCartridgeAdapter : CartridgeScreenAdapter {
-	/// <summary>UI row widgets for a single deep-minable ore deposit entry.</summary>
-	private sealed class OreRow {
-		public GameObject Root;
-		public Image Icon;
-		public TextMeshProUGUI NameLabel;
-		public TextMeshProUGUI YieldLabel;
-	}
-
 	private readonly DeepMinerCartridge _deepMiner;
 	private readonly StringBuilder _minablesBuilder = new();
 	private readonly List<(string Name, string Value)> _parsedLines = new();
-	private readonly List<OreRow> _rowPool = new();
 
-	private TextMeshProUGUI _regionBadge;
-	private TextMeshProUGUI _xValue;
-	private TextMeshProUGUI _yValue;
-	private TextMeshProUGUI _zValue;
-
-	private RectTransform _listContent;
-	private TextMeshProUGUI _emptyLabel;
+	private DeepMinerView _view;
 	private Vector3Int _lastCoords = new(int.MinValue, int.MinValue, int.MinValue);
 
 	/// <summary>Creates a UIKit adapter for <paramref name="cartridge"/>.</summary>
@@ -52,22 +37,13 @@ internal sealed class DeepMinerCartridgeAdapter : CartridgeScreenAdapter {
 
 	/// <inheritdoc />
 	public override void BuildScreen(RectTransform content) {
-		(_, _regionBadge, _) = CartridgeUiHelpers.CreateHeader(content, "DEEP MINER");
-		(_xValue, _yValue, _zValue) = CartridgeUiHelpers.CreateHeroCoordsWell(content);
-
-		// Full-width structured deep-minable deposit list below.
-		var (scrollRect, listContent, _, _) = ScreenListBuilder.Create(
-			content, height: -1f, showFrame: true, autoHideStepButtons: true);
-		ScrollView = scrollRect;
-		_listContent = listContent;
-
-		_emptyLabel = ScreenLayoutBuilder.CreateFooterLabel(_listContent, "No deep minables", fontSize: 12.5f, height: 96f);
-		_emptyLabel.gameObject.SetActive(false);
+		_view = new DeepMinerView(content);
+		ScrollView = _view.ScrollRect;
 	}
 
 	/// <inheritdoc />
 	public override void Refresh() {
-		if (_deepMiner == null) {
+		if (_deepMiner == null || _view == null) {
 			return;
 		}
 
@@ -77,61 +53,41 @@ internal sealed class DeepMinerCartridgeAdapter : CartridgeScreenAdapter {
 		}
 		_lastCoords = pos;
 
-		_xValue.text = pos.x.ToString();
-		_yValue.text = pos.y.ToString();
-		_zValue.text = pos.z.ToString();
-
 		string regionName = CartridgeUiHelpers.ResolveRegionName(pos);
-		_minablesBuilder.Clear();
-		WorldSetting currentWorld = WorldSetting.Current;
-		if (currentWorld?.Data != null) {
-			List<DeepMinablesGenerationData> minables = currentWorld.Data.DeepMinablesData;
-			if (minables != null) {
-				for (int i = 0; i < minables.Count; i++) {
-					DeepMinablesGenerationData entry = minables[i];
-					if (entry != null && entry.Evaluate(_deepMiner)) {
-						entry.ReagentAction?.ToolTip(_minablesBuilder, 0);
-						break;
-					}
-				}
-			}
-		}
-
-		bool showRegion = !string.IsNullOrEmpty(regionName) && !string.Equals(regionName, "None", StringComparison.OrdinalIgnoreCase);
-		_regionBadge.gameObject.SetActive(showRegion);
-		if (showRegion) {
-			_regionBadge.text = regionName;
-		}
-
+		EvaluateMinablesTooltip(_deepMiner, _minablesBuilder);
 		CartridgeFormatting.ParseDeepMinerLines(_minablesBuilder.ToString(), _parsedLines);
-		bool isEmpty = _parsedLines.Count == 0;
-		_emptyLabel.gameObject.SetActive(isEmpty);
 
-		while (_rowPool.Count < _parsedLines.Count) {
-			_rowPool.Add(CreateOreRow());
-		}
-
-		for (int i = 0; i < _rowPool.Count; i++) {
-			OreRow row = _rowPool[i];
-			if (i >= _parsedLines.Count) {
-				row.Root.SetActive(false);
-				continue;
-			}
-			var (name, val) = _parsedLines[i];
-			row.Root.SetActive(true);
-			Sprite iconSprite = OreElementIcons.GetSpriteByName(name);
-			row.Icon.sprite = iconSprite;
-			row.Icon.gameObject.SetActive(iconSprite != null);
-			row.NameLabel.text = name;
-			row.YieldLabel.text = val;
-			row.YieldLabel.gameObject.SetActive(!string.IsNullOrEmpty(val));
-		}
+		_view.Render(pos, regionName, _parsedLines);
 	}
 
-	/// <summary>Creates a pooled deep-miner ore yield row widget.</summary>
-	private OreRow CreateOreRow() {
+	private static void EvaluateMinablesTooltip(DeepMinerCartridge deepMiner, StringBuilder builder) {
+		builder.Clear();
+		List<DeepMinablesGenerationData> minables = WorldSetting.Current?.Data?.DeepMinablesData;
+		if (minables == null) {
+			return;
+		}
+
+		for (int i = 0; i < minables.Count; i++) {
+			DeepMinablesGenerationData entry = minables[i];
+			if (entry != null && entry.Evaluate(deepMiner)) {
+				entry.ReagentAction?.ToolTip(builder, 0);
+				return;
+			}
+		}
+	}
+}
+
+/// <summary>Pooled UI row widgets for a single deep-minable ore deposit entry.</summary>
+internal sealed class DeepMinerOreRow {
+	public GameObject Root;
+	public Image Icon;
+	public TextMeshProUGUI NameLabel;
+	public TextMeshProUGUI YieldLabel;
+
+	/// <summary>Creates a new deep-miner ore row under <paramref name="parent"/>.</summary>
+	public static DeepMinerOreRow Create(Transform parent) {
 		GameObject rowGo = UiPrimitives.CreateChild(
-			_listContent, "DeepOreRow", typeof(RectTransform), typeof(Image), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+			parent, "DeepOreRow", typeof(RectTransform), typeof(Image), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
 		UiPrimitives.ConfigureSlicedImage(rowGo.GetComponent<Image>(), ScreenAssets.FlatFill, ScreenTheme.RowFill, raycastTarget: false);
 		UiPrimitives.ConfigureHorizontalLayout(
 			rowGo.GetComponent<HorizontalLayoutGroup>(), spacing: 6f, padding: new RectOffset(10, 10, 2, 2), expandWidth: false, expandHeight: false, alignment: TextAnchor.MiddleLeft);
@@ -158,11 +114,76 @@ internal sealed class DeepMinerCartridgeAdapter : CartridgeScreenAdapter {
 		yieldLbl.raycastTarget = false;
 		yieldLbl.gameObject.AddComponent<LayoutElement>().preferredHeight = 20f;
 
-		return new OreRow {
+		return new DeepMinerOreRow {
 			Root = rowGo,
 			Icon = icon,
 			NameLabel = nameLbl,
 			YieldLabel = yieldLbl
 		};
+	}
+
+	/// <summary>Populates this row with an ore name and formatted yield.</summary>
+	public void Bind(string name, string yieldText) {
+		Root.SetActive(true);
+		Sprite iconSprite = OreElementIcons.GetSpriteByName(name);
+		Icon.sprite = iconSprite;
+		Icon.gameObject.SetActive(iconSprite != null);
+		NameLabel.text = name;
+		YieldLabel.text = yieldText;
+		YieldLabel.gameObject.SetActive(!string.IsNullOrEmpty(yieldText));
+	}
+}
+
+/// <summary>UIKit view hierarchy for <see cref="DeepMinerCartridgeAdapter"/>.</summary>
+internal sealed class DeepMinerView {
+	private readonly List<DeepMinerOreRow> _rowPool = new();
+	private readonly TextMeshProUGUI _regionBadge;
+	private readonly TextMeshProUGUI _xValue;
+	private readonly TextMeshProUGUI _yValue;
+	private readonly TextMeshProUGUI _zValue;
+	private readonly RectTransform _listContent;
+	private readonly TextMeshProUGUI _emptyLabel;
+
+	/// <summary>Scroll view for the deep-minable deposit list.</summary>
+	public ScrollRect ScrollRect { get; }
+
+	/// <summary>Builds the Deep Miner screen inside <paramref name="content"/>.</summary>
+	public DeepMinerView(RectTransform content) {
+		(_, _regionBadge, _) = CartridgeUiHelpers.CreateHeader(content, "DEEP MINER");
+		(_xValue, _yValue, _zValue) = CartridgeUiHelpers.CreateHeroCoordsWell(content);
+
+		var (scrollRect, listContent, _, _) = ScreenListBuilder.Create(
+			content, height: -1f, showFrame: true, autoHideStepButtons: true);
+		ScrollRect = scrollRect;
+		_listContent = listContent;
+
+		_emptyLabel = ScreenLayoutBuilder.CreateFooterLabel(_listContent, "No deep minables", fontSize: 12.5f, height: 96f);
+		_emptyLabel.gameObject.SetActive(false);
+	}
+
+	/// <summary>Updates coordinates, region badge, and pooled ore yield rows.</summary>
+	public void Render(Vector3Int pos, string regionName, List<(string Name, string Value)> parsedLines) {
+		_xValue.text = pos.x.ToString();
+		_yValue.text = pos.y.ToString();
+		_zValue.text = pos.z.ToString();
+
+		bool showRegion = !string.IsNullOrEmpty(regionName) && !string.Equals(regionName, "None", StringComparison.OrdinalIgnoreCase);
+		_regionBadge.gameObject.SetActive(showRegion);
+		if (showRegion) {
+			_regionBadge.text = regionName;
+		}
+
+		_emptyLabel.gameObject.SetActive(parsedLines.Count == 0);
+		while (_rowPool.Count < parsedLines.Count) {
+			_rowPool.Add(DeepMinerOreRow.Create(_listContent));
+		}
+
+		for (int i = 0; i < _rowPool.Count; i++) {
+			if (i >= parsedLines.Count) {
+				_rowPool[i].Root.SetActive(false);
+			} else {
+				_rowPool[i].Bind(parsedLines[i].Name, parsedLines[i].Value);
+			}
+		}
 	}
 }

@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using Assets.Scripts;
 using Assets.Scripts.Objects.Electrical;
 using DelightfulDiegetics.Networking;
+using Stationeers.ModKit;
 using Stationeers.UiKit;
 using UnityEngine;
 using UnityEngine.UI;
@@ -43,7 +44,7 @@ internal sealed class LaptopInspectController : MonoBehaviour {
 		if (ByLaptop.TryGetValue(laptop, out LaptopInspectController existing) && existing != null) {
 			return existing;
 		}
-		return laptop.gameObject.AddComponent<LaptopInspectController>();
+		return ComponentLookup.GetOrAdd<LaptopInspectController>(laptop);
 	}
 
 	/// <summary>Resets inspect state and clears tracked controllers on world teardown or shutdown.</summary>
@@ -54,7 +55,9 @@ internal sealed class LaptopInspectController : MonoBehaviour {
 		List<LaptopInspectController> snapshot = new(ByLaptop.Values);
 		ByLaptop.Clear();
 		for (int i = 0; i < snapshot.Count; i++) {
-			snapshot[i]?.Teardown();
+			if (snapshot[i] != null) {
+				snapshot[i].Teardown();
+			}
 		}
 	}
 

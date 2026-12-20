@@ -34,7 +34,7 @@ internal readonly struct SorterOptionEntry {
 }
 
 /// <summary>
-/// Pure, Unity-free search, ranking, and formatting helpers for <c>SorterMotherboard</c> and
+/// Pure C# search, ranking, and formatting helpers for <c>SorterMotherboard</c> and
 /// <c>LogicMotherboard</c> UIKit screens.
 /// </summary>
 internal static class MotherboardFormatting {
@@ -61,47 +61,81 @@ internal static class MotherboardFormatting {
 			: Array.Empty<string>();
 
 		if (tokens.Length == 0) {
-			// Default browse order: categories first, then items, preserving source order.
-			if (scope != SorterFilterScope.Items) {
-				for (int i = 0; i < entries.Count && results.Count < maxResults; i++) {
-					if (entries[i].IsCategory) {
-						results.Add(entries[i].OptionIndex);
-					}
-				}
-			}
-			if (scope != SorterFilterScope.Categories) {
-				for (int i = 0; i < entries.Count && results.Count < maxResults; i++) {
-					if (!entries[i].IsCategory) {
-						results.Add(entries[i].OptionIndex);
-					}
-				}
-			}
+			CollectDefaultBrowseOrder(entries, scope, results, maxResults);
 			return;
 		}
 
-		List<(int Index, int Rank, string Label)> scored = new(Math.Min(entries.Count, 128));
-		for (int i = 0; i < entries.Count; i++) {
-			SorterOptionEntry entry = entries[i];
-			if (scope == SorterFilterScope.Categories && !entry.IsCategory) continue;
-			if (scope == SorterFilterScope.Items && entry.IsCategory) continue;
-
-			int rank = ScoreLabel(entry.Label, trimmed, tokens);
-			if (rank >= 0) {
-				scored.Add((entry.OptionIndex, rank, entry.Label));
-			}
-		}
-
-		scored.Sort((a, b) => {
-			int cmp = a.Rank.CompareTo(b.Rank);
-			if (cmp != 0) return cmp;
-			cmp = string.Compare(a.Label, b.Label, StringComparison.OrdinalIgnoreCase);
-			return cmp != 0 ? cmp : a.Index.CompareTo(b.Index);
-		});
+		List<(int Index, int Rank, string Label)> scored = ScoreMatchingOptions(entries, scope, trimmed, tokens);
+		scored.Sort(CompareScoredOptions);
 
 		int limit = Math.Min(scored.Count, maxResults);
 		for (int i = 0; i < limit; i++) {
 			results.Add(scored[i].Index);
 		}
+	}
+
+	private static void CollectDefaultBrowseOrder(
+		IReadOnlyList<SorterOptionEntry> entries,
+		SorterFilterScope scope,
+		List<int> results,
+		int maxResults
+	) {
+		// Default browse order: categories first, then items, preserving source order.
+		if (scope != SorterFilterScope.Items) {
+			AppendByCategory(entries, isCategory: true, results, maxResults);
+		}
+		if (scope != SorterFilterScope.Categories) {
+			AppendByCategory(entries, isCategory: false, results, maxResults);
+		}
+	}
+
+	private static void AppendByCategory(
+		IReadOnlyList<SorterOptionEntry> entries,
+		bool isCategory,
+		List<int> results,
+		int maxResults
+	) {
+		for (int i = 0; i < entries.Count && results.Count < maxResults; i++) {
+			if (entries[i].IsCategory == isCategory) {
+				results.Add(entries[i].OptionIndex);
+			}
+		}
+	}
+
+	private static List<(int Index, int Rank, string Label)> ScoreMatchingOptions(
+		IReadOnlyList<SorterOptionEntry> entries,
+		SorterFilterScope scope,
+		string fullQuery,
+		string[] tokens
+	) {
+		List<(int Index, int Rank, string Label)> scored = new(Math.Min(entries.Count, 128));
+		for (int i = 0; i < entries.Count; i++) {
+			SorterOptionEntry entry = entries[i];
+			if (!MatchesScope(entry.IsCategory, scope)) {
+				continue;
+			}
+
+			int rank = ScoreLabel(entry.Label, fullQuery, tokens);
+			if (rank >= 0) {
+				scored.Add((entry.OptionIndex, rank, entry.Label));
+			}
+		}
+		return scored;
+	}
+
+	private static bool MatchesScope(bool isCategory, SorterFilterScope scope) => scope switch {
+		SorterFilterScope.Categories => isCategory,
+		SorterFilterScope.Items => !isCategory,
+		_ => true
+	};
+
+	private static int CompareScoredOptions((int Index, int Rank, string Label) a, (int Index, int Rank, string Label) b) {
+		int cmp = a.Rank.CompareTo(b.Rank);
+		if (cmp != 0) {
+			return cmp;
+		}
+		cmp = string.Compare(a.Label, b.Label, StringComparison.OrdinalIgnoreCase);
+		return cmp != 0 ? cmp : a.Index.CompareTo(b.Index);
 	}
 
 	/// <summary>Formats a Sorter mode enum value (0 = Split, 1 = Filter, 2 = Logic) into a short uppercase label.</summary>
@@ -147,14 +181,9 @@ internal static class MotherboardFormatting {
 		}
 
 		// Strip surrounding '*' when scoring category labels so "ore" exact-matches "*Ore*".
-		string clean = label.Length >= 2 && label[0] == '*' && label[label.Length - 1] == '*'
-			? label.Substring(1, label.Length - 2)
-			: label;
-
-		for (int i = 0; i < tokens.Length; i++) {
-			if (clean.IndexOf(tokens[i], StringComparison.OrdinalIgnoreCase) < 0) {
-				return -1;
-			}
+		string clean = StripSurroundingAsterisks(label);
+		if (!ContainsAllTokens(clean, tokens)) {
+			return -1;
 		}
 
 		if (string.Equals(clean, fullQuery, StringComparison.OrdinalIgnoreCase)) {
@@ -164,12 +193,25 @@ internal static class MotherboardFormatting {
 			return 1;
 		}
 		int idx = clean.IndexOf(fullQuery, StringComparison.OrdinalIgnoreCase);
-		if (idx > 0 && (clean[idx - 1] == ' ' || clean[idx - 1] == '-' || clean[idx - 1] == '_')) {
+		if (idx > 0 && IsWordBoundary(clean[idx - 1])) {
 			return 2;
 		}
-		if (idx >= 0) {
-			return 3;
-		}
-		return 4;
+		return idx >= 0 ? 3 : 4;
 	}
+
+	private static string StripSurroundingAsterisks(string label) =>
+		label.Length >= 2 && label[0] == '*' && label[label.Length - 1] == '*'
+			? label.Substring(1, label.Length - 2)
+			: label;
+
+	private static bool ContainsAllTokens(string clean, string[] tokens) {
+		for (int i = 0; i < tokens.Length; i++) {
+			if (clean.IndexOf(tokens[i], StringComparison.OrdinalIgnoreCase) < 0) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static bool IsWordBoundary(char c) => c == ' ' || c == '-' || c == '_';
 }

@@ -22,6 +22,31 @@ internal static class Ic10EGraph {
 		255.0, -255.0, 1000.0, -1000.0, 65535.0
 	};
 
+	private static double BoolToDouble(bool cond) => cond ? 1.0 : 0.0;
+
+	private static readonly (string Op, Func<double, double> Fn)[] UnarySynthesisCandidates = {
+		("abs", x => Math.Abs(x)),
+		("sgn", EvalSign),
+		("floor", x => Math.Floor(x)),
+		("ceil", x => Math.Ceiling(x)),
+		("round", x => Math.Round(x)),
+		("trunc", x => Math.Truncate(x)),
+		("seqz", x => BoolToDouble(Ic10Isa.IsZero(x))),
+		("snez", x => BoolToDouble(!Ic10Isa.IsZero(x))),
+		("sltz", x => BoolToDouble(x < 0.0)),
+		("sgtz", x => BoolToDouble(x > 0.0)),
+		("slez", x => BoolToDouble(x <= 0.0)),
+		("sgez", x => BoolToDouble(x >= 0.0)),
+		("snan", x => BoolToDouble(double.IsNaN(x))),
+		("snanz", x => BoolToDouble(!double.IsNaN(x)))
+	};
+
+	private static double EvalSign(double x) {
+		if (x > 0.0) return 1.0;
+		if (x < 0.0) return -1.0;
+		return 0.0;
+	}
+
 	/// <summary>Single expression node inside a <see cref="MiniEGraph"/> e-class.</summary>
 	private sealed class ENode {
 		public string Op; // "__input", "__const", or IC10 opcode
@@ -64,15 +89,14 @@ internal static class Ic10EGraph {
 			return id;
 		}
 
-		/// <summary>Merges e-classes <paramref name="a"/> and <paramref name="b"/> and returns the unified representative ID.</summary>
-		public int Union(int a, int b) {
+		/// <summary>Merges e-classes <paramref name="a"/> and <paramref name="b"/>.</summary>
+		public void Union(int a, int b) {
 			a = Find(a);
 			b = Find(b);
-			if (a == b) return a;
+			if (a == b) return;
 			_parent[b] = a;
 			_classes[a].AddRange(_classes[b]);
 			_classes[b].Clear();
-			return a;
 		}
 
 		/// <summary>Returns all e-nodes currently belonging to the e-class of <paramref name="classId"/>.</summary>
@@ -92,6 +116,7 @@ internal static class Ic10EGraph {
 			return false;
 		}
 
+		/// <summary>Computes the minimum-cost representative node for every e-class.</summary>
 		public (int Cost, ENode BestNode)[] ExtractBest() {
 			int n = _classes.Count;
 			(int Cost, ENode BestNode)[] best = new (int, ENode)[n];
@@ -100,28 +125,39 @@ internal static class Ic10EGraph {
 			bool changed = true;
 			int guard = 0;
 			while (changed && guard++ < 16) {
-				changed = false;
-				for (int c = 0; c < n; c++) {
-					if (Find(c) != c) continue;
-					List<ENode> nodes = _classes[c];
-					for (int i = 0; i < nodes.Count; i++) {
-						ENode node = nodes[i];
-						int cost = (node.Op == "__input" || node.Op == "__const") ? 0 : 1;
-						bool ok = true;
-						for (int k = 0; k < node.Children.Length; k++) {
-							int childCost = best[Find(node.Children[k])].Cost;
-							if (childCost >= 1000000) { ok = false; break; }
-							cost += childCost;
-						}
-						if (ok && cost < best[c].Cost) {
-							best[c] = (cost, node);
-							changed = true;
-						}
-					}
+				changed = RunExtractPass(best);
+			}
+			return best;
+		}
+
+		private bool RunExtractPass((int Cost, ENode BestNode)[] best) {
+			bool changed = false;
+			for (int c = 0; c < _classes.Count; c++) {
+				if (Find(c) != c) continue;
+				changed |= RelaxClassBest(c, _classes[c], best);
+			}
+			return changed;
+		}
+
+		private bool RelaxClassBest(int classId, List<ENode> nodes, (int Cost, ENode BestNode)[] best) {
+			bool changed = false;
+			for (int i = 0; i < nodes.Count; i++) {
+				if (TryComputeNodeCost(nodes[i], best, out int cost) && cost < best[classId].Cost) {
+					best[classId] = (cost, nodes[i]);
+					changed = true;
 				}
 			}
+			return changed;
+		}
 
-			return best;
+		private bool TryComputeNodeCost(ENode node, (int Cost, ENode BestNode)[] best, out int cost) {
+			cost = (node.Op == "__input" || node.Op == "__const") ? 0 : 1;
+			for (int k = 0; k < node.Children.Length; k++) {
+				int childCost = best[Find(node.Children[k])].Cost;
+				if (childCost >= 1000000) return false;
+				cost += childCost;
+			}
+			return true;
 		}
 
 		/// <summary>Builds a hash-consing key for a canonicalised e-node.</summary>
@@ -154,34 +190,45 @@ internal static class Ic10EGraph {
 		bool changed = false;
 
 		for (int start = 0; start + 1 < insns.Count; start++) {
-			if (!IsPureEGraphInsn(insns[start])) continue;
-
-			// Try slice lengths 2..4 ending at an output register where all earlier temps are dead.
-			for (int len = Math.Min(4, insns.Count - start); len >= 2; len--) {
-				int end = start + len - 1;
-				bool allPure = true;
-				for (int k = start; k <= end; k++) {
-					if (!IsPureEGraphInsn(insns[k])) { allPure = false; break; }
-				}
-				if (!allPure) continue;
-
-				int outReg = insns[end].Args[0].RegisterIndex;
-				uint writtenInSlice = 0u;
-				for (int k = start; k <= end; k++) writtenInSlice |= 1u << insns[k].Args[0].RegisterIndex;
-				uint deadMask = writtenInSlice & ~(1u << outReg);
-				if ((liveness.LiveOut[end] & deadMask) != 0u) continue;
-
-				if (TrySaturateAndExtract(insns, start, len, outReg, out List<Ic10Instruction> replacement) && replacement.Count < len) {
-					insns.RemoveRange(start, len);
-					insns.InsertRange(start, replacement);
-					changed = true;
-					liveness = Ic10Cfg.ComputeLiveness(program);
-					break;
-				}
+			if (IsPureEGraphInsn(insns[start]) && TrySaturateSliceAt(insns, start, liveness)) {
+				changed = true;
+				liveness = Ic10Cfg.ComputeLiveness(program);
 			}
 		}
-
 		return changed;
+	}
+
+	private static bool TrySaturateSliceAt(List<Ic10Instruction> insns, int start, Ic10Cfg.LivenessInfo liveness) {
+		for (int len = Math.Min(4, insns.Count - start); len >= 2; len--) {
+			int end = start + len - 1;
+			if (!IsPureSliceRange(insns, start, end)) continue;
+
+			int outReg = insns[end].Args[0].RegisterIndex;
+			if (HasLiveIntermediateTemp(insns, start, end, outReg, liveness.LiveOut[end])) continue;
+
+			if (TrySaturateAndExtract(insns, start, len, outReg, out List<Ic10Instruction> replacement) && replacement.Count < len) {
+				insns.RemoveRange(start, len);
+				insns.InsertRange(start, replacement);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static bool IsPureSliceRange(List<Ic10Instruction> insns, int start, int end) {
+		for (int k = start; k <= end; k++) {
+			if (!IsPureEGraphInsn(insns[k])) return false;
+		}
+		return true;
+	}
+
+	private static bool HasLiveIntermediateTemp(List<Ic10Instruction> insns, int start, int end, int outReg, uint liveOutAtEnd) {
+		uint writtenInSlice = 0u;
+		for (int k = start; k <= end; k++) {
+			writtenInSlice |= 1u << insns[k].Args[0].RegisterIndex;
+		}
+		uint deadMask = writtenInSlice & ~(1u << outReg);
+		return (liveOutAtEnd & deadMask) != 0u;
 	}
 
 	/// <summary>
@@ -194,51 +241,73 @@ internal static class Ic10EGraph {
 		bool changed = false;
 
 		for (int start = 0; start + 1 < insns.Count; start++) {
-			if (!IsPureEGraphInsn(insns[start])) continue;
-
-			for (int len = Math.Min(4, insns.Count - start); len >= 2; len--) {
-				int end = start + len - 1;
-				bool allPure = true;
-				for (int k = start; k <= end; k++) {
-					if (!IsPureEGraphInsn(insns[k])) { allPure = false; break; }
-				}
-				if (!allPure) continue;
-
-				int outReg = insns[end].Args[0].RegisterIndex;
-				uint writtenMask = 0u;
-				uint readBeforeWrite = 0u;
-				List<double> sliceConsts = new();
-
-				for (int k = start; k <= end; k++) {
-					Ic10Instruction cur = insns[k];
-					for (int a = 1; a < cur.Args.Count; a++) {
-						if (cur.Args[a].IsRegister0To15) {
-							int r = cur.Args[a].RegisterIndex;
-							if ((writtenMask & (1u << r)) == 0u) readBeforeWrite |= 1u << r;
-						} else if (cur.Args[a].IsNumber) {
-							sliceConsts.Add(cur.Args[a].NumberValue);
-						}
-					}
-					writtenMask |= 1u << cur.Args[0].RegisterIndex;
-				}
-
-				// Require single external input register and all intermediate temps dead after end.
-				if (PopCount(readBeforeWrite) != 1) continue;
-				uint deadMask = writtenMask & ~(1u << outReg);
-				if ((liveness.LiveOut[end] & deadMask) != 0u) continue;
-
-				int inReg = FirstSetBit(readBeforeWrite);
-				if (TrySynthesiseSingleInstruction(insns, start, len, inReg, outReg, sliceConsts, out Ic10Instruction synth)) {
-					insns.RemoveRange(start, len);
-					insns.Insert(start, synth);
-					changed = true;
-					liveness = Ic10Cfg.ComputeLiveness(program);
-					break;
-				}
+			if (IsPureEGraphInsn(insns[start]) && TrySuperoptimiseSliceAt(insns, start, liveness)) {
+				changed = true;
+				liveness = Ic10Cfg.ComputeLiveness(program);
 			}
 		}
-
 		return changed;
+	}
+
+	private static bool TrySuperoptimiseSliceAt(List<Ic10Instruction> insns, int start, Ic10Cfg.LivenessInfo liveness) {
+		for (int len = Math.Min(4, insns.Count - start); len >= 2; len--) {
+			int end = start + len - 1;
+			if (!IsPureSliceRange(insns, start, end)) continue;
+			if (!TryAnalyseSingleInputSlice(insns, start, end, liveness.LiveOut[end], out int inReg, out int outReg, out List<double> sliceConsts)) {
+				continue;
+			}
+			if (TrySynthesiseSingleInstruction(insns, start, len, inReg, outReg, sliceConsts, out Ic10Instruction synth)) {
+				insns.RemoveRange(start, len);
+				insns.Insert(start, synth);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static bool TryAnalyseSingleInputSlice(
+		List<Ic10Instruction> insns,
+		int start,
+		int end,
+		uint liveOutAtEnd,
+		out int inReg,
+		out int outReg,
+		out List<double> sliceConsts
+	) {
+		inReg = -1;
+		outReg = insns[end].Args[0].RegisterIndex;
+		sliceConsts = new List<double>();
+		uint writtenMask = 0u;
+		uint readBeforeWrite = 0u;
+
+		for (int k = start; k <= end; k++) {
+			CollectSliceInputs(insns[k], writtenMask, ref readBeforeWrite, sliceConsts);
+			writtenMask |= 1u << insns[k].Args[0].RegisterIndex;
+		}
+
+		if (PopCount(readBeforeWrite) != 1) return false;
+		uint deadMask = writtenMask & ~(1u << outReg);
+		if ((liveOutAtEnd & deadMask) != 0u) return false;
+
+		inReg = FirstSetBit(readBeforeWrite);
+		return true;
+	}
+
+	private static void CollectSliceInputs(
+		Ic10Instruction insn,
+		uint writtenMask,
+		ref uint readBeforeWrite,
+		List<double> sliceConsts
+	) {
+		for (int a = 1; a < insn.Args.Count; a++) {
+			Ic10Operand op = insn.Args[a];
+			if (op.IsRegister0To15) {
+				int r = op.RegisterIndex;
+				if ((writtenMask & (1u << r)) == 0u) readBeforeWrite |= 1u << r;
+			} else if (op.IsNumber) {
+				sliceConsts.Add(op.NumberValue);
+			}
+		}
 	}
 
 	/// <summary>Saturates a pure slice in a mini e-graph and extracts a shorter instruction sequence if found.</summary>
@@ -247,95 +316,128 @@ internal static class Ic10EGraph {
 		int start,
 		int len,
 		int outReg,
-		out List<Ic10Instruction> emitted) {
-
+		out List<Ic10Instruction> emitted
+	) {
 		emitted = null;
 		MiniEGraph eg = new();
-		Dictionary<int, int> regClass = new();
+		if (!TryPopulateEGraph(eg, insns, start, len, outReg, out int rootClass)) return false;
 
-		for (int k = start; k < start + len; k++) {
-			Ic10Instruction cur = insns[k];
-			int[] childIds = new int[cur.Args.Count - 1];
-			for (int a = 1; a < cur.Args.Count; a++) {
-				Ic10Operand op = cur.Args[a];
-				if (op.IsNumber) {
-					childIds[a - 1] = eg.AddNode(new ENode { Op = "__const", ConstVal = op.NumberValue });
-				} else if (op.IsRegister0To15) {
-					int r = op.RegisterIndex;
-					if (!regClass.TryGetValue(r, out int cls)) {
-						cls = eg.AddNode(new ENode { Op = "__input", InputReg = r });
-						regClass[r] = cls;
-					}
-					childIds[a - 1] = cls;
-				} else {
-					return false;
-				}
-				if (childIds[a - 1] < 0) return false;
-			}
-
-			int dstReg = cur.Args[0].RegisterIndex;
-			if (cur.Opcode == "move" && childIds.Length == 1) {
-				regClass[dstReg] = childIds[0];
-			} else {
-				int resCls = eg.AddNode(new ENode { Op = cur.Opcode, Children = childIds });
-				if (resCls < 0) return false;
-				regClass[dstReg] = resCls;
-			}
-		}
-
-		if (!regClass.TryGetValue(outReg, out int rootClass)) return false;
-
-		// Run bounded equality saturation rounds.
 		for (int round = 0; round < MaxSaturationRounds && eg.TotalNodes < MaxNodesPerBlock; round++) {
 			ApplyExactRewrites(eg);
 		}
 
 		var best = eg.ExtractBest();
 		rootClass = eg.Find(rootClass);
-		if (best[rootClass].Cost >= len) return false;
+		if (best[rootClass].Cost >= len || best[rootClass].BestNode == null) return false;
 
-		// Emit single-instruction or leaf extraction directly into outReg (zero extra scratch registers needed!).
+		return TryEmitExtractedRoot(eg, best, rootClass, outReg, insns[start].Origin, out emitted);
+	}
+
+	private static bool TryPopulateEGraph(
+		MiniEGraph eg,
+		List<Ic10Instruction> insns,
+		int start,
+		int len,
+		int outReg,
+		out int rootClass
+	) {
+		rootClass = -1;
+		Dictionary<int, int> regClass = new();
+		for (int k = start; k < start + len; k++) {
+			if (!TryAddInstructionToEGraph(eg, insns[k], regClass)) return false;
+		}
+		return regClass.TryGetValue(outReg, out rootClass);
+	}
+
+	private static bool TryAddInstructionToEGraph(MiniEGraph eg, Ic10Instruction cur, Dictionary<int, int> regClass) {
+		int[] childIds = new int[cur.Args.Count - 1];
+		for (int a = 1; a < cur.Args.Count; a++) {
+			int cls = AddOperandToEGraph(eg, cur.Args[a], regClass);
+			if (cls < 0) return false;
+			childIds[a - 1] = cls;
+		}
+
+		int dstReg = cur.Args[0].RegisterIndex;
+		if (cur.Opcode == "move" && childIds.Length == 1) {
+			regClass[dstReg] = childIds[0];
+			return true;
+		}
+
+		int resCls = eg.AddNode(new ENode { Op = cur.Opcode, Children = childIds });
+		if (resCls < 0) return false;
+		regClass[dstReg] = resCls;
+		return true;
+	}
+
+	private static int AddOperandToEGraph(MiniEGraph eg, Ic10Operand op, Dictionary<int, int> regClass) {
+		if (op.IsNumber) {
+			return eg.AddNode(new ENode { Op = "__const", ConstVal = op.NumberValue });
+		}
+		if (!op.IsRegister0To15) return -1;
+
+		int r = op.RegisterIndex;
+		if (!regClass.TryGetValue(r, out int cls)) {
+			cls = eg.AddNode(new ENode { Op = "__input", InputReg = r });
+			if (cls >= 0) regClass[r] = cls;
+		}
+		return cls;
+	}
+
+	private static bool TryEmitExtractedRoot(
+		MiniEGraph eg,
+		(int Cost, ENode BestNode)[] best,
+		int rootClass,
+		int outReg,
+		Ic10SourceLocation origin,
+		out List<Ic10Instruction> emitted
+	) {
+		emitted = null;
 		ENode rootNode = best[rootClass].BestNode;
-		if (rootNode == null) return false;
-
-		Ic10SourceLocation origin = insns[start].Origin;
-		if (rootNode.Op == "__input") {
+		if (TryCreateLeafOperand(rootNode, out Ic10Operand leafSrc)) {
 			emitted = new List<Ic10Instruction> {
 				new() {
 					Opcode = "move",
-					Args = new List<Ic10Operand> { Ic10Operand.FromRegister(outReg), Ic10Operand.FromRegister(rootNode.InputReg) },
+					Args = new List<Ic10Operand> { Ic10Operand.FromRegister(outReg), leafSrc },
 					Origin = origin
 				}
 			};
 			return true;
 		}
-		if (rootNode.Op == "__const") {
-			emitted = new List<Ic10Instruction> {
-				new() {
-					Opcode = "move",
-					Args = new List<Ic10Operand> { Ic10Operand.FromRegister(outReg), Ic10Operand.FromNumber(rootNode.ConstVal) },
-					Origin = origin
-				}
-			};
+		if (best[rootClass].Cost != 1) return false;
+		return TryEmitSingleOpFromLeaves(eg, best, rootNode, outReg, origin, out emitted);
+	}
+
+	private static bool TryEmitSingleOpFromLeaves(
+		MiniEGraph eg,
+		(int Cost, ENode BestNode)[] best,
+		ENode rootNode,
+		int outReg,
+		Ic10SourceLocation origin,
+		out List<Ic10Instruction> emitted
+	) {
+		emitted = null;
+		List<Ic10Operand> args = new(rootNode.Children.Length + 1) { Ic10Operand.FromRegister(outReg) };
+		for (int c = 0; c < rootNode.Children.Length; c++) {
+			ENode child = best[eg.Find(rootNode.Children[c])].BestNode;
+			if (!TryCreateLeafOperand(child, out Ic10Operand argOp)) return false;
+			args.Add(argOp);
+		}
+		emitted = new List<Ic10Instruction> {
+			new() { Opcode = rootNode.Op, Args = args, Origin = origin }
+		};
+		return true;
+	}
+
+	private static bool TryCreateLeafOperand(ENode node, out Ic10Operand operand) {
+		if (node != null && node.Op == "__input") {
+			operand = Ic10Operand.FromRegister(node.InputReg);
 			return true;
 		}
-
-		// If rootNode's children are all leaves (cost == 1), emit the single winning instruction directly!
-		if (best[rootClass].Cost == 1) {
-			List<Ic10Operand> args = new(rootNode.Children.Length + 1) { Ic10Operand.FromRegister(outReg) };
-			for (int c = 0; c < rootNode.Children.Length; c++) {
-				ENode child = best[eg.Find(rootNode.Children[c])].BestNode;
-				if (child == null) return false;
-				if (child.Op == "__input") args.Add(Ic10Operand.FromRegister(child.InputReg));
-				else if (child.Op == "__const") args.Add(Ic10Operand.FromNumber(child.ConstVal));
-				else return false;
-			}
-			emitted = new List<Ic10Instruction> {
-				new() { Opcode = rootNode.Op, Args = args, Origin = origin }
-			};
+		if (node != null && node.Op == "__const") {
+			operand = Ic10Operand.FromNumber(node.ConstVal);
 			return true;
 		}
-
+		operand = null;
 		return false;
 	}
 
@@ -345,84 +447,107 @@ internal static class Ic10EGraph {
 		for (int c = 0; c < classCount && eg.TotalNodes < MaxNodesPerBlock; c++) {
 			if (eg.Find(c) != c) continue;
 			List<ENode> snapshot = new(eg.GetNodes(c));
-
 			for (int i = 0; i < snapshot.Count && eg.TotalNodes < MaxNodesPerBlock; i++) {
-				ENode n = snapshot[i];
-
-				// 1. Idempotence: abs(abs(x)) == abs(x), min(x,x) == x, max(x,x) == x.
-				if (n.Op == "abs" && n.Children.Length == 1) {
-					foreach (ENode inner in new List<ENode>(eg.GetNodes(n.Children[0]))) {
-						if (inner.Op == "abs") eg.Union(c, n.Children[0]);
-					}
-				}
-				if ((n.Op == "min" || n.Op == "max") && n.Children.Length == 2 && eg.Find(n.Children[0]) == eg.Find(n.Children[1])) {
-					eg.Union(c, n.Children[0]);
-				}
-
-				// 2. Boolean double-negation & idempotence: snez(snez(x)) == snez(x), seqz(seqz(x)) == snez(x), seqz(snez(x)) == seqz(x), snez(seqz(x)) == seqz(x).
-				if (n.Op == "snez" && n.Children.Length == 1) {
-					foreach (ENode inner in new List<ENode>(eg.GetNodes(n.Children[0]))) {
-						if (inner.Op == "snez" || inner.Op == "seqz") eg.Union(c, n.Children[0]);
-					}
-				}
-				if (n.Op == "seqz" && n.Children.Length == 1) {
-					foreach (ENode inner in new List<ENode>(eg.GetNodes(n.Children[0]))) {
-						if (inner.Op == "seqz") {
-							int rep = eg.AddNode(new ENode { Op = "snez", Children = new[] { inner.Children[0] } });
-							if (rep >= 0) eg.Union(c, rep);
-						} else if (inner.Op == "snez") {
-							int rep = eg.AddNode(new ENode { Op = "seqz", Children = new[] { inner.Children[0] } });
-							if (rep >= 0) eg.Union(c, rep);
-						}
-					}
-				}
-
-				// 3. select(c, x, x) == x, select(seqz(k), a, b) == select(k, b, a), select(snez(k), a, b) == select(k, a, b).
-				if (n.Op == "select" && n.Children.Length == 3) {
-					if (eg.Find(n.Children[1]) == eg.Find(n.Children[2])) {
-						eg.Union(c, n.Children[1]);
-					}
-					foreach (ENode cond in new List<ENode>(eg.GetNodes(n.Children[0]))) {
-						if (cond.Op == "seqz") {
-							int rep = eg.AddNode(new ENode { Op = "select", Children = new[] { cond.Children[0], n.Children[2], n.Children[1] } });
-							if (rep >= 0) eg.Union(c, rep);
-						} else if (cond.Op == "snez") {
-							int rep = eg.AddNode(new ENode { Op = "select", Children = new[] { cond.Children[0], n.Children[1], n.Children[2] } });
-							if (rep >= 0) eg.Union(c, rep);
-						}
-					}
-				}
-
-				// 4. Native nor: not(or(a, b)) == nor(a, b).
-				if (n.Op == "not" && n.Children.Length == 1) {
-					foreach (ENode inner in new List<ENode>(eg.GetNodes(n.Children[0]))) {
-						if (inner.Op == "or" && inner.Children.Length == 2) {
-							int rep = eg.AddNode(new ENode { Op = "nor", Children = new[] { inner.Children[0], inner.Children[1] } });
-							if (rep >= 0) eg.Union(c, rep);
-						}
-					}
-				}
-
-				// 5. Double negation: sub(0, sub(0, x)) == x.
-				if (n.Op == "sub" && n.Children.Length == 2 && eg.TryGetConst(n.Children[0], out double z1) && z1 == 0.0) {
-					foreach (ENode inner in new List<ENode>(eg.GetNodes(n.Children[1]))) {
-						if (inner.Op == "sub" && inner.Children.Length == 2 && eg.TryGetConst(inner.Children[0], out double z2) && z2 == 0.0) {
-							eg.Union(c, inner.Children[1]);
-						}
-					}
-				}
-
-				// 6. min(max(x, lo), hi) == clamp(x, lo, hi) when lo <= hi.
-				if (n.Op == "min" && n.Children.Length == 2) {
-					TryUnionClamp(eg, c, n.Children[0], n.Children[1], outerIsMin: true);
-					TryUnionClamp(eg, c, n.Children[1], n.Children[0], outerIsMin: true);
-				}
-				if (n.Op == "max" && n.Children.Length == 2) {
-					TryUnionClamp(eg, c, n.Children[0], n.Children[1], outerIsMin: false);
-					TryUnionClamp(eg, c, n.Children[1], n.Children[0], outerIsMin: false);
-				}
+				ApplyNodeRewrites(eg, c, snapshot[i]);
 			}
 		}
+	}
+
+	private static void ApplyNodeRewrites(MiniEGraph eg, int classId, ENode n) {
+		switch (n.Op) {
+			case "abs": RewriteAbsIdempotence(eg, classId, n); break;
+			case "min": RewriteMinMaxNode(eg, classId, n, isMin: true); break;
+			case "max": RewriteMinMaxNode(eg, classId, n, isMin: false); break;
+			case "snez": RewriteSnezNode(eg, classId, n); break;
+			case "seqz": RewriteSeqzNode(eg, classId, n); break;
+			case "select": RewriteSelectNode(eg, classId, n); break;
+			case "not": RewriteNotOrToNor(eg, classId, n); break;
+			case "sub": RewriteDoubleNegation(eg, classId, n); break;
+		}
+	}
+
+	private static void RewriteAbsIdempotence(MiniEGraph eg, int classId, ENode n) {
+		if (n.Children.Length != 1) return;
+		List<ENode> inners = new(eg.GetNodes(n.Children[0]));
+		for (int i = 0; i < inners.Count; i++) {
+			if (inners[i].Op == "abs") eg.Union(classId, n.Children[0]);
+		}
+	}
+
+	private static void RewriteMinMaxNode(MiniEGraph eg, int classId, ENode n, bool isMin) {
+		if (n.Children.Length != 2) return;
+		if (eg.Find(n.Children[0]) == eg.Find(n.Children[1])) {
+			eg.Union(classId, n.Children[0]);
+		}
+		TryUnionClamp(eg, classId, n.Children[0], n.Children[1], outerIsMin: isMin);
+		TryUnionClamp(eg, classId, n.Children[1], n.Children[0], outerIsMin: isMin);
+	}
+
+	private static void RewriteSnezNode(MiniEGraph eg, int classId, ENode n) {
+		if (n.Children.Length != 1) return;
+		List<ENode> inners = new(eg.GetNodes(n.Children[0]));
+		for (int i = 0; i < inners.Count; i++) {
+			if (inners[i].Op == "snez" || inners[i].Op == "seqz") {
+				eg.Union(classId, n.Children[0]);
+			}
+		}
+	}
+
+	private static void RewriteSeqzNode(MiniEGraph eg, int classId, ENode n) {
+		if (n.Children.Length != 1) return;
+		List<ENode> inners = new(eg.GetNodes(n.Children[0]));
+		for (int i = 0; i < inners.Count; i++) {
+			ENode inner = inners[i];
+			if (inner.Op == "seqz") {
+				UnionAddedNode(eg, classId, "snez", new[] { inner.Children[0] });
+			} else if (inner.Op == "snez") {
+				UnionAddedNode(eg, classId, "seqz", new[] { inner.Children[0] });
+			}
+		}
+	}
+
+	private static void RewriteSelectNode(MiniEGraph eg, int classId, ENode n) {
+		if (n.Children.Length != 3) return;
+		if (eg.Find(n.Children[1]) == eg.Find(n.Children[2])) {
+			eg.Union(classId, n.Children[1]);
+		}
+		List<ENode> conds = new(eg.GetNodes(n.Children[0]));
+		for (int i = 0; i < conds.Count; i++) {
+			ENode cond = conds[i];
+			if (cond.Op == "seqz") {
+				UnionAddedNode(eg, classId, "select", new[] { cond.Children[0], n.Children[2], n.Children[1] });
+			} else if (cond.Op == "snez") {
+				UnionAddedNode(eg, classId, "select", new[] { cond.Children[0], n.Children[1], n.Children[2] });
+			}
+		}
+	}
+
+	private static void RewriteNotOrToNor(MiniEGraph eg, int classId, ENode n) {
+		if (n.Children.Length != 1) return;
+		List<ENode> inners = new(eg.GetNodes(n.Children[0]));
+		for (int i = 0; i < inners.Count; i++) {
+			ENode inner = inners[i];
+			if (inner.Op == "or" && inner.Children.Length == 2) {
+				UnionAddedNode(eg, classId, "nor", new[] { inner.Children[0], inner.Children[1] });
+			}
+		}
+	}
+
+	private static void RewriteDoubleNegation(MiniEGraph eg, int classId, ENode n) {
+		if (n.Children.Length != 2 || !eg.TryGetConst(n.Children[0], out double z1) || !Ic10Isa.IsZero(z1)) return;
+		List<ENode> inners = new(eg.GetNodes(n.Children[1]));
+		for (int i = 0; i < inners.Count; i++) {
+			ENode inner = inners[i];
+			if (inner.Op == "sub" && inner.Children.Length == 2
+				&& eg.TryGetConst(inner.Children[0], out double z2) && Ic10Isa.IsZero(z2)) {
+				eg.Union(classId, inner.Children[1]);
+			}
+		}
+	}
+
+	private static void UnionAddedNode(MiniEGraph eg, int classId, string op, int[] children) {
+		int rep = eg.AddNode(new ENode { Op = op, Children = children });
+		if (rep >= 0) eg.Union(classId, rep);
 	}
 
 	/// <summary>Merges nested <c>min</c>/<c>max</c> bounds into a single <c>clamp</c> e-node when valid.</summary>
@@ -430,22 +555,47 @@ internal static class Ic10EGraph {
 		if (!eg.TryGetConst(boundCand, out double outerBound) || double.IsNaN(outerBound)) return;
 		string expectedInnerOp = outerIsMin ? "max" : "min";
 
-		foreach (ENode inner in new List<ENode>(eg.GetNodes(innerCand))) {
-			if (inner.Op != expectedInnerOp || inner.Children.Length != 2) continue;
-			for (int side = 0; side < 2; side++) {
-				int innerBoundCls = inner.Children[side];
-				int xCls = inner.Children[1 - side];
-				if (!eg.TryGetConst(innerBoundCls, out double innerBound) || double.IsNaN(innerBound)) continue;
-
-				double lo = outerIsMin ? innerBound : outerBound;
-				double hi = outerIsMin ? outerBound : innerBound;
-				if (lo <= hi) {
-					int loCls = outerIsMin ? innerBoundCls : boundCand;
-					int hiCls = outerIsMin ? boundCand : innerBoundCls;
-					int rep = eg.AddNode(new ENode { Op = "clamp", Children = new[] { xCls, loCls, hiCls } });
-					if (rep >= 0) eg.Union(outerClass, rep);
-				}
+		List<ENode> inners = new(eg.GetNodes(innerCand));
+		for (int i = 0; i < inners.Count; i++) {
+			ENode inner = inners[i];
+			if (inner.Op == expectedInnerOp && inner.Children.Length == 2) {
+				TryUnionClampSides(eg, outerClass, inner, boundCand, outerBound, outerIsMin);
 			}
+		}
+	}
+
+	/// <summary>Tries both child orderings of an inner <c>min</c>/<c>max</c> node to synthesise a <c>clamp</c>.</summary>
+	private static void TryUnionClampSides(
+		MiniEGraph eg,
+		int outerClass,
+		ENode inner,
+		int boundCand,
+		double outerBound,
+		bool outerIsMin
+	) {
+		for (int side = 0; side < 2; side++) {
+			TryUnionClampSide(eg, outerClass, inner.Children[side], inner.Children[1 - side], boundCand, outerBound, outerIsMin);
+		}
+	}
+
+	/// <summary>Unions a <c>clamp(x, lo, hi)</c> node when the inner and outer constant bounds are ordered.</summary>
+	private static void TryUnionClampSide(
+		MiniEGraph eg,
+		int outerClass,
+		int innerBoundCls,
+		int xCls,
+		int boundCand,
+		double outerBound,
+		bool outerIsMin
+	) {
+		if (!eg.TryGetConst(innerBoundCls, out double innerBound) || double.IsNaN(innerBound)) {
+			return;
+		}
+		(double lo, double hi, int loCls, int hiCls) = outerIsMin
+			? (innerBound, outerBound, innerBoundCls, boundCand)
+			: (outerBound, innerBound, boundCand, innerBoundCls);
+		if (lo <= hi) {
+			UnionAddedNode(eg, outerClass, "clamp", new[] { xCls, loCls, hiCls });
 		}
 	}
 
@@ -457,12 +607,24 @@ internal static class Ic10EGraph {
 		int inReg,
 		int outReg,
 		List<double> sliceConsts,
-		out Ic10Instruction synthesised) {
-
+		out Ic10Instruction synthesised
+	) {
 		synthesised = null;
+		List<double> testInputs = BuildSuperoptInputs(sliceConsts);
+		if (!TryEvaluateOriginalSlice(insns, start, len, inReg, outReg, testInputs, out double[] expected)) {
+			return false;
+		}
 
-		// Augment the base 32-point vector with boundary probes around every constant appearing in the slice
-		// so small thresholds (e.g. `sub r1 r0 0.0001; sgtz r1 r1`) are never misidentified as `sgtz r1 r0`.
+		List<double> pool = BuildCandidateConstantPool(sliceConsts);
+		Ic10SourceLocation origin = insns[start].Origin;
+
+		return TrySynthesiseConstantMove(testInputs, expected, pool, outReg, origin, out synthesised)
+			|| TrySynthesiseIdentityMove(testInputs, expected, inReg, outReg, origin, out synthesised)
+			|| TrySynthesiseUnaryOp(testInputs, expected, inReg, outReg, origin, out synthesised)
+			|| TrySynthesiseTernaryOp(testInputs, expected, pool, inReg, outReg, origin, out synthesised);
+	}
+
+	private static List<double> BuildSuperoptInputs(List<double> sliceConsts) {
 		List<double> testInputs = new(SuperoptTestVector.Length + sliceConsts.Count * 5);
 		for (int t = 0; t < SuperoptTestVector.Length; t++) {
 			testInputs.Add(SuperoptTestVector[t]);
@@ -477,29 +639,67 @@ internal static class Ic10EGraph {
 			testInputs.Add(c + eps);
 			testInputs.Add(c - eps);
 		}
+		return testInputs;
+	}
 
-		// Evaluate original slice across all test inputs.
-		double[] expected = new double[testInputs.Count];
+	private static bool TryEvaluateOriginalSlice(
+		List<Ic10Instruction> insns,
+		int start,
+		int len,
+		int inReg,
+		int outReg,
+		List<double> testInputs,
+		out double[] expected
+	) {
+		expected = new double[testInputs.Count];
 		double[] regs = new double[16];
 		for (int t = 0; t < testInputs.Count; t++) {
-			Array.Clear(regs, 0, regs.Length);
-			regs[inReg] = testInputs[t];
-			for (int k = start; k < start + len; k++) {
-				if (!TryEvalInsn(insns[k], regs)) return false;
+			if (!TryEvaluateSliceForInput(insns, start, len, inReg, outReg, testInputs[t], regs, out expected[t])) {
+				return false;
 			}
-			expected[t] = regs[outReg];
 		}
+		return true;
+	}
 
-		// Build deduplicated candidate constant pool from {0, 1, -1} + constants in the slice.
+	private static bool TryEvaluateSliceForInput(
+		List<Ic10Instruction> insns,
+		int start,
+		int len,
+		int inReg,
+		int outReg,
+		double input,
+		double[] regs,
+		out double output
+	) {
+		Array.Clear(regs, 0, regs.Length);
+		regs[inReg] = input;
+		for (int k = start; k < start + len; k++) {
+			if (!TryEvalInsn(insns[k], regs)) {
+				output = 0.0;
+				return false;
+			}
+		}
+		output = regs[outReg];
+		return true;
+	}
+
+	private static List<double> BuildCandidateConstantPool(List<double> sliceConsts) {
 		List<double> pool = new() { 0.0, 1.0, -1.0 };
 		for (int i = 0; i < sliceConsts.Count && pool.Count < 8; i++) {
 			double c = sliceConsts[i];
 			if (!double.IsNaN(c) && !double.IsInfinity(c) && !pool.Contains(c)) pool.Add(c);
 		}
+		return pool;
+	}
 
-		Ic10SourceLocation origin = insns[start].Origin;
-
-		// 1. Check constant output (`move outReg c`).
+	private static bool TrySynthesiseConstantMove(
+		List<double> testInputs,
+		double[] expected,
+		List<double> pool,
+		int outReg,
+		Ic10SourceLocation origin,
+		out Ic10Instruction synthesised
+	) {
 		for (int i = 0; i < pool.Count; i++) {
 			double c = pool[i];
 			if (MatchesAll(testInputs, expected, _ => c)) {
@@ -511,8 +711,18 @@ internal static class Ic10EGraph {
 				return true;
 			}
 		}
+		synthesised = null;
+		return false;
+	}
 
-		// 2. Check identity (`move outReg inReg`).
+	private static bool TrySynthesiseIdentityMove(
+		List<double> testInputs,
+		double[] expected,
+		int inReg,
+		int outReg,
+		Ic10SourceLocation origin,
+		out Ic10Instruction synthesised
+	) {
 		if (MatchesAll(testInputs, expected, x => x)) {
 			synthesised = new Ic10Instruction {
 				Opcode = "move",
@@ -521,72 +731,91 @@ internal static class Ic10EGraph {
 			};
 			return true;
 		}
+		synthesised = null;
+		return false;
+	}
 
-		// 3. Exception-free unary opcodes.
-		(string Op, Func<double, double> Fn)[] unaries = {
-			("abs", x => Math.Abs(x)),
-			("sgn", x => x > 0.0 ? 1.0 : (x < 0.0 ? -1.0 : 0.0)),
-			("floor", x => Math.Floor(x)),
-			("ceil", x => Math.Ceiling(x)),
-			("round", x => Math.Round(x)),
-			("trunc", x => Math.Truncate(x)),
-			("seqz", x => x == 0.0 ? 1.0 : 0.0),
-			("snez", x => x != 0.0 ? 1.0 : 0.0),
-			("sltz", x => x < 0.0 ? 1.0 : 0.0),
-			("sgtz", x => x > 0.0 ? 1.0 : 0.0),
-			("slez", x => x <= 0.0 ? 1.0 : 0.0),
-			("sgez", x => x >= 0.0 ? 1.0 : 0.0),
-			("snan", x => double.IsNaN(x) ? 1.0 : 0.0),
-			("snanz", x => double.IsNaN(x) ? 0.0 : 1.0)
-		};
-
-		for (int u = 0; u < unaries.Length; u++) {
-			if (MatchesAll(testInputs, expected, unaries[u].Fn)) {
+	private static bool TrySynthesiseUnaryOp(
+		List<double> testInputs,
+		double[] expected,
+		int inReg,
+		int outReg,
+		Ic10SourceLocation origin,
+		out Ic10Instruction synthesised
+	) {
+		for (int u = 0; u < UnarySynthesisCandidates.Length; u++) {
+			if (MatchesAll(testInputs, expected, UnarySynthesisCandidates[u].Fn)) {
 				synthesised = new Ic10Instruction {
-					Opcode = unaries[u].Op,
+					Opcode = UnarySynthesisCandidates[u].Op,
 					Args = new List<Ic10Operand> { Ic10Operand.FromRegister(outReg), Ic10Operand.FromRegister(inReg) },
 					Origin = origin
 				};
 				return true;
 			}
 		}
+		synthesised = null;
+		return false;
+	}
 
-		// 4. Exception-free 3-operand clamp(x, lo, hi) and select(x, a, b).
+	private static bool TrySynthesiseTernaryOp(
+		List<double> testInputs,
+		double[] expected,
+		List<double> pool,
+		int inReg,
+		int outReg,
+		Ic10SourceLocation origin,
+		out Ic10Instruction synthesised
+	) {
 		for (int a = 0; a < pool.Count; a++) {
 			for (int b = 0; b < pool.Count; b++) {
-				double va = pool[a];
-				double vb = pool[b];
-				if (va <= vb && MatchesAll(testInputs, expected, x => Math.Min(Math.Max(x, va), vb))) {
-					synthesised = new Ic10Instruction {
-						Opcode = "clamp",
-						Args = new List<Ic10Operand> {
-							Ic10Operand.FromRegister(outReg),
-							Ic10Operand.FromRegister(inReg),
-							Ic10Operand.FromNumber(va),
-							Ic10Operand.FromNumber(vb)
-						},
-						Origin = origin
-					};
-					return true;
-				}
-				if (MatchesAll(testInputs, expected, x => x != 0.0 ? va : vb)) {
-					synthesised = new Ic10Instruction {
-						Opcode = "select",
-						Args = new List<Ic10Operand> {
-							Ic10Operand.FromRegister(outReg),
-							Ic10Operand.FromRegister(inReg),
-							Ic10Operand.FromNumber(va),
-							Ic10Operand.FromNumber(vb)
-						},
-						Origin = origin
-					};
+				if (TrySynthesiseClampOrSelect(testInputs, expected, pool[a], pool[b], inReg, outReg, origin, out synthesised)) {
 					return true;
 				}
 			}
 		}
-
+		synthesised = null;
 		return false;
 	}
+
+	private static bool TrySynthesiseClampOrSelect(
+		List<double> testInputs,
+		double[] expected,
+		double va,
+		double vb,
+		int inReg,
+		int outReg,
+		Ic10SourceLocation origin,
+		out Ic10Instruction synthesised
+	) {
+		if (va <= vb && MatchesAll(testInputs, expected, x => Math.Min(Math.Max(x, va), vb))) {
+			synthesised = CreateTernaryRegConstInsn("clamp", outReg, inReg, va, vb, origin);
+			return true;
+		}
+		if (MatchesAll(testInputs, expected, x => !Ic10Isa.IsZero(x) ? va : vb)) {
+			synthesised = CreateTernaryRegConstInsn("select", outReg, inReg, va, vb, origin);
+			return true;
+		}
+		synthesised = null;
+		return false;
+	}
+
+	private static Ic10Instruction CreateTernaryRegConstInsn(
+		string opcode,
+		int outReg,
+		int inReg,
+		double va,
+		double vb,
+		Ic10SourceLocation origin
+	) => new() {
+		Opcode = opcode,
+		Args = new List<Ic10Operand> {
+			Ic10Operand.FromRegister(outReg),
+			Ic10Operand.FromRegister(inReg),
+			Ic10Operand.FromNumber(va),
+			Ic10Operand.FromNumber(vb)
+		},
+		Origin = origin
+	};
 
 	/// <summary>Checks whether <paramref name="candidate"/> reproduces <paramref name="expected"/> bit-for-bit on all inputs.</summary>
 	private static bool MatchesAll(List<double> testInputs, double[] expected, Func<double, double> candidate) {
@@ -595,9 +824,7 @@ internal static class Ic10EGraph {
 			double exp = expected[i];
 			if (double.IsNaN(exp)) {
 				if (!double.IsNaN(actual)) return false;
-			} else if (double.IsNaN(actual)) {
-				return false;
-			} else if (exp != actual) {
+			} else if (double.IsNaN(actual) || !Ic10Isa.AreNumbersEqual(exp, actual)) {
 				return false;
 			}
 		}

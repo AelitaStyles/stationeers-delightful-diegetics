@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
+using System;
 using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Items;
 using Assets.Scripts.Objects.Pipes;
@@ -36,7 +37,7 @@ internal readonly struct ConfigDeviceBadge {
 /// Base class for UIKit live and configuration screens attached non-destructively
 /// to vanilla (or opted-in compat) <see cref="Motherboard"/> and <see cref="Circuitboard"/> instances.
 /// </summary>
-internal abstract class ConsoleBoardAdapter {
+internal abstract class ConsoleBoardAdapter : IDisposable {
 	/// <summary>Underlying Stationeers motherboard or circuitboard being adapted.</summary>
 	public Motherboard Board { get; }
 
@@ -125,13 +126,22 @@ internal abstract class ConsoleBoardAdapter {
 	/// <summary>
 	/// Releases any custom runtime textures or resources owned by this adapter.
 	/// </summary>
-	public virtual void Dispose() { }
+	public void Dispose() {
+		Dispose(disposing: true);
+		GC.SuppressFinalize(this);
+	}
+
+	/// <summary>
+	/// Override in subclasses to release custom runtime textures or resources owned by this adapter.
+	/// </summary>
+	protected virtual void Dispose(bool disposing) { }
 
 	/// <summary>
 	/// Returns the host computer's custom name in uppercase if renamed with a Labeller,
 	/// or <c>null</c> when it still has its default prefab name.
 	/// </summary>
-	protected string GetCustomConsoleTitle() => ScreenBuilder.GetCustomThingTitle(Board?.ParentComputer?.AsThing());
+	protected string GetCustomConsoleTitle() =>
+		ScreenBuilder.GetCustomThingTitle(Board != null && Board.ParentComputer != null ? Board.ParentComputer.AsThing() : null);
 
 	/// <summary>
 	/// Creates a centred muted empty-state hint label inside a console scroll list or panel.

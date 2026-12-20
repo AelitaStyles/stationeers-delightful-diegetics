@@ -50,6 +50,16 @@ internal static class Ic10PeepholePasses {
 		"add", "sub", "mul", "min", "max", "and", "or", "xor"
 	};
 
+	private static readonly HashSet<string> DeviceWriteBarrierOps = new(StringComparer.Ordinal) {
+		"yield", "sleep", "hcf",
+		"lb", "lbs", "lbn", "lbns", "ld", "sd", "sb", "sbn", "sbs",
+		"get", "getd", "put", "putd"
+	};
+
+	private static readonly HashSet<string> DirectDeviceReadOps = new(StringComparer.Ordinal) {
+		"l", "ls", "lr"
+	};
+
 	/// <summary>Runs all peephole fusion and idiom passes once. Returns <c>true</c> if IR changed.</summary>
 	public static bool Run(Ic10Program program) {
 		bool changed = false;
@@ -78,41 +88,43 @@ internal static class Ic10PeepholePasses {
 		bool changed = false;
 
 		for (int i = 0; i + 1 < insns.Count; i++) {
-			Ic10Instruction cmp = insns[i];
-			Ic10Instruction br = insns[i + 1];
-			if (cmp.IsLabel || cmp.Keep || br.IsLabel || br.Keep) continue;
-			if (cmp.Args.Count < 2 || !cmp.Args[0].IsRegister0To15) continue;
-			if (br.Args.Count != 2 || !br.Args[0].IsRegister0To15) continue;
-
-			bool isBnez = br.Opcode == "bnez";
-			bool isBeqz = br.Opcode == "beqz";
-			if (!isBnez && !isBeqz) continue;
-
-			int tempReg = cmp.Args[0].RegisterIndex;
-			if (br.Args[0].RegisterIndex != tempReg) continue;
-			if ((liveness.LiveOut[i + 1] & (1u << tempReg)) != 0u) continue;
-
-			Dictionary<string, string> table = isBnez ? SetToDirectBranch : SetToInvertedBranch;
-			if (!table.TryGetValue(cmp.Opcode, out string fusedOp)) continue;
-
-			List<Ic10Operand> newArgs = new(cmp.Args.Count);
-			for (int a = 1; a < cmp.Args.Count; a++) {
-				newArgs.Add(cmp.Args[a].Clone());
+			if (TryFuseCompareAndBranchAt(insns, i, liveness.LiveOut[i + 1])) {
+				changed = true;
+				liveness = Ic10Cfg.ComputeLiveness(program);
 			}
-			newArgs.Add(br.Args[1].Clone());
-
-			insns[i] = new Ic10Instruction {
-				Opcode = fusedOp,
-				Args = newArgs,
-				Origin = cmp.Origin
-			};
-			insns.RemoveAt(i + 1);
-			changed = true;
-			liveness = Ic10Cfg.ComputeLiveness(program);
 		}
-
 		return changed;
 	}
+
+	private static bool TryFuseCompareAndBranchAt(List<Ic10Instruction> insns, int i, uint liveAfter) {
+		Ic10Instruction cmp = insns[i];
+		Ic10Instruction br = insns[i + 1];
+		if (!TryMatchCompareBranchFusable(cmp, br, liveAfter, out string fusedOp)) return false;
+
+		List<Ic10Operand> newArgs = new(cmp.Args.Count);
+		for (int a = 1; a < cmp.Args.Count; a++) newArgs.Add(cmp.Args[a].Clone());
+		newArgs.Add(br.Args[1].Clone());
+
+		insns[i] = new Ic10Instruction { Opcode = fusedOp, Args = newArgs, Origin = cmp.Origin };
+		insns.RemoveAt(i + 1);
+		return true;
+	}
+
+	private static bool TryMatchCompareBranchFusable(Ic10Instruction cmp, Ic10Instruction br, uint liveAfter, out string fusedOp) {
+		fusedOp = null;
+		if (!IsModifiablePair(cmp, br) || cmp.Args.Count < 2 || !cmp.Args[0].IsRegister0To15) return false;
+		int tempReg = cmp.Args[0].RegisterIndex;
+		if (!IsZeroBranchOnRegister(br, tempReg) || (liveAfter & (1u << tempReg)) != 0u) return false;
+
+		Dictionary<string, string> table = br.Opcode == "bnez" ? SetToDirectBranch : SetToInvertedBranch;
+		return table.TryGetValue(cmp.Opcode, out fusedOp);
+	}
+
+	private static bool IsZeroBranchOnRegister(Ic10Instruction br, int regIndex) =>
+		(br.Opcode == "bnez" || br.Opcode == "beqz")
+		&& br.Args.Count == 2
+		&& br.Args[0].IsRegister0To15
+		&& br.Args[0].RegisterIndex == regIndex;
 
 	/// <summary>Fuses <c>sub rT a b; b*z rT L</c> into <c>b* a b L</c> when <c>rT</c> is dead afterwards.</summary>
 	public static bool FuseSubAndBranch(Ic10Program program) {
@@ -123,28 +135,32 @@ internal static class Ic10PeepholePasses {
 		bool changed = false;
 
 		for (int i = 0; i + 1 < insns.Count; i++) {
-			Ic10Instruction sub = insns[i];
-			Ic10Instruction br = insns[i + 1];
-			if (sub.IsLabel || sub.Keep || br.IsLabel || br.Keep) continue;
-			if (sub.Opcode != "sub" || sub.Args.Count != 3 || !sub.Args[0].IsRegister0To15) continue;
-			if (br.Args.Count != 2 || !br.Args[0].IsRegister0To15) continue;
-			if (!SubZeroBranchToDirect.TryGetValue(br.Opcode, out string fusedOp)) continue;
-
-			int tempReg = sub.Args[0].RegisterIndex;
-			if (br.Args[0].RegisterIndex != tempReg) continue;
-			if ((liveness.LiveOut[i + 1] & (1u << tempReg)) != 0u) continue;
-
-			insns[i] = new Ic10Instruction {
-				Opcode = fusedOp,
-				Args = new List<Ic10Operand> { sub.Args[1].Clone(), sub.Args[2].Clone(), br.Args[1].Clone() },
-				Origin = sub.Origin
-			};
-			insns.RemoveAt(i + 1);
-			changed = true;
-			liveness = Ic10Cfg.ComputeLiveness(program);
+			if (TryFuseSubAndBranchAt(insns, i, liveness.LiveOut[i + 1])) {
+				changed = true;
+				liveness = Ic10Cfg.ComputeLiveness(program);
+			}
 		}
-
 		return changed;
+	}
+
+	private static bool TryFuseSubAndBranchAt(List<Ic10Instruction> insns, int i, uint liveAfter) {
+		Ic10Instruction sub = insns[i];
+		Ic10Instruction br = insns[i + 1];
+		if (!IsModifiablePair(sub, br)) return false;
+		if (sub.Opcode != "sub" || sub.Args.Count != 3 || !sub.Args[0].IsRegister0To15) return false;
+		if (br.Args.Count != 2 || !br.Args[0].IsRegister0To15) return false;
+		if (!SubZeroBranchToDirect.TryGetValue(br.Opcode, out string fusedOp)) return false;
+
+		int tempReg = sub.Args[0].RegisterIndex;
+		if (br.Args[0].RegisterIndex != tempReg || (liveAfter & (1u << tempReg)) != 0u) return false;
+
+		insns[i] = new Ic10Instruction {
+			Opcode = fusedOp,
+			Args = new List<Ic10Operand> { sub.Args[1].Clone(), sub.Args[2].Clone(), br.Args[1].Clone() },
+			Origin = sub.Origin
+		};
+		insns.RemoveAt(i + 1);
+		return true;
 	}
 
 	/// <summary>Fuses <c>max rT x lo; min rD rT hi</c> (or swapped) into <c>clamp rD x lo hi</c> when <c>lo &lt;= hi</c>.</summary>
@@ -156,43 +172,70 @@ internal static class Ic10PeepholePasses {
 		bool changed = false;
 
 		for (int i = 0; i + 1 < insns.Count; i++) {
-			Ic10Instruction first = insns[i];
-			Ic10Instruction second = insns[i + 1];
-			if (first.IsLabel || first.Keep || second.IsLabel || second.Keep) continue;
-			if (first.Args.Count != 3 || second.Args.Count != 3) continue;
-			if (!first.Args[0].IsRegister0To15 || !second.Args[0].IsRegister0To15) continue;
+			if (TryFuseClampAt(insns, i, liveness.LiveOut[i + 1])) {
+				changed = true;
+				liveness = Ic10Cfg.ComputeLiveness(program);
+			}
+		}
+		return changed;
+	}
 
-			bool maxThenMin = first.Opcode == "max" && second.Opcode == "min";
-			bool minThenMax = first.Opcode == "min" && second.Opcode == "max";
-			if (!maxThenMin && !minThenMax) continue;
-
-			int tempReg = first.Args[0].RegisterIndex;
-			int dstReg = second.Args[0].RegisterIndex;
-			if (tempReg != dstReg && (liveness.LiveOut[i + 1] & (1u << tempReg)) != 0u) continue;
-
-			if (!TrySplitValueAndConst(first.Args[1], first.Args[2], out Ic10Operand xOp, out double c1)) continue;
-			if (!TrySplitRegAndConst(second.Args[1], second.Args[2], tempReg, out double c2)) continue;
-
-			double lo = maxThenMin ? c1 : c2;
-			double hi = maxThenMin ? c2 : c1;
-			if (double.IsNaN(lo) || double.IsNaN(hi) || lo > hi) continue;
-
-			insns[i] = new Ic10Instruction {
-				Opcode = "clamp",
-				Args = new List<Ic10Operand> {
-					second.Args[0].Clone(),
-					xOp.Clone(),
-					Ic10Operand.FromNumber(lo),
-					Ic10Operand.FromNumber(hi)
-				},
-				Origin = first.Origin
-			};
-			insns.RemoveAt(i + 1);
-			changed = true;
-			liveness = Ic10Cfg.ComputeLiveness(program);
+	private static bool TryFuseClampAt(List<Ic10Instruction> insns, int i, uint liveAfter) {
+		Ic10Instruction first = insns[i];
+		Ic10Instruction second = insns[i + 1];
+		if (!TryMatchClampPair(first, second, liveAfter, out bool maxThenMin, out int tempReg)) return false;
+		if (!TryExtractClampBounds(first, second, maxThenMin, tempReg, out Ic10Operand xOp, out double lo, out double hi)) {
+			return false;
 		}
 
-		return changed;
+		insns[i] = new Ic10Instruction {
+			Opcode = "clamp",
+			Args = new List<Ic10Operand> {
+				second.Args[0].Clone(), xOp.Clone(), Ic10Operand.FromNumber(lo), Ic10Operand.FromNumber(hi)
+			},
+			Origin = first.Origin
+		};
+		insns.RemoveAt(i + 1);
+		return true;
+	}
+
+	private static bool TryMatchClampPair(
+		Ic10Instruction first,
+		Ic10Instruction second,
+		uint liveAfter,
+		out bool maxThenMin,
+		out int tempReg
+	) {
+		maxThenMin = first.Opcode == "max" && second.Opcode == "min";
+		bool minThenMax = first.Opcode == "min" && second.Opcode == "max";
+		tempReg = -1;
+		if ((!maxThenMin && !minThenMax) || !IsModifiablePair(first, second)) return false;
+		if (!HasBinaryRegDst(first) || !HasBinaryRegDst(second)) return false;
+
+		tempReg = first.Args[0].RegisterIndex;
+		return IsDeadOrSame(tempReg, second.Args[0].RegisterIndex, liveAfter);
+	}
+
+	private static bool HasBinaryRegDst(Ic10Instruction insn) =>
+		insn.Args.Count == 3 && insn.Args[0].IsRegister0To15;
+
+	private static bool TryExtractClampBounds(
+		Ic10Instruction first,
+		Ic10Instruction second,
+		bool maxThenMin,
+		int tempReg,
+		out Ic10Operand xOp,
+		out double lo,
+		out double hi
+	) {
+		lo = 0.0;
+		hi = 0.0;
+		if (!TrySplitValueAndConst(first.Args[1], first.Args[2], out xOp, out double c1)) return false;
+		if (!TrySplitRegAndConst(second.Args[1], second.Args[2], tempReg, out double c2)) return false;
+
+		lo = maxThenMin ? c1 : c2;
+		hi = maxThenMin ? c2 : c1;
+		return !double.IsNaN(lo) && !double.IsNaN(hi) && lo <= hi;
 	}
 
 	/// <summary>
@@ -209,89 +252,107 @@ internal static class Ic10PeepholePasses {
 		bool changed = false;
 
 		for (int i = 0; i + 2 < insns.Count; i++) {
-			Ic10Instruction clp = insns[i];
-			if (clp.IsLabel || clp.Keep || clp.Opcode != "clamp" || clp.Args.Count != 4 || !clp.Args[0].IsRegister0To15) continue;
-			if (!clp.Args[2].IsNumber || clp.Args[2].NumberValue != 0.0) continue;
-			if (!clp.Args[3].IsNumber || clp.Args[3].NumberValue != 1.0) continue;
-
-			int rF = clp.Args[0].RegisterIndex;
-
-			// 4-line form: clamp rF rawF 0 1; sub rT b a; mul rMul rT rF; add rD a rMul
-			if (i + 3 < insns.Count) {
-				Ic10Instruction sub = insns[i + 1];
-				Ic10Instruction mul = insns[i + 2];
-				Ic10Instruction add = insns[i + 3];
-
-				if (!sub.IsLabel && !sub.Keep && !mul.IsLabel && !mul.Keep && !add.IsLabel && !add.Keep
-					&& sub.Opcode == "sub" && sub.Args.Count == 3 && sub.Args[0].IsRegister0To15
-					&& mul.Opcode == "mul" && mul.Args.Count == 3 && mul.Args[0].IsRegister0To15
-					&& add.Opcode == "add" && add.Args.Count == 3 && add.Args[0].IsRegister0To15) {
-					int rT = sub.Args[0].RegisterIndex;
-					int rMul = mul.Args[0].RegisterIndex;
-					int rD = add.Args[0].RegisterIndex;
-					Ic10Operand bOp = sub.Args[1];
-					Ic10Operand aOp = sub.Args[2];
-
-					if (OperandsMatchPair(mul.Args[1], mul.Args[2], rT, rF)
-						&& OperandsMatchRegAndOp(add.Args[1], add.Args[2], rMul, aOp)
-						&& !OperandUsesReg(aOp, rF) && !OperandUsesReg(bOp, rF)
-						&& !OperandUsesReg(aOp, rT) && rT != rF) {
-						uint liveAfter = liveness.LiveOut[i + 3];
-						if ((rF == rD || (liveAfter & (1u << rF)) == 0u)
-							&& (rT == rD || (liveAfter & (1u << rT)) == 0u)
-							&& (rMul == rD || (liveAfter & (1u << rMul)) == 0u)) {
-							insns[i] = new Ic10Instruction {
-								Opcode = "lerp",
-								Args = new List<Ic10Operand> { add.Args[0].Clone(), aOp.Clone(), bOp.Clone(), clp.Args[1].Clone() },
-								Origin = clp.Origin
-							};
-							insns.RemoveRange(i + 1, 3);
-							changed = true;
-							liveness = Ic10Cfg.ComputeLiveness(program);
-							continue;
-						}
-					}
-				}
-			}
-
-			// 3-line constant-endpoint form (after `sub b a` folded to `delta`):
-			// clamp rF rawF 0 1; mul rMul delta rF; add rD aConst rMul -> lerp rD aConst (aConst+delta) rawF
-			{
-				Ic10Instruction mul = insns[i + 1];
-				Ic10Instruction add = insns[i + 2];
-				if (!mul.IsLabel && !mul.Keep && !add.IsLabel && !add.Keep
-					&& mul.Opcode == "mul" && mul.Args.Count == 3 && mul.Args[0].IsRegister0To15
-					&& add.Opcode == "add" && add.Args.Count == 3 && add.Args[0].IsRegister0To15) {
-					int rMul = mul.Args[0].RegisterIndex;
-					int rD = add.Args[0].RegisterIndex;
-					if (TrySplitRegAndConst(mul.Args[1], mul.Args[2], rF, out double delta)
-						&& TrySplitRegAndConst(add.Args[1], add.Args[2], rMul, out double aConst)) {
-						double bConst = aConst + delta;
-						uint liveAfter = liveness.LiveOut[i + 2];
-						if (!double.IsNaN(bConst) && !double.IsInfinity(bConst)
-							&& (rF == rD || (liveAfter & (1u << rF)) == 0u)
-							&& (rMul == rD || (liveAfter & (1u << rMul)) == 0u)) {
-							insns[i] = new Ic10Instruction {
-								Opcode = "lerp",
-								Args = new List<Ic10Operand> {
-									add.Args[0].Clone(),
-									Ic10Operand.FromNumber(aConst),
-									Ic10Operand.FromNumber(bConst),
-									clp.Args[1].Clone()
-								},
-								Origin = clp.Origin
-							};
-							insns.RemoveRange(i + 1, 2);
-							changed = true;
-							liveness = Ic10Cfg.ComputeLiveness(program);
-						}
-					}
-				}
+			if (!IsUnitClamp(insns[i])) continue;
+			if (TryFuseFourLineLerpAt(insns, i, liveness) || TryFuseThreeLineLerpAt(insns, i, liveness)) {
+				changed = true;
+				liveness = Ic10Cfg.ComputeLiveness(program);
 			}
 		}
-
 		return changed;
 	}
+
+	private static bool IsUnitClamp(Ic10Instruction insn) =>
+		!insn.IsLabel
+		&& !insn.Keep
+		&& insn.Opcode == "clamp"
+		&& insn.Args.Count == 4
+		&& insn.Args[0].IsRegister0To15
+		&& insn.Args[2].IsNumber && Ic10Isa.IsZero(insn.Args[2].NumberValue)
+		&& insn.Args[3].IsNumber && Ic10Isa.AreNumbersEqual(insn.Args[3].NumberValue, 1.0);
+
+	private static bool TryFuseFourLineLerpAt(List<Ic10Instruction> insns, int i, Ic10Cfg.LivenessInfo liveness) {
+		if (i + 3 >= insns.Count) return false;
+		Ic10Instruction clp = insns[i];
+		Ic10Instruction sub = insns[i + 1];
+		Ic10Instruction mul = insns[i + 2];
+		Ic10Instruction add = insns[i + 3];
+
+		if (!IsBinaryRegOp(sub, "sub") || !IsBinaryRegOp(mul, "mul") || !IsBinaryRegOp(add, "add")) return false;
+
+		int rF = clp.Args[0].RegisterIndex;
+		int rT = sub.Args[0].RegisterIndex;
+		int rMul = mul.Args[0].RegisterIndex;
+		int rD = add.Args[0].RegisterIndex;
+		Ic10Operand bOp = sub.Args[1];
+		Ic10Operand aOp = sub.Args[2];
+
+		if (!IsFourLineLerpDataflowValid(mul, add, rF, rT, rMul, aOp, bOp)) return false;
+		uint liveAfter = liveness.LiveOut[i + 3];
+		if (!IsDeadOrSame(rF, rD, liveAfter) || !IsDeadOrSame(rT, rD, liveAfter) || !IsDeadOrSame(rMul, rD, liveAfter)) {
+			return false;
+		}
+
+		insns[i] = new Ic10Instruction {
+			Opcode = "lerp",
+			Args = new List<Ic10Operand> { add.Args[0].Clone(), aOp.Clone(), bOp.Clone(), clp.Args[1].Clone() },
+			Origin = clp.Origin
+		};
+		insns.RemoveRange(i + 1, 3);
+		return true;
+	}
+
+	private static bool IsFourLineLerpDataflowValid(
+		Ic10Instruction mul,
+		Ic10Instruction add,
+		int rF,
+		int rT,
+		int rMul,
+		Ic10Operand aOp,
+		Ic10Operand bOp
+	) => rT != rF
+		&& OperandsMatchPair(mul.Args[1], mul.Args[2], rT, rF)
+		&& OperandsMatchRegAndOp(add.Args[1], add.Args[2], rMul, aOp)
+		&& !OperandUsesReg(aOp, rF)
+		&& !OperandUsesReg(bOp, rF)
+		&& !OperandUsesReg(aOp, rT);
+
+	private static bool TryFuseThreeLineLerpAt(List<Ic10Instruction> insns, int i, Ic10Cfg.LivenessInfo liveness) {
+		Ic10Instruction clp = insns[i];
+		Ic10Instruction mul = insns[i + 1];
+		Ic10Instruction add = insns[i + 2];
+		if (!IsBinaryRegOp(mul, "mul") || !IsBinaryRegOp(add, "add")) return false;
+
+		int rF = clp.Args[0].RegisterIndex;
+		int rMul = mul.Args[0].RegisterIndex;
+		int rD = add.Args[0].RegisterIndex;
+		if (!TrySplitRegAndConst(mul.Args[1], mul.Args[2], rF, out double delta)
+			|| !TrySplitRegAndConst(add.Args[1], add.Args[2], rMul, out double aConst)) {
+			return false;
+		}
+
+		double bConst = aConst + delta;
+		uint liveAfter = liveness.LiveOut[i + 2];
+		if (double.IsNaN(bConst) || double.IsInfinity(bConst)
+			|| !IsDeadOrSame(rF, rD, liveAfter) || !IsDeadOrSame(rMul, rD, liveAfter)) {
+			return false;
+		}
+
+		insns[i] = new Ic10Instruction {
+			Opcode = "lerp",
+			Args = new List<Ic10Operand> {
+				add.Args[0].Clone(), Ic10Operand.FromNumber(aConst), Ic10Operand.FromNumber(bConst), clp.Args[1].Clone()
+			},
+			Origin = clp.Origin
+		};
+		insns.RemoveRange(i + 1, 2);
+		return true;
+	}
+
+	private static bool IsBinaryRegOp(Ic10Instruction insn, string opcode) =>
+		!insn.IsLabel && !insn.Keep && insn.Opcode == opcode && insn.Args.Count == 3 && insn.Args[0].IsRegister0To15;
+
+	private static bool IsDeadOrSame(int reg, int dstReg, uint liveAfter) =>
+		reg == dstReg || (liveAfter & (1u << reg)) == 0u;
 
 	/// <summary>Collapses <c>or rT a b; not rD rT</c> into IC10's native single-line <c>nor rD a b</c>.</summary>
 	public static bool SynthesiseNor(Ic10Program program) {
@@ -302,28 +363,33 @@ internal static class Ic10PeepholePasses {
 		bool changed = false;
 
 		for (int i = 0; i + 1 < insns.Count; i++) {
-			Ic10Instruction orInsn = insns[i];
-			Ic10Instruction notInsn = insns[i + 1];
-			if (orInsn.IsLabel || orInsn.Keep || notInsn.IsLabel || notInsn.Keep) continue;
-			if (orInsn.Opcode != "or" || orInsn.Args.Count != 3 || !orInsn.Args[0].IsRegister0To15) continue;
-			if (notInsn.Opcode != "not" || notInsn.Args.Count != 2 || !notInsn.Args[0].IsRegister0To15 || !notInsn.Args[1].IsRegister0To15) continue;
+			if (TrySynthesiseNorAt(insns, i, liveness.LiveOut[i + 1])) {
+				changed = true;
+				liveness = Ic10Cfg.ComputeLiveness(program);
+			}
+		}
+		return changed;
+	}
 
-			int rT = orInsn.Args[0].RegisterIndex;
-			int rD = notInsn.Args[0].RegisterIndex;
-			if (notInsn.Args[1].RegisterIndex != rT) continue;
-			if (rT != rD && (liveness.LiveOut[i + 1] & (1u << rT)) != 0u) continue;
-
-			insns[i] = new Ic10Instruction {
-				Opcode = "nor",
-				Args = new List<Ic10Operand> { notInsn.Args[0].Clone(), orInsn.Args[1].Clone(), orInsn.Args[2].Clone() },
-				Origin = orInsn.Origin
-			};
-			insns.RemoveAt(i + 1);
-			changed = true;
-			liveness = Ic10Cfg.ComputeLiveness(program);
+	private static bool TrySynthesiseNorAt(List<Ic10Instruction> insns, int i, uint liveAfter) {
+		Ic10Instruction orInsn = insns[i];
+		Ic10Instruction notInsn = insns[i + 1];
+		if (!IsBinaryRegOp(orInsn, "or") || notInsn.IsLabel || notInsn.Keep) return false;
+		if (notInsn.Opcode != "not" || notInsn.Args.Count != 2 || !notInsn.Args[0].IsRegister0To15 || !notInsn.Args[1].IsRegister0To15) {
+			return false;
 		}
 
-		return changed;
+		int rT = orInsn.Args[0].RegisterIndex;
+		int rD = notInsn.Args[0].RegisterIndex;
+		if (notInsn.Args[1].RegisterIndex != rT || !IsDeadOrSame(rT, rD, liveAfter)) return false;
+
+		insns[i] = new Ic10Instruction {
+			Opcode = "nor",
+			Args = new List<Ic10Operand> { notInsn.Args[0].Clone(), orInsn.Args[1].Clone(), orInsn.Args[2].Clone() },
+			Origin = orInsn.Origin
+		};
+		insns.RemoveAt(i + 1);
+		return true;
 	}
 
 	/// <summary>Tail-call optimisation: collapses <c>jal target; j ra</c> into <c>j target</c>.</summary>
@@ -332,19 +398,19 @@ internal static class Ic10PeepholePasses {
 		bool changed = false;
 
 		for (int i = 0; i + 1 < insns.Count; i++) {
-			Ic10Instruction call = insns[i];
-			Ic10Instruction ret = insns[i + 1];
-			if (call.IsLabel || call.Keep || ret.IsLabel || ret.Keep) continue;
-			if (call.Opcode != "jal" || call.Args.Count != 1 || call.Args[0].Kind != Ic10OperandKind.LabelRef) continue;
-			if (ret.Opcode != "j" || ret.Args.Count != 1 || ret.Args[0].Kind != Ic10OperandKind.Register || ret.Args[0].RegisterIndex != Ic10Isa.RegRa) continue;
-
-			call.Opcode = "j";
-			insns.RemoveAt(i + 1);
-			changed = true;
+			if (IsTailCallPair(insns[i], insns[i + 1])) {
+				insns[i].Opcode = "j";
+				insns.RemoveAt(i + 1);
+				changed = true;
+			}
 		}
-
 		return changed;
 	}
+
+	private static bool IsTailCallPair(Ic10Instruction call, Ic10Instruction ret) =>
+		IsModifiablePair(call, ret)
+		&& call.Opcode == "jal" && call.Args.Count == 1 && call.Args[0].Kind == Ic10OperandKind.LabelRef
+		&& ret.Opcode == "j" && ret.Args.Count == 1 && ret.Args[0].Kind == Ic10OperandKind.Register && ret.Args[0].RegisterIndex == Ic10Isa.RegRa;
 
 	/// <summary>
 	/// Deletes an earlier <c>s dev prop A</c> within the same basic block when a later <c>s dev prop B</c>
@@ -354,42 +420,7 @@ internal static class Ic10PeepholePasses {
 		List<Ic10Instruction> insns = program.Instructions;
 		if (insns.Count < 2) return false;
 
-		Dictionary<string, int> pendingWrites = new(StringComparer.Ordinal);
-		HashSet<int> toDelete = new();
-
-		for (int i = 0; i < insns.Count; i++) {
-			Ic10Instruction insn = insns[i];
-			if (insn.IsLabel || Ic10Isa.IsBranchOrJump(insn.Opcode) || insn.Opcode == "yield" || insn.Opcode == "sleep" || insn.Opcode == "hcf") {
-				pendingWrites.Clear();
-				continue;
-			}
-
-			// Any batch or indirect device read/write conservatively flushes pending writes.
-			if (insn.Opcode == "lb" || insn.Opcode == "lbs" || insn.Opcode == "lbn" || insn.Opcode == "lbns"
-				|| insn.Opcode == "ld" || insn.Opcode == "sd" || insn.Opcode == "sb" || insn.Opcode == "sbn"
-				|| insn.Opcode == "sbs" || insn.Opcode == "get" || insn.Opcode == "getd" || insn.Opcode == "put" || insn.Opcode == "putd") {
-				pendingWrites.Clear();
-				continue;
-			}
-
-			if (insn.Opcode == "l" || insn.Opcode == "ls" || insn.Opcode == "lr") {
-				// Invalidate pending writes for this specific device.
-				if (insn.Args.Count >= 2) {
-					RemoveDeviceFromPending(pendingWrites, insn.Args[1].Text + insn.Args[1].Suffix);
-				}
-				continue;
-			}
-
-			if (insn.Opcode == "s" && insn.Args.Count == 3 && insn.Args[0].Kind == Ic10OperandKind.Device && !insn.Keep) {
-				string devKey = insn.Args[0].Text + insn.Args[0].Suffix;
-				string fullKey = devKey + "\t" + insn.Args[1].Text;
-				if (pendingWrites.TryGetValue(fullKey, out int prevIdx)) {
-					toDelete.Add(prevIdx);
-				}
-				pendingWrites[fullKey] = i;
-			}
-		}
-
+		HashSet<int> toDelete = FindDeadDeviceWriteIndices(insns);
 		if (toDelete.Count == 0) return false;
 
 		List<Ic10Instruction> kept = new(insns.Count - toDelete.Count);
@@ -398,6 +429,51 @@ internal static class Ic10PeepholePasses {
 		}
 		program.Instructions = kept;
 		return true;
+	}
+
+	private static HashSet<int> FindDeadDeviceWriteIndices(List<Ic10Instruction> insns) {
+		Dictionary<string, int> pendingWrites = new(StringComparer.Ordinal);
+		HashSet<int> toDelete = new();
+
+		for (int i = 0; i < insns.Count; i++) {
+			TrackDeviceWriteState(insns[i], i, pendingWrites, toDelete);
+		}
+		return toDelete;
+	}
+
+	private static void TrackDeviceWriteState(
+		Ic10Instruction insn,
+		int index,
+		Dictionary<string, int> pendingWrites,
+		HashSet<int> toDelete
+	) {
+		if (insn.IsLabel || Ic10Isa.IsBranchOrJump(insn.Opcode) || DeviceWriteBarrierOps.Contains(insn.Opcode)) {
+			pendingWrites.Clear();
+			return;
+		}
+		if (DirectDeviceReadOps.Contains(insn.Opcode)) {
+			if (insn.Args.Count >= 2) {
+				RemoveDeviceFromPending(pendingWrites, insn.Args[1].Text + insn.Args[1].Suffix);
+			}
+			return;
+		}
+		RecordDirectDeviceWrite(insn, index, pendingWrites, toDelete);
+	}
+
+	private static void RecordDirectDeviceWrite(
+		Ic10Instruction insn,
+		int index,
+		Dictionary<string, int> pendingWrites,
+		HashSet<int> toDelete
+	) {
+		if (insn.Keep || insn.Opcode != "s" || insn.Args.Count != 3 || insn.Args[0].Kind != Ic10OperandKind.Device) {
+			return;
+		}
+		string fullKey = insn.Args[0].Text + insn.Args[0].Suffix + "\t" + insn.Args[1].Text;
+		if (pendingWrites.TryGetValue(fullKey, out int prevIdx)) {
+			toDelete.Add(prevIdx);
+		}
+		pendingWrites[fullKey] = index;
 	}
 
 	/// <summary>
@@ -413,78 +489,111 @@ internal static class Ic10PeepholePasses {
 		bool changed = false;
 
 		for (int i = 0; i + 5 < insns.Count; i++) {
-			Ic10Instruction br = insns[i];
-			Ic10Instruction armA = insns[i + 1];
-			Ic10Instruction jmpEnd = insns[i + 2];
-			Ic10Instruction elseLbl = insns[i + 3];
-			Ic10Instruction armB = insns[i + 4];
-
-			if (br.IsLabel || br.Keep || armA.IsLabel || armA.Keep || jmpEnd.IsLabel || jmpEnd.Keep) continue;
-			if (!elseLbl.IsLabel || elseLbl.Keep || armB.IsLabel || armB.Keep) continue;
-
-			bool isBeqz = br.Opcode == "beqz";
-			bool isBnez = br.Opcode == "bnez";
-			if (!isBeqz && !isBnez) continue;
-			if (br.Args.Count != 2 || br.Args[1].Kind != Ic10OperandKind.LabelRef) continue;
-			if (!string.Equals(br.Args[1].Text, elseLbl.LabelName, StringComparison.Ordinal)) continue;
-			if (!refCounts.TryGetValue(elseLbl.LabelName, out int elseRefs) || elseRefs != 1) continue;
-
-			if (!ArithmeticDiamondOps.Contains(armA.Opcode) || armA.Opcode != armB.Opcode) continue;
-			if (armA.Args.Count != 3 || armB.Args.Count != 3) continue;
-			if (!armA.Args[0].IsRegister0To15 || !armB.Args[0].IsRegister0To15) continue;
-
-			int rD = armA.Args[0].RegisterIndex;
-			if (armB.Args[0].RegisterIndex != rD) continue;
-			if (!armA.Args[1].IsRegister0To15 || armA.Args[1].RegisterIndex != rD) continue;
-			if (!armB.Args[1].IsRegister0To15 || armB.Args[1].RegisterIndex != rD) continue;
-			if (!IsScalar(br.Args[0]) || !IsScalar(armA.Args[2]) || !IsScalar(armB.Args[2])) continue;
-
-			if (jmpEnd.Opcode != "j" || jmpEnd.Args.Count != 1 || jmpEnd.Args[0].Kind != Ic10OperandKind.LabelRef) continue;
-			string endName = jmpEnd.Args[0].Text;
-			bool hasEnd = false;
-			for (int k = i + 5; k < insns.Count && insns[k].IsLabel; k++) {
-				if (string.Equals(insns[k].LabelName, endName, StringComparison.Ordinal)) {
-					hasEnd = true;
-					break;
-				}
+			if (TryConvertArithmeticDiamondAt(insns, i, liveness, refCounts)) {
+				changed = true;
+				liveness = Ic10Cfg.ComputeLiveness(program);
+				refCounts = Ic10Cfg.CountLabelReferences(insns);
 			}
-			if (!hasEnd) continue;
-
-			// Find a spare register rS dead across the entire diamond (and not rD or any operand).
-			uint busy = liveness.LiveIn[i] | liveness.LiveOut[i + 4] | (1u << rD)
-				| armA.GetReadMask() | armB.GetReadMask() | br.GetReadMask();
-			int scratchReg = -1;
-			for (int r = 0; r < 16; r++) {
-				if ((busy & (1u << r)) == 0u) {
-					scratchReg = r;
-					break;
-				}
-			}
-			if (scratchReg < 0) continue;
-
-			Ic10Operand valNonZero = isBeqz ? armA.Args[2].Clone() : armB.Args[2].Clone();
-			Ic10Operand valZero = isBeqz ? armB.Args[2].Clone() : armA.Args[2].Clone();
-
-			Ic10Instruction sel = new() {
-				Opcode = "select",
-				Args = new List<Ic10Operand> { Ic10Operand.FromRegister(scratchReg), br.Args[0].Clone(), valNonZero, valZero },
-				Origin = br.Origin
-			};
-			Ic10Instruction opInsn = new() {
-				Opcode = armA.Opcode,
-				Args = new List<Ic10Operand> { Ic10Operand.FromRegister(rD), Ic10Operand.FromRegister(rD), Ic10Operand.FromRegister(scratchReg) },
-				Origin = armA.Origin
-			};
-
-			insns[i] = sel;
-			insns[i + 1] = opInsn;
-			insns.RemoveRange(i + 2, 3);
-			changed = true;
-			liveness = Ic10Cfg.ComputeLiveness(program);
-			refCounts = Ic10Cfg.CountLabelReferences(insns);
 		}
-
 		return changed;
+	}
+
+	private static bool TryConvertArithmeticDiamondAt(
+		List<Ic10Instruction> insns,
+		int i,
+		Ic10Cfg.LivenessInfo liveness,
+		Dictionary<string, int> refCounts
+	) {
+		if (!TryMatchArithmeticDiamondHeader(insns, i, refCounts, out bool isBeqz)) return false;
+		if (!TryMatchArithmeticDiamondArms(insns, i, out int rD)) return false;
+
+		uint busy = liveness.LiveIn[i] | liveness.LiveOut[i + 4] | (1u << rD)
+			| insns[i + 1].GetReadMask() | insns[i + 4].GetReadMask() | insns[i].GetReadMask();
+		int scratchReg = FindFreeRegister(busy);
+		if (scratchReg < 0) return false;
+
+		ReplaceArithmeticDiamond(insns, i, isBeqz, rD, scratchReg);
+		return true;
+	}
+
+	private static bool TryMatchArithmeticDiamondHeader(List<Ic10Instruction> insns, int i, Dictionary<string, int> refCounts, out bool isBeqz) {
+		isBeqz = false;
+		Ic10Instruction elseLbl = insns[i + 3];
+		if (!elseLbl.IsLabel || elseLbl.Keep) return false;
+		if (!refCounts.TryGetValue(elseLbl.LabelName, out int elseRefs) || elseRefs != 1) return false;
+		if (!TryMatchZeroBranchToLabel(insns[i], elseLbl.LabelName, out isBeqz)) return false;
+		return IsJumpToFollowingLabel(insns, i + 2, i + 5);
+	}
+
+	private static bool TryMatchZeroBranchToLabel(Ic10Instruction br, string labelName, out bool isBeqz) {
+		isBeqz = br.Opcode == "beqz";
+		if (br.IsLabel || br.Keep || (!isBeqz && br.Opcode != "bnez")) return false;
+		return br.Args.Count == 2
+			&& IsScalar(br.Args[0])
+			&& br.Args[1].Kind == Ic10OperandKind.LabelRef
+			&& string.Equals(br.Args[1].Text, labelName, StringComparison.Ordinal);
+	}
+
+	private static bool IsJumpToFollowingLabel(List<Ic10Instruction> insns, int jumpIdx, int labelSearchStart) {
+		Ic10Instruction jmp = insns[jumpIdx];
+		return !jmp.IsLabel && !jmp.Keep
+			&& jmp.Opcode == "j" && jmp.Args.Count == 1 && jmp.Args[0].Kind == Ic10OperandKind.LabelRef
+			&& HasFollowingLabel(insns, labelSearchStart, jmp.Args[0].Text);
+	}
+
+	private static bool TryMatchArithmeticDiamondArms(List<Ic10Instruction> insns, int i, out int rD) {
+		rD = -1;
+		Ic10Instruction armA = insns[i + 1];
+		Ic10Instruction armB = insns[i + 4];
+		if (!IsModifiablePair(armA, armB) || !ArithmeticDiamondOps.Contains(armA.Opcode) || armA.Opcode != armB.Opcode) {
+			return false;
+		}
+		if (!IsSelfAccumulatingArm(armA, out rD)) return false;
+		return IsSelfAccumulatingArm(armB, out int rDb) && rDb == rD;
+	}
+
+	private static bool IsSelfAccumulatingArm(Ic10Instruction arm, out int rD) {
+		rD = -1;
+		if (arm.Args.Count != 3 || !arm.Args[0].IsRegister0To15) return false;
+		rD = arm.Args[0].RegisterIndex;
+		return OperandUsesReg(arm.Args[1], rD) && IsScalar(arm.Args[2]);
+	}
+
+	private static bool HasFollowingLabel(List<Ic10Instruction> insns, int startIdx, string labelName) {
+		for (int k = startIdx; k < insns.Count && insns[k].IsLabel; k++) {
+			if (string.Equals(insns[k].LabelName, labelName, StringComparison.Ordinal)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static int FindFreeRegister(uint busyMask) {
+		for (int r = 0; r < 16; r++) {
+			if ((busyMask & (1u << r)) == 0u) return r;
+		}
+		return -1;
+	}
+
+	private static void ReplaceArithmeticDiamond(List<Ic10Instruction> insns, int i, bool isBeqz, int rD, int scratchReg) {
+		Ic10Instruction br = insns[i];
+		Ic10Instruction armA = insns[i + 1];
+		Ic10Instruction armB = insns[i + 4];
+
+		Ic10Operand valNonZero = isBeqz ? armA.Args[2].Clone() : armB.Args[2].Clone();
+		Ic10Operand valZero = isBeqz ? armB.Args[2].Clone() : armA.Args[2].Clone();
+
+		insns[i] = new Ic10Instruction {
+			Opcode = "select",
+			Args = new List<Ic10Operand> { Ic10Operand.FromRegister(scratchReg), br.Args[0].Clone(), valNonZero, valZero },
+			Origin = br.Origin
+		};
+		insns[i + 1] = new Ic10Instruction {
+			Opcode = armA.Opcode,
+			Args = new List<Ic10Operand> { Ic10Operand.FromRegister(rD), Ic10Operand.FromRegister(rD), Ic10Operand.FromRegister(scratchReg) },
+			Origin = armA.Origin
+		};
+		insns.RemoveRange(i + 2, 3);
 	}
 
 	/// <summary>Rewrites exact binary power-of-two divisions into strictly shorter multiplications (e.g. <c>div x .5</c> -&gt; <c>mul x 2</c>).</summary>
@@ -493,31 +602,43 @@ internal static class Ic10PeepholePasses {
 		bool changed = false;
 
 		for (int i = 0; i < insns.Count; i++) {
-			Ic10Instruction insn = insns[i];
-			if (insn.IsLabel || insn.Keep || insn.Opcode != "div" || insn.Args.Count != 3 || !insn.Args[2].IsNumber) continue;
-
-			double d = insn.Args[2].NumberValue;
-			if (d == 0.0 || double.IsNaN(d) || double.IsInfinity(d)) continue;
-
-			// Exact binary reciprocals for negative powers of two (0.5 -> 2, 0.25 -> 4, 0.125 -> 8, 0.0625 -> 16, etc.).
-			double inv = 1.0 / d;
-			if (IsExactPowerOfTwo(Math.Abs(inv)) && 1.0 / inv == d) {
-				string oldTok = Ic10CodeGen.FormatShortestNumber(d, insn.Args[2].Text);
-				string newTok = Ic10CodeGen.FormatShortestNumber(inv);
-				if (newTok.Length < oldTok.Length) {
-					insn.Opcode = "mul";
-					insn.Args[2] = Ic10Operand.FromNumber(inv, newTok);
-					changed = true;
-				}
-			}
+			changed |= TryReduceDivToMul(insns[i]);
 		}
-
 		return changed;
 	}
 
+	private static bool TryReduceDivToMul(Ic10Instruction insn) {
+		if (!TryReadFiniteNonZeroDivisor(insn, out double d)) return false;
+
+		double inv = 1.0 / d;
+		if (!IsExactPowerOfTwo(Math.Abs(inv)) || !Ic10Isa.AreNumbersEqual(1.0 / inv, d)) return false;
+
+		string oldTok = Ic10CodeGen.FormatShortestNumber(d, insn.Args[2].Text);
+		string newTok = Ic10CodeGen.FormatShortestNumber(inv);
+		if (newTok.Length >= oldTok.Length) return false;
+
+		insn.Opcode = "mul";
+		insn.Args[2] = Ic10Operand.FromNumber(inv, newTok);
+		return true;
+	}
+
+	private static bool TryReadFiniteNonZeroDivisor(Ic10Instruction insn, out double divisor) {
+		divisor = 0.0;
+		if (insn.IsLabel || insn.Keep || insn.Opcode != "div" || insn.Args.Count != 3 || !insn.Args[2].IsNumber) {
+			return false;
+		}
+		double d = insn.Args[2].NumberValue;
+		if (Ic10Isa.IsZero(d) || double.IsNaN(d) || double.IsInfinity(d)) return false;
+		divisor = d;
+		return true;
+	}
+
+	private static bool IsModifiablePair(Ic10Instruction a, Ic10Instruction b) =>
+		!a.IsLabel && !a.Keep && !b.IsLabel && !b.Keep;
+
 	/// <summary>Returns <c>true</c> if <paramref name="v"/> is a positive exact power of two.</summary>
 	private static bool IsExactPowerOfTwo(double v) {
-		if (v < 2.0 || v > 1048576.0 || Math.Truncate(v) != v) return false;
+		if (v < 2.0 || v > 1048576.0 || !Ic10Isa.AreNumbersEqual(Math.Truncate(v), v)) return false;
 		long lv = (long)v;
 		return (lv & (lv - 1)) == 0;
 	}
@@ -564,13 +685,17 @@ internal static class Ic10PeepholePasses {
 		string prefix = devPrefix + "\t";
 		List<string> stale = null;
 		foreach (string key in pending.Keys) {
-			if (key.StartsWith(prefix, StringComparison.Ordinal)) {
-				stale ??= new List<string>();
-				stale.Add(key);
-			}
+			CollectIfStartsWith(key, prefix, ref stale);
 		}
 		if (stale != null) {
 			for (int i = 0; i < stale.Count; i++) pending.Remove(stale[i]);
+		}
+	}
+
+	private static void CollectIfStartsWith(string key, string prefix, ref List<string> stale) {
+		if (key.StartsWith(prefix, StringComparison.Ordinal)) {
+			stale ??= new List<string>();
+			stale.Add(key);
 		}
 	}
 }

@@ -52,11 +52,9 @@ internal static class AirlockCrewPresets {
 			ByBoardId[boardId] = preset;
 		}
 
-		if (GameManager.IsMainThread && !GameManager.IsBatchMode) {
-			Thing thing = Thing.Find<Thing>(boardId);
-			if (thing is Assets.Scripts.Objects.Items.Motherboard mb) {
-				ConsoleBoardHost.NotifyDirty(mb);
-			}
+		if (GameManager.IsMainThread && !GameManager.IsBatchMode
+			&& ThingLifetime.TryFindAlive(boardId, out Assets.Scripts.Objects.Items.Motherboard mb)) {
+			ConsoleBoardHost.NotifyDirty(mb);
 		}
 	}
 

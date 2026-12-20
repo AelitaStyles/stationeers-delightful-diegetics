@@ -22,18 +22,29 @@ internal static class MedicalMonitorIcons {
 	/// </summary>
 	public static Sprite GetMoodFace(float moodRatio) {
 		if (GameManager.IsBatchMode) return null;
-		int tier = moodRatio >= 0.80f ? 4
-			: moodRatio >= 0.60f ? 3
-			: moodRatio >= 0.40f ? 2
-			: moodRatio >= 0.20f ? 1
-			: 0;
-		return MoodFaces[tier] ??= BuildMoodFaceSprite(tier);
+		int tier = ClassifyMoodTier(moodRatio);
+		if (MoodFaces[tier] == null) {
+			MoodFaces[tier] = BuildMoodFaceSprite(tier);
+		}
+		return MoodFaces[tier];
+	}
+
+	/// <summary>Maps a 0..1 mood ratio to one of five clinical icon tiers (0..4).</summary>
+	private static int ClassifyMoodTier(float moodRatio) {
+		if (moodRatio >= 0.80f) return 4;
+		if (moodRatio >= 0.60f) return 3;
+		if (moodRatio >= 0.40f) return 2;
+		if (moodRatio >= 0.20f) return 1;
+		return 0;
 	}
 
 	/// <summary>Returns a crisp clinical medical cross sprite for the monitor header.</summary>
 	public static Sprite GetMedicalCross() {
 		if (GameManager.IsBatchMode) return null;
-		return _medicalCross ??= BuildMedicalCrossSprite();
+		if (_medicalCross == null) {
+			_medicalCross = BuildMedicalCrossSprite();
+		}
+		return _medicalCross;
 	}
 
 	/// <summary>Destroys cached procedural textures and sprites on plugin shutdown.</summary>
@@ -54,37 +65,53 @@ internal static class MedicalMonitorIcons {
 			canvas.FillCircle(c - 8.5f, c + 6.5f, 3.0f);
 			canvas.FillCircle(c + 8.5f, c + 6.5f, 3.0f);
 
-			// Mouth curvature across tiers: 4 = big grin, 3 = mild smile, 2 = deadpan flat, 1 = frown, 0 = deep frown.
-			float curve = tier switch {
-				4 => 6.8f,
-				3 => 3.6f,
-				2 => 0.0f,
-				1 => -3.6f,
-				_ => -6.8f
-			};
-			float mouthY = tier switch {
-				4 => c - 6.0f,
-				3 => c - 7.5f,
-				2 => c - 9.0f,
-				1 => c - 10.5f,
-				_ => c - 11.5f
-			};
-			float mouthHalfW = tier == 2 ? 10.0f : 11.5f;
-
-			for (int y = 0; y < Size; y++) {
-				for (int x = 0; x < Size; x++) {
-					float dx = (x + 0.5f) - c;
-					if (Mathf.Abs(dx) > mouthHalfW + 3.0f) continue;
-
-					float t = Mathf.Clamp(dx / mouthHalfW, -1f, 1f);
-					float targetY = mouthY - curve * (1f - t * t);
-					float endCapDist = Mathf.Abs(dx) > mouthHalfW ? Mathf.Abs(dx) - mouthHalfW : 0f;
-					float dist = Mathf.Sqrt(((y + 0.5f) - targetY) * ((y + 0.5f) - targetY) + endCapDist * endCapDist);
-					float cov = Mathf.Clamp01(2.2f + 0.75f - dist);
-					if (cov > 0f) canvas.Blend(x, y, cov);
-				}
-			}
+			DrawMoodMouth(canvas, c, tier);
 		});
+	}
+
+	/// <summary>Draws the curved or flat mouth arc for <paramref name="tier"/> (0..4).</summary>
+	private static void DrawMoodMouth(ProceduralIconCanvas canvas, float center, int tier) {
+		float curve = tier switch {
+			4 => 6.8f,
+			3 => 3.6f,
+			2 => 0.0f,
+			1 => -3.6f,
+			_ => -6.8f
+		};
+		float mouthY = tier switch {
+			4 => center - 6.0f,
+			3 => center - 7.5f,
+			2 => center - 9.0f,
+			1 => center - 10.5f,
+			_ => center - 11.5f
+		};
+		float mouthHalfW = tier == 2 ? 10.0f : 11.5f;
+
+		for (int y = 0; y < Size; y++) {
+			DrawMoodMouthRow(canvas, y, center, mouthY, curve, mouthHalfW);
+		}
+	}
+
+	private static void DrawMoodMouthRow(
+		ProceduralIconCanvas canvas,
+		int y,
+		float center,
+		float mouthY,
+		float curve,
+		float mouthHalfW
+	) {
+		for (int x = 0; x < Size; x++) {
+			float dx = (x + 0.5f) - center;
+			if (Mathf.Abs(dx) > mouthHalfW + 3.0f) continue;
+
+			float t = Mathf.Clamp(dx / mouthHalfW, -1f, 1f);
+			float targetY = mouthY - curve * (1f - t * t);
+			float endCapDist = Mathf.Abs(dx) > mouthHalfW ? Mathf.Abs(dx) - mouthHalfW : 0f;
+			float dy = (y + 0.5f) - targetY;
+			float dist = Mathf.Sqrt(dy * dy + endCapDist * endCapDist);
+			float cov = Mathf.Clamp01(2.95f - dist);
+			if (cov > 0f) canvas.Blend(x, y, cov);
+		}
 	}
 
 	/// <summary>Rasters a procedural crisp medical cross icon sprite.</summary>

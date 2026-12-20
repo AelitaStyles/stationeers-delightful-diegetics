@@ -35,6 +35,9 @@ internal static class CartridgeScreenRegistry {
 		if (MedicalCartridgePrefabBuilder.IsMedicalCartridge(cartridge)) {
 			return new MedicalCartridgeAdapter(cartridge);
 		}
+		if (LinkCartridgePrefabBuilder.IsLinkCartridge(cartridge)) {
+			return new LinkCartridgeAdapter(cartridge);
+		}
 		Type cartridgeType = cartridge.GetType();
 		if (cartridgeType.Assembly != typeof(Cartridge).Assembly) {
 			return null;

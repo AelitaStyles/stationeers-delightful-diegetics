@@ -58,30 +58,28 @@ internal static class Ic10RegisterAllocator {
 
 		bool changed = false;
 		for (int i = 0; i + 2 < insns.Count; i++) {
-			Ic10Instruction a = insns[i];
-			Ic10Instruction b = insns[i + 1];
-			Ic10Instruction c = insns[i + 2];
-			if (a.IsLabel || b.IsLabel || c.IsLabel || a.Keep || b.Keep) continue;
-			if (!Ic10Isa.IsPure(a.Opcode) || !Ic10Isa.IsPure(b.Opcode)) continue;
-
-			uint aWrite = a.GetWriteMask();
-			uint aRead = a.GetReadMask();
-			uint bWrite = b.GetWriteMask();
-			uint bRead = b.GetReadMask();
-
-			// Only swap independent instructions (no RAW, WAR, or WAW hazard).
-			if ((aWrite & bRead) != 0u || (bWrite & aRead) != 0u || (aWrite & bWrite) != 0u) continue;
-
-			// If `c` consumes `a`'s output and NOT `b`'s output, sinking `a` closer to `c` shrinks `a`'s live range.
-			uint cRead = c.GetReadMask();
-			if ((aWrite & cRead) != 0u && (bWrite & cRead) == 0u) {
-				insns[i] = b;
-				insns[i + 1] = a;
+			if (CanSinkFirstCloserToConsumer(insns[i], insns[i + 1], insns[i + 2])) {
+				(insns[i], insns[i + 1]) = (insns[i + 1], insns[i]);
 				changed = true;
 			}
 		}
-
 		return changed;
+	}
+
+	private static bool CanSinkFirstCloserToConsumer(Ic10Instruction a, Ic10Instruction b, Ic10Instruction c) {
+		if (c.IsLabel || !AreIndependentPurePair(a, b)) return false;
+		uint cRead = c.GetReadMask();
+		return (a.GetWriteMask() & cRead) != 0u && (b.GetWriteMask() & cRead) == 0u;
+	}
+
+	private static bool AreIndependentPurePair(Ic10Instruction a, Ic10Instruction b) {
+		if (a.IsLabel || b.IsLabel || a.Keep || b.Keep) return false;
+		if (!Ic10Isa.IsPure(a.Opcode) || !Ic10Isa.IsPure(b.Opcode)) return false;
+		uint aWrite = a.GetWriteMask();
+		uint bWrite = b.GetWriteMask();
+		return (aWrite & b.GetReadMask()) == 0u
+			&& (bWrite & a.GetReadMask()) == 0u
+			&& (aWrite & bWrite) == 0u;
 	}
 
 	/// <summary>
@@ -96,30 +94,38 @@ internal static class Ic10RegisterAllocator {
 		ushort[] interference = BuildInterferenceGraph(insns, liveness);
 
 		for (int i = 0; i < insns.Count; i++) {
-			Ic10Instruction insn = insns[i];
-			if (insn.IsLabel || insn.Keep || insn.Opcode != "move" || insn.Args.Count != 2) continue;
-
-			Ic10Operand dst = insn.Args[0];
-			Ic10Operand src = insn.Args[1];
-			if (!dst.IsRegister0To15 || !src.IsRegister0To15) continue;
-			if (!string.IsNullOrEmpty(dst.Suffix) || !string.IsNullOrEmpty(src.Suffix)) continue;
-
-			int d = dst.RegisterIndex;
-			int s = src.RegisterIndex;
-			if (d == s) {
-				insns.RemoveAt(i);
+			if (TryCoalesceMoveAt(insns, i, pinnedMask, interference)) {
 				return true;
 			}
+		}
+		return false;
+	}
 
-			if (((pinnedMask >> d) & 1) != 0 || ((pinnedMask >> s) & 1) != 0) continue;
-			if (((interference[d] >> s) & 1) != 0) continue;
-
-			ReplaceRegister(insns, d, s);
-			insns.RemoveAt(i);
+	private static bool TryCoalesceMoveAt(List<Ic10Instruction> insns, int index, ushort pinnedMask, ushort[] interference) {
+		if (!TryReadPlainRegisterMove(insns[index], out int d, out int s)) return false;
+		if (d == s) {
+			insns.RemoveAt(index);
 			return true;
 		}
+		if (((pinnedMask >> d) & 1) != 0 || ((pinnedMask >> s) & 1) != 0) return false;
+		if (((interference[d] >> s) & 1) != 0) return false;
 
-		return false;
+		ReplaceRegister(insns, d, s);
+		insns.RemoveAt(index);
+		return true;
+	}
+
+	private static bool TryReadPlainRegisterMove(Ic10Instruction insn, out int dstReg, out int srcReg) {
+		dstReg = -1;
+		srcReg = -1;
+		if (insn.IsLabel || insn.Keep || insn.Opcode != "move" || insn.Args.Count != 2) return false;
+		Ic10Operand dst = insn.Args[0];
+		Ic10Operand src = insn.Args[1];
+		if (!dst.IsRegister0To15 || !src.IsRegister0To15) return false;
+		if (!string.IsNullOrEmpty(dst.Suffix) || !string.IsNullOrEmpty(src.Suffix)) return false;
+		dstReg = dst.RegisterIndex;
+		srcReg = src.RegisterIndex;
+		return true;
 	}
 
 	/// <summary>
@@ -131,64 +137,82 @@ internal static class Ic10RegisterAllocator {
 		if (program.HasDynamicJumps) return false;
 		List<Ic10Instruction> insns = program.Instructions;
 		ushort pinnedMask = CollectPinnedMask(insns);
-		Ic10Cfg.LivenessInfo liveness = Ic10Cfg.ComputeLiveness(program);
-		ushort[] graph = BuildInterferenceGraph(insns, liveness);
-
 		int[] refCounts = CountRegisterRefs(insns);
-		bool canHijackRa = !UsesCallsOrRa(insns);
-		bool canHijackSp = !UsesStackOrSp(insns);
 
-		// Build priority-ordered colour palette: 2-byte registers first (r0..r9, ra, sp), then 3-byte (r10..r15).
+		List<int> active = CollectActiveRegistersByHotness(refCounts, pinnedMask);
+		if (active.Count == 0) return false;
+
+		ushort[] graph = BuildInterferenceGraph(insns, Ic10Cfg.ComputeLiveness(program));
+		List<int> palette = BuildColourPalette(!UsesCallsOrRa(insns), !UsesStackOrSp(insns));
+		if (!TryAssignGreedyColours(active, pinnedMask, graph, palette, out int[] colour)) return false;
+		if (!ImprovesRegisterByteCount(refCounts, colour)) return false;
+
+		return ApplyRegisterRemap(insns, colour);
+	}
+
+	private static List<int> BuildColourPalette(bool canHijackRa, bool canHijackSp) {
 		List<int> palette = new(18);
 		for (int r = 0; r <= 9; r++) palette.Add(r);
 		if (canHijackRa) palette.Add(Ic10Isa.RegRa);
 		if (canHijackSp) palette.Add(Ic10Isa.RegSp);
 		for (int r = 10; r <= 15; r++) palette.Add(r);
+		return palette;
+	}
 
-		// Collect active unpinned registers sorted by descending reference count.
+	private static List<int> CollectActiveRegistersByHotness(int[] refCounts, ushort pinnedMask) {
 		List<int> active = new(16);
 		for (int r = 0; r < 16; r++) {
 			if (refCounts[r] > 0 && ((pinnedMask >> r) & 1) == 0) {
 				active.Add(r);
 			}
 		}
-		if (active.Count == 0) return false;
-
 		active.Sort((a, b) => {
 			int cmp = refCounts[b].CompareTo(refCounts[a]);
 			return cmp != 0 ? cmp : a.CompareTo(b);
 		});
+		return active;
+	}
 
-		// Pre-assign pinned registers to themselves.
-		int[] colour = new int[16];
+	private static bool TryAssignGreedyColours(
+		List<int> active,
+		ushort pinnedMask,
+		ushort[] graph,
+		List<int> palette,
+		out int[] colour
+	) {
+		colour = new int[16];
 		for (int r = 0; r < 16; r++) {
 			colour[r] = ((pinnedMask >> r) & 1) != 0 ? r : -1;
 		}
 
-		// Greedy Chaitin-Briggs select in hotness order using the 2-byte-first palette.
 		for (int i = 0; i < active.Count; i++) {
 			int reg = active[i];
-			uint forbidden = 0u;
-			for (int other = 0; other < 16; other++) {
-				if (other == reg) continue;
-				if (((graph[reg] >> other) & 1) != 0 && colour[other] >= 0) {
-					forbidden |= 1u << colour[other];
-				}
-			}
-
-			int chosen = -1;
-			for (int p = 0; p < palette.Count; p++) {
-				int cand = palette[p];
-				if ((forbidden & (1u << cand)) == 0u) {
-					chosen = cand;
-					break;
-				}
-			}
-			if (chosen < 0) return false; // Conservatively abort colouring if palette exhausted.
+			uint forbidden = CollectForbiddenColours(reg, graph, colour);
+			int chosen = PickFirstAllowedColour(palette, forbidden);
+			if (chosen < 0) return false;
 			colour[reg] = chosen;
 		}
+		return true;
+	}
 
-		// Check if the new colouring strictly improves total register-token bytes (or shrinks register count).
+	private static uint CollectForbiddenColours(int reg, ushort[] graph, int[] colour) {
+		uint forbidden = 0u;
+		for (int other = 0; other < 16; other++) {
+			if (other != reg && ((graph[reg] >> other) & 1) != 0 && colour[other] >= 0) {
+				forbidden |= 1u << colour[other];
+			}
+		}
+		return forbidden;
+	}
+
+	private static int PickFirstAllowedColour(List<int> palette, uint forbidden) {
+		for (int p = 0; p < palette.Count; p++) {
+			if ((forbidden & (1u << palette[p])) == 0u) return palette[p];
+		}
+		return -1;
+	}
+
+	private static bool ImprovesRegisterByteCount(int[] refCounts, int[] colour) {
 		int beforeBytes = 0;
 		int afterBytes = 0;
 		for (int r = 0; r < 16; r++) {
@@ -196,28 +220,7 @@ internal static class Ic10RegisterAllocator {
 			beforeBytes += refCounts[r] * RegisterTokenLength(r);
 			afterBytes += refCounts[r] * RegisterTokenLength(colour[r]);
 		}
-		if (afterBytes >= beforeBytes) {
-			return false;
-		}
-
-		// Apply colouring in a single simultaneous pass.
-		bool changed = false;
-		for (int i = 0; i < insns.Count; i++) {
-			Ic10Instruction insn = insns[i];
-			if (insn.IsLabel) continue;
-			for (int a = 0; a < insn.Args.Count; a++) {
-				Ic10Operand op = insn.Args[a];
-				if (!op.IsRegister0To15) continue;
-				int mapped = colour[op.RegisterIndex];
-				if (mapped >= 0 && mapped != op.RegisterIndex) {
-					op.RegisterIndex = mapped;
-					op.Text = FormatRegisterName(mapped);
-					changed = true;
-				}
-			}
-		}
-
-		return changed;
+		return afterBytes < beforeBytes;
 	}
 
 	/// <summary>
@@ -227,66 +230,93 @@ internal static class Ic10RegisterAllocator {
 	public static bool HoistLargeConstants(Ic10Program program, int targetMaxLines = 128) {
 		if (program.HasDynamicJumps) return false;
 		List<Ic10Instruction> insns = program.Instructions;
-		int realLines = 0;
-		for (int i = 0; i < insns.Count; i++) {
-			if (!insns[i].IsLabel) realLines++;
-		}
-		// Never push a script past its target chip's line limit or exceed the compiler ceiling.
+		int realLines = CountRealLines(insns);
 		int lineCeiling = targetMaxLines > 0 ? Math.Min(targetMaxLines, Ic10Compiler.MaxOptimisedLines) : 128;
 		if (realLines < 4 || realLines >= lineCeiling || realLines >= Ic10Compiler.MaxOptimisedLines - 2) return false;
 
-		// Find completely unused 2-byte registers (r0..r9, plus ra if no calls).
-		uint usedRegs = 0u;
-		bool usesCalls = UsesCallsOrRa(insns);
+		int poolReg = FindFirstFreeTwoByteRegister(insns);
+		if (poolReg < 0) return false;
+
+		Dictionary<long, (double Val, string Formatted, int Count)> longConsts = CountLongConstants(insns);
+		if (!TrySelectBestPooledConstant(longConsts, out long bestBits, out double bestVal)) return false;
+
+		ReplacePooledConstant(insns, bestBits, poolReg);
+		insns.Insert(0, new Ic10Instruction {
+			Opcode = "move",
+			Args = new List<Ic10Operand> { Ic10Operand.FromRegister(poolReg), Ic10Operand.FromNumber(bestVal) },
+			Origin = insns[0].Origin
+		});
+		return true;
+	}
+
+	private static int CountRealLines(List<Ic10Instruction> insns) {
+		int count = 0;
 		for (int i = 0; i < insns.Count; i++) {
-			if (insns[i].IsLabel) continue;
-			usedRegs |= insns[i].GetReadMask() | insns[i].GetWriteMask();
+			if (!insns[i].IsLabel) count++;
 		}
+		return count;
+	}
 
-		List<int> freeTwoByteRegs = new();
+	private static int FindFirstFreeTwoByteRegister(List<Ic10Instruction> insns) {
+		uint usedRegs = 0u;
+		for (int i = 0; i < insns.Count; i++) {
+			if (!insns[i].IsLabel) {
+				usedRegs |= insns[i].GetReadMask() | insns[i].GetWriteMask();
+			}
+		}
 		for (int r = 0; r <= 9; r++) {
-			if ((usedRegs & (1u << r)) == 0u) freeTwoByteRegs.Add(r);
+			if ((usedRegs & (1u << r)) == 0u) return r;
 		}
-		if (!usesCalls && (usedRegs & (1u << Ic10Isa.RegRa)) == 0u) {
-			freeTwoByteRegs.Add(Ic10Isa.RegRa);
+		if (!UsesCallsOrRa(insns) && (usedRegs & (1u << Ic10Isa.RegRa)) == 0u) {
+			return Ic10Isa.RegRa;
 		}
-		if (freeTwoByteRegs.Count == 0) return false;
+		return -1;
+	}
 
-		// Count occurrences of long numeric literals (>= 7 chars when formatted).
+	private static Dictionary<long, (double Val, string Formatted, int Count)> CountLongConstants(List<Ic10Instruction> insns) {
 		Dictionary<long, (double Val, string Formatted, int Count)> longConsts = new();
 		for (int i = 0; i < insns.Count; i++) {
 			Ic10Instruction insn = insns[i];
-			if (insn.IsLabel || insn.Keep) continue;
-			if (insn.Opcode == "define" || insn.Opcode == "alias") continue;
-
-			int startArg = Ic10Isa.WritesFirstArg(insn.Opcode) ? 1 : 0;
-			bool isBranch = Ic10Isa.IsBranchOrJump(insn.Opcode);
-			for (int a = startArg; a < insn.Args.Count; a++) {
-				if (isBranch && a == insn.Args.Count - 1) continue;
-				Ic10Operand op = insn.Args[a];
-				if (!op.IsNumber || double.IsNaN(op.NumberValue) || double.IsInfinity(op.NumberValue)) continue;
-
-				string fmt = Ic10CodeGen.FormatShortestNumber(op.NumberValue, op.Text);
-				if (fmt.Length < 7) continue;
-
-				long bits = BitConverter.DoubleToInt64Bits(op.NumberValue);
-				if (longConsts.TryGetValue(bits, out var entry)) {
-					longConsts[bits] = (entry.Val, entry.Formatted, entry.Count + 1);
-				} else {
-					longConsts[bits] = (op.NumberValue, fmt, 1);
-				}
-			}
+			if (!IsPoolEligibleInsn(insn)) continue;
+			AccumulateInstructionLongConstants(insn, longConsts);
 		}
+		return longConsts;
+	}
 
-		// Pick the single highest net-byte-saving constant.
-		long bestBits = 0;
-		double bestVal = 0.0;
+	private static bool IsPoolEligibleInsn(Ic10Instruction insn) =>
+		!insn.IsLabel && !insn.Keep && insn.Opcode != "define" && insn.Opcode != "alias";
+
+	private static void AccumulateInstructionLongConstants(
+		Ic10Instruction insn,
+		Dictionary<long, (double Val, string Formatted, int Count)> longConsts
+	) {
+		int startArg = Ic10Isa.WritesFirstArg(insn.Opcode) ? 1 : 0;
+		int endArg = Ic10Isa.IsBranchOrJump(insn.Opcode) ? insn.Args.Count - 1 : insn.Args.Count;
+		for (int a = startArg; a < endArg; a++) {
+			Ic10Operand op = insn.Args[a];
+			if (!op.IsNumber || double.IsNaN(op.NumberValue) || double.IsInfinity(op.NumberValue)) continue;
+			string fmt = Ic10CodeGen.FormatShortestNumber(op.NumberValue, op.Text);
+			if (fmt.Length < 7) continue;
+
+			long bits = BitConverter.DoubleToInt64Bits(op.NumberValue);
+			longConsts[bits] = longConsts.TryGetValue(bits, out var entry)
+				? (entry.Val, entry.Formatted, entry.Count + 1)
+				: (op.NumberValue, fmt, 1);
+		}
+	}
+
+	private static bool TrySelectBestPooledConstant(
+		Dictionary<long, (double Val, string Formatted, int Count)> longConsts,
+		out long bestBits,
+		out double bestVal
+	) {
+		bestBits = 0;
+		bestVal = 0.0;
 		int bestSavings = 0;
-		foreach (KeyValuePair<long, (double Val, string Formatted, int Count)> kvp in longConsts) {
+		foreach (var kvp in longConsts) {
 			int count = kvp.Value.Count;
 			if (count < 3) continue;
 			int len = kvp.Value.Formatted.Length;
-			// Savings = count * (len - 2) minus startup line `move rX <const>\n` (len + 9 bytes).
 			int savings = count * (len - 2) - (len + 9);
 			if (savings > bestSavings) {
 				bestSavings = savings;
@@ -294,30 +324,21 @@ internal static class Ic10RegisterAllocator {
 				bestVal = kvp.Value.Val;
 			}
 		}
+		return bestSavings > 0;
+	}
 
-		if (bestSavings <= 0) return false;
-
-		int poolReg = freeTwoByteRegs[0];
+	private static void ReplacePooledConstant(List<Ic10Instruction> insns, long bestBits, int poolReg) {
 		for (int i = 0; i < insns.Count; i++) {
 			Ic10Instruction insn = insns[i];
-			if (insn.IsLabel || insn.Keep || insn.Opcode == "define" || insn.Opcode == "alias") continue;
-
+			if (!IsPoolEligibleInsn(insn)) continue;
 			int startArg = Ic10Isa.WritesFirstArg(insn.Opcode) ? 1 : 0;
-			bool isBranch = Ic10Isa.IsBranchOrJump(insn.Opcode);
-			for (int a = startArg; a < insn.Args.Count; a++) {
-				if (isBranch && a == insn.Args.Count - 1) continue;
+			int endArg = Ic10Isa.IsBranchOrJump(insn.Opcode) ? insn.Args.Count - 1 : insn.Args.Count;
+			for (int a = startArg; a < endArg; a++) {
 				if (insn.Args[a].IsNumber && BitConverter.DoubleToInt64Bits(insn.Args[a].NumberValue) == bestBits) {
 					insn.Args[a] = Ic10Operand.FromRegister(poolReg);
 				}
 			}
 		}
-
-		insns.Insert(0, new Ic10Instruction {
-			Opcode = "move",
-			Args = new List<Ic10Operand> { Ic10Operand.FromRegister(poolReg), Ic10Operand.FromNumber(bestVal) },
-			Origin = insns[0].Origin
-		});
-		return true;
 	}
 
 	/// <summary>
@@ -329,24 +350,33 @@ internal static class Ic10RegisterAllocator {
 		ushort pinnedMask = CollectPinnedMask(insns);
 		int[] counts = CountRegisterRefs(insns);
 
-		List<int> unpinnedSlots = new(16);
-		for (int r = 0; r < 16; r++) {
-			if (((pinnedMask >> r) & 1) == 0) {
-				unpinnedSlots.Add(r);
-			}
-		}
-
+		List<int> unpinnedSlots = CollectUnpinnedSlots(pinnedMask);
 		List<int> byHotness = new(unpinnedSlots);
 		byHotness.Sort((a, b) => {
 			int cmp = counts[b].CompareTo(counts[a]);
 			return cmp != 0 ? cmp : a.CompareTo(b);
 		});
 
-		int beforeThreeByteRefs = 0;
-		int afterThreeByteRefs = 0;
-		int[] remap = new int[16];
+		if (!TryBuildProfitableHotRemap(unpinnedSlots, byHotness, counts, out int[] remap)) {
+			return false;
+		}
+		return ApplyRegisterRemap(insns, remap);
+	}
+
+	private static List<int> CollectUnpinnedSlots(ushort pinnedMask) {
+		List<int> unpinned = new(16);
+		for (int r = 0; r < 16; r++) {
+			if (((pinnedMask >> r) & 1) == 0) unpinned.Add(r);
+		}
+		return unpinned;
+	}
+
+	private static bool TryBuildProfitableHotRemap(List<int> unpinnedSlots, List<int> byHotness, int[] counts, out int[] remap) {
+		remap = new int[16];
 		for (int r = 0; r < 16; r++) remap[r] = r;
 
+		int beforeThreeByteRefs = 0;
+		int afterThreeByteRefs = 0;
 		for (int i = 0; i < byHotness.Count; i++) {
 			int oldReg = byHotness[i];
 			int newReg = unpinnedSlots[i];
@@ -354,11 +384,10 @@ internal static class Ic10RegisterAllocator {
 			if (oldReg >= 10) beforeThreeByteRefs += counts[oldReg];
 			if (newReg >= 10) afterThreeByteRefs += counts[oldReg];
 		}
+		return afterThreeByteRefs < beforeThreeByteRefs;
+	}
 
-		if (afterThreeByteRefs >= beforeThreeByteRefs) {
-			return false;
-		}
-
+	private static bool ApplyRegisterRemap(List<Ic10Instruction> insns, int[] remap) {
 		bool changed = false;
 		for (int i = 0; i < insns.Count; i++) {
 			Ic10Instruction insn = insns[i];
@@ -367,14 +396,13 @@ internal static class Ic10RegisterAllocator {
 				Ic10Operand op = insn.Args[a];
 				if (!op.IsRegister0To15) continue;
 				int mapped = remap[op.RegisterIndex];
-				if (mapped != op.RegisterIndex) {
+				if (mapped >= 0 && mapped != op.RegisterIndex) {
 					op.RegisterIndex = mapped;
 					op.Text = FormatRegisterName(mapped);
 					changed = true;
 				}
 			}
 		}
-
 		return changed;
 	}
 
@@ -445,35 +473,37 @@ internal static class Ic10RegisterAllocator {
 	/// <summary>Builds the 16-register interference adjacency bitmask from instruction liveness.</summary>
 	private static ushort[] BuildInterferenceGraph(List<Ic10Instruction> insns, Ic10Cfg.LivenessInfo liveness) {
 		ushort[] graph = new ushort[16];
-
-		ushort entryLive = (ushort)(liveness.LiveIn[0] & 0xFFFFu);
-		AddClique(graph, entryLive);
+		AddClique(graph, (ushort)(liveness.LiveIn[0] & 0xFFFFu));
 
 		for (int i = 0; i < insns.Count; i++) {
-			Ic10Instruction insn = insns[i];
-			if (insn.IsLabel) continue;
-
-			ushort def = (ushort)(insn.GetWriteMask() & 0xFFFFu);
-			ushort liveOut = (ushort)(liveness.LiveOut[i] & 0xFFFFu);
-			if (def == 0 || liveOut == 0) continue;
-
-			int moveSrc = -1;
-			if (insn.Opcode == "move" && insn.Args.Count == 2 && insn.Args[1].IsRegister0To15) {
-				moveSrc = insn.Args[1].RegisterIndex;
-			}
-
-			for (int d = 0; d < 16; d++) {
-				if (((def >> d) & 1) == 0) continue;
-				for (int k = 0; k < 16; k++) {
-					if (k == d || k == moveSrc) continue;
-					if (((liveOut >> k) & 1) == 0) continue;
-					graph[d] |= (ushort)(1 << k);
-					graph[k] |= (ushort)(1 << d);
-				}
+			if (!insns[i].IsLabel) {
+				AddInstructionInterference(graph, insns[i], liveness.LiveOut[i]);
 			}
 		}
-
 		return graph;
+	}
+
+	private static void AddInstructionInterference(ushort[] graph, Ic10Instruction insn, uint liveOutMask) {
+		ushort def = (ushort)(insn.GetWriteMask() & 0xFFFFu);
+		ushort liveOut = (ushort)(liveOutMask & 0xFFFFu);
+		if (def == 0 || liveOut == 0) return;
+
+		int moveSrc = (insn.Opcode == "move" && insn.Args.Count == 2 && insn.Args[1].IsRegister0To15)
+			? insn.Args[1].RegisterIndex
+			: -1;
+
+		for (int d = 0; d < 16; d++) {
+			if (((def >> d) & 1) == 0) continue;
+			AddDefLiveOutEdges(graph, d, moveSrc, liveOut);
+		}
+	}
+
+	private static void AddDefLiveOutEdges(ushort[] graph, int defReg, int moveSrc, ushort liveOut) {
+		for (int k = 0; k < 16; k++) {
+			if (k == defReg || k == moveSrc || ((liveOut >> k) & 1) == 0) continue;
+			graph[defReg] |= (ushort)(1 << k);
+			graph[k] |= (ushort)(1 << defReg);
+		}
 	}
 
 	/// <summary>Marks every pair of registers in <paramref name="mask"/> as mutually interfering.</summary>

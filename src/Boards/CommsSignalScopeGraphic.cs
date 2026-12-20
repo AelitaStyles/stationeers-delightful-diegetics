@@ -40,12 +40,22 @@ internal sealed class CommsSignalScopeGraphic : MaskableGraphic {
 		if (now < _nextRedrawTime) return;
 		_nextRedrawTime = now + (1f / TargetFps);
 
-		float speed = _isInterrogating ? 10f : _isContacted ? 4.5f : _signalRatio >= 1f ? 6.5f : 3.2f;
+		float speed = GetPhaseSpeed();
 		_phase += speed / TargetFps;
 		if (_phase > Mathf.PI * 200f) {
 			_phase -= Mathf.PI * 200f;
 		}
 		SetVerticesDirty();
+	}
+
+	private float GetPhaseSpeed() {
+		if (_isInterrogating) {
+			return 10f;
+		}
+		if (_isContacted) {
+			return 4.5f;
+		}
+		return _signalRatio >= 1f ? 6.5f : 3.2f;
 	}
 
 	/// <inheritdoc />
@@ -57,14 +67,34 @@ internal sealed class CommsSignalScopeGraphic : MaskableGraphic {
 			return;
 		}
 
-		float padX = 6f;
-		float padY = 5f;
+		const float padX = 6f;
+		const float padY = 5f;
 		float left = rect.xMin + padX;
 		float right = rect.xMax - padX;
-		float width = right - left;
 		float midY = rect.center.y;
 		float halfH = (rect.height * 0.5f) - padY;
+		float threshY = halfH * 0.55f;
 
+		DrawGraticule(vh, rect, left, right, midY, padY, threshY);
+
+		if (!_isPowered) {
+			VectorMeshHelpers.AddLine(vh, new Vector2(left, midY), new Vector2(right, midY), 1.8f, ScreenTheme.VariantDanger);
+			return;
+		}
+
+		DrawCarrierTrace(vh, left, right - left, midY, halfH, threshY);
+	}
+
+	private static void DrawGraticule(
+		VertexHelper vh,
+		Rect rect,
+		float left,
+		float right,
+		float midY,
+		float padY,
+		float threshY
+	) {
+		float width = right - left;
 		// Subtle graticule: centreline + 4 vertical divisions.
 		VectorMeshHelpers.AddLine(vh, new Vector2(left, midY), new Vector2(right, midY), 1f, GridColor);
 		for (int i = 1; i < 4; i++) {
@@ -73,59 +103,83 @@ internal sealed class CommsSignalScopeGraphic : MaskableGraphic {
 		}
 
 		// Dashed lock threshold envelope lines at +/- 55% amplitude.
-		float threshY = halfH * 0.55f;
 		DrawDashedHorizontal(vh, left, right, midY + threshY, 1f, ThresholdColor);
 		DrawDashedHorizontal(vh, left, right, midY - threshY, 1f, ThresholdColor);
+	}
 
-		if (!_isPowered) {
-			VectorMeshHelpers.AddLine(vh, new Vector2(left, midY), new Vector2(right, midY), 1.8f, ScreenTheme.VariantDanger);
-			return;
-		}
-
-		// Determine trace colour, amplitude, and noise floor from real lock ratio.
+	private void DrawCarrierTrace(
+		VertexHelper vh,
+		float left,
+		float width,
+		float midY,
+		float halfH,
+		float threshY
+	) {
 		bool locked = _isContacted || _signalRatio >= 1f;
-		Color traceColor = _isContacted
-			? ScreenTheme.VariantSuccess
-			: _isInterrogating
-				? ScreenTheme.VariantWarning
-				: locked
-					? ScreenTheme.TextPrimary
-					: ScreenTheme.TextMuted;
+		Color traceColor = GetTraceColor(locked);
 
 		// Amplitude scales smoothly: 0.55f aligns with the dashed threshold at ratio == 1.0.
 		float baseAmp = _isContacted
 			? halfH * 0.72f
 			: Mathf.Clamp(_signalRatio, 0.08f, 1.45f) * threshY;
 		float noiseAmp = locked ? 0f : Mathf.Lerp(halfH * 0.22f, halfH * 0.06f, Mathf.Clamp01(_signalRatio));
-		float carrierFreq = _isInterrogating ? 4.5f : _isContacted ? 3.0f : 3.5f;
+		float carrierFreq = GetCarrierFrequency();
+		float lineThickness = locked ? 1.8f : 1.4f;
 
 		Vector2 prev = Vector2.zero;
 		for (int i = 0; i <= SampleCount; i++) {
 			float t = i / (float)SampleCount;
-			float x = left + t * width;
-
-			// Taper envelope gently near edges so the scope trace sits cleanly inside the frame.
-			float env = Mathf.Sin(t * Mathf.PI);
-			float envWindow = Mathf.Lerp(0.35f, 1f, env);
-
-			float carrier = Mathf.Sin((t * carrierFreq * Mathf.PI * 2f) - _phase);
-			if (_isInterrogating) {
-				// Pulse-modulated transmit burst during active interrogation.
-				float pulse = 0.72f + 0.28f * Mathf.Sin((t * 2f * Mathf.PI) - _phase * 0.5f);
-				carrier *= pulse;
-			}
-
-			float noise = noiseAmp > 0f
-				? (Mathf.Sin(t * 37f + _phase * 3.1f) * 0.55f + Mathf.Sin(t * 71f - _phase * 5.3f) * 0.45f) * noiseAmp
-				: 0f;
-
-			float y = midY + Mathf.Clamp((carrier * baseAmp + noise) * envWindow, -halfH, halfH);
-			Vector2 pt = new(x, y);
+			Vector2 pt = EvaluateTracePoint(left, width, midY, halfH, t, carrierFreq, baseAmp, noiseAmp);
 			if (i > 0) {
-				VectorMeshHelpers.AddLine(vh, prev, pt, locked ? 1.8f : 1.4f, traceColor);
+				VectorMeshHelpers.AddLine(vh, prev, pt, lineThickness, traceColor);
 			}
 			prev = pt;
 		}
+	}
+
+	private Vector2 EvaluateTracePoint(
+		float left,
+		float width,
+		float midY,
+		float halfH,
+		float t,
+		float carrierFreq,
+		float baseAmp,
+		float noiseAmp
+	) {
+		float x = left + t * width;
+		// Taper envelope gently near edges so the scope trace sits cleanly inside the frame.
+		float envWindow = Mathf.Lerp(0.35f, 1f, Mathf.Sin(t * Mathf.PI));
+		float carrier = Mathf.Sin((t * carrierFreq * Mathf.PI * 2f) - _phase);
+		if (_isInterrogating) {
+			// Pulse-modulated transmit burst during active interrogation.
+			float pulse = 0.72f + 0.28f * Mathf.Sin((t * 2f * Mathf.PI) - _phase * 0.5f);
+			carrier *= pulse;
+		}
+
+		float noise = noiseAmp > 0f
+			? (Mathf.Sin(t * 37f + _phase * 3.1f) * 0.55f + Mathf.Sin(t * 71f - _phase * 5.3f) * 0.45f) * noiseAmp
+			: 0f;
+
+		float y = midY + Mathf.Clamp((carrier * baseAmp + noise) * envWindow, -halfH, halfH);
+		return new Vector2(x, y);
+	}
+
+	private Color GetTraceColor(bool locked) {
+		if (_isContacted) {
+			return ScreenTheme.VariantSuccess;
+		}
+		if (_isInterrogating) {
+			return ScreenTheme.VariantWarning;
+		}
+		return locked ? ScreenTheme.TextPrimary : ScreenTheme.TextMuted;
+	}
+
+	private float GetCarrierFrequency() {
+		if (_isInterrogating) {
+			return 4.5f;
+		}
+		return _isContacted ? 3.0f : 3.5f;
 	}
 
 	/// <summary>Draws a subtle dashed horizontal guide line across the oscilloscope well.</summary>

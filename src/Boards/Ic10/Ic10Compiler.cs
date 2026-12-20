@@ -113,39 +113,51 @@ internal static class Ic10Compiler {
 			return linear;
 		}
 
-		int maxIters = aggressive ? MaxFixedPointIterations : 3;
-		for (int iter = 0; iter < maxIters; iter++) {
-			bool changed = false;
-			changed |= Ic10Cfg.PruneUnreachable(program);
-			if (aggressive) {
-				changed |= Ic10SsaPasses.Run(program);
-			}
-			changed |= Ic10DataflowPasses.Run(program);
-			changed |= Ic10PeepholePasses.Run(program);
-			changed |= Ic10CfgPasses.Run(program);
-			if (aggressive) {
-				changed |= Ic10TransformPasses.Run(program, targetMaxLines, targetStackSize);
-			} else {
-				changed |= Ic10RegisterAllocator.Run(program);
-			}
-			if (!changed) break;
-		}
+		RunFixedPointPasses(program, aggressive, targetMaxLines, targetStackSize);
 
 		if (aggressive) {
-			// Post-convergence backend: mini e-graph + superoptimiser, outlining, Chaitin-Briggs colouring & constant pooling.
-			if (Ic10EGraph.Run(program)) {
-				Ic10DataflowPasses.Run(program);
-			}
-			if (Ic10CfgPasses.OutlineRepeatedBlocks(program, targetMaxLines, targetOpsPerTick)) {
-				Ic10Cfg.PruneUnreachable(program);
-				Ic10CfgPasses.RemoveUnusedLabels(program);
-			}
-			Ic10RegisterAllocator.RunAggressiveBackend(program, targetMaxLines);
+			RunAggressiveBackend(program, targetMaxLines, targetOpsPerTick);
 		}
 
 		Ic10CompileResult result = Ic10CodeGen.Emit(program, enumResolver);
 		result.EstimatedMaxOpsPerTick = Ic10Cfg.EstimateMaxOpsBetweenYields(program);
 		return result;
+	}
+
+	/// <summary>Iterates core optimisation passes until convergence or the iteration cap.</summary>
+	private static void RunFixedPointPasses(Ic10Program program, bool aggressive, int targetMaxLines, int targetStackSize) {
+		int maxIters = aggressive ? MaxFixedPointIterations : 3;
+		for (int iter = 0; iter < maxIters; iter++) {
+			bool changed = RunSingleFixedPointIteration(program, aggressive, targetMaxLines, targetStackSize);
+			if (!changed) break;
+		}
+	}
+
+	/// <summary>Runs one fixed-point iteration of CFG, SSA, dataflow, peephole, and transform passes.</summary>
+	private static bool RunSingleFixedPointIteration(Ic10Program program, bool aggressive, int targetMaxLines, int targetStackSize) {
+		bool changed = Ic10Cfg.PruneUnreachable(program);
+		if (aggressive) {
+			changed |= Ic10SsaPasses.Run(program);
+		}
+		changed |= Ic10DataflowPasses.Run(program);
+		changed |= Ic10PeepholePasses.Run(program);
+		changed |= Ic10CfgPasses.Run(program);
+		changed |= aggressive
+			? Ic10TransformPasses.Run(program, targetMaxLines, targetStackSize)
+			: Ic10RegisterAllocator.Run(program);
+		return changed;
+	}
+
+	/// <summary>Runs post-convergence e-graph saturation, outlining, and aggressive register allocation.</summary>
+	private static void RunAggressiveBackend(Ic10Program program, int targetMaxLines, int targetOpsPerTick) {
+		if (Ic10EGraph.Run(program)) {
+			Ic10DataflowPasses.Run(program);
+		}
+		if (Ic10CfgPasses.OutlineRepeatedBlocks(program, targetMaxLines, targetOpsPerTick)) {
+			Ic10Cfg.PruneUnreachable(program);
+			Ic10CfgPasses.RemoveUnusedLabels(program);
+		}
+		Ic10RegisterAllocator.RunAggressiveBackend(program, targetMaxLines);
 	}
 
 	/// <summary>Emits expanded lines without minification while recording the 1:1 source map.</summary>

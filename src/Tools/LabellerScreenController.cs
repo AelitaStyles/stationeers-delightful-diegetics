@@ -1,79 +1,31 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
-using System;
 using System.Collections.Concurrent;
-using System.Globalization;
 using Assets.Scripts;
-using Assets.Scripts.Networking;
 using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Items;
 using Assets.Scripts.Objects.Motherboards;
-using DelightfulDiegetics.Cartridges;
 using Stationeers.ModKit;
-using Stationeers.UiKit;
-using TMPro;
 using UnityEngine;
-using UnityEngine.UI;
 
 namespace DelightfulDiegetics.Tools;
 
 /// <summary>
-/// Mounts a monochrome green LCD text editor flush on the handheld <see cref="Labeller"/>,
-/// illuminates its physical 3D left (red) and right (recoloured green) bezel keys as clickable
-/// Cancel/Confirm buttons while editing, gently lowers the holder's thumb below the button row,
-/// and raises the tool with <see cref="HandheldInspectIk"/>.
+/// Coordinates the monochrome green LCD text editor, illuminated 3D physical bezel buttons,
+/// thumb relaxation, and arm zoom on handheld <see cref="Labeller"/> instances.
 /// </summary>
 [DefaultExecutionOrder(10000)]
-internal sealed partial class LabellerScreenController : MonoBehaviour {
-	/// <summary>Active inline editing mode on the handheld Labeller LCD.</summary>
-	private enum EditMode {
-		None,
-		Rename,
-		SignText,
-		SetValue
-	}
-
+internal sealed class LabellerScreenController : MonoBehaviour {
 	private static readonly ConcurrentDictionary<Labeller, LabellerScreenController> ByLabeller = new();
-
 	private static LabellerScreenController _activeEditor;
-	private static Mesh _cachedLeftButtonMesh;
-	private static Mesh _cachedRightButtonMesh;
-	private static Texture2D _cachedGreenButtonTexture;
 
-	/// <summary><c>true</c> while any local handheld Labeller is actively open for inline typing.</summary>
-	public static bool IsAnyEditing => _activeEditor != null && _activeEditor._editMode != EditMode.None;
-
-	private const float InspectTransitionSpeed = 7.5f;
-	private const float FirstPersonZoomDistance = 0.235f;
-	private const float FirstPersonZoomVerticalOffset = 0.015f;
 	private const float IdlePollIntervalSeconds = 0.10f;
 
+	private readonly LabellerHardwareHost _hardware = new();
+
 	private Labeller _labeller;
-	private Transform _screenTransform;
-	private Transform _surfaceRoot;
-	private Canvas _canvas;
-	private GraphicRaycaster _raycaster;
-	private Canvas _buttonCanvas;
-	private GraphicRaycaster _buttonRaycaster;
-	private TextMeshProUGUI _headerLabel;
-	private TextMeshProUGUI _batteryLabel;
-	private Image[] _batterySegments;
-	private GameObject _idleBodyRoot;
-	private TextMeshProUGUI _idlePrimaryLabel;
-	private TextMeshProUGUI _idleSecondaryLabel;
-	private TMP_InputField _inputField;
-	private bool _caretMovedBehindText;
-	private float _nextIdlePollTime;
-
-	private GameObject _leftBtn3dObject;
-	private GameObject _rightBtn3dObject;
-	private Material _leftBtnMaterial;
-	private Material _rightBtnMaterial;
-	private BezelButtonPointerState _leftBtnPointer;
-	private BezelButtonPointerState _rightBtnPointer;
-
-	private EditMode _editMode;
+	private LabellerEditMode _editMode;
 	private Thing _targetThing;
 	private Thing _linkedTarget;
 	private ISetable _targetSetable;
@@ -85,9 +37,10 @@ internal sealed partial class LabellerScreenController : MonoBehaviour {
 
 	private int _openFrame = -1;
 	private bool _lastPoweredOn;
+	private float _nextIdlePollTime;
 
-	private readonly HandheldInspectState _inspect = new(Networking.DiegeticsNetwork.SendCartridgeInspect);
-	private LabellerInputModal _inputModal;
+	/// <summary><c>true</c> while any local handheld Labeller is actively open for inline typing.</summary>
+	public static bool IsAnyEditing => _activeEditor != null && _activeEditor._editMode != LabellerEditMode.None;
 
 	/// <summary>Looks up the controller attached to <paramref name="labeller"/>.</summary>
 	public static bool TryGet(Labeller labeller, out LabellerScreenController controller) {
@@ -106,7 +59,7 @@ internal sealed partial class LabellerScreenController : MonoBehaviour {
 		if (ByLabeller.TryGetValue(labeller, out LabellerScreenController existing) && existing != null) {
 			return existing;
 		}
-		return labeller.gameObject.AddComponent<LabellerScreenController>();
+		return ComponentLookup.GetOrAdd<LabellerScreenController>(labeller);
 	}
 
 	/// <summary>Applies runtime toggles of <see cref="DiegeticsConfig.DiegeticLabellerScreen"/>.</summary>
@@ -115,50 +68,23 @@ internal sealed partial class LabellerScreenController : MonoBehaviour {
 			return;
 		}
 		bool enabled = DiegeticsConfig.IsDiegeticLabellerScreenEnabled;
-		foreach (var kvp in ByLabeller) {
-			LabellerScreenController controller = kvp.Value;
-			if (controller == null) {
-				continue;
-			}
-			if (!enabled) {
-				controller.CancelEdit(playSound: false);
-				controller._inspect.Reset(controller._labeller);
-			}
-			controller.RefreshDisplay();
+		foreach (LabellerScreenController controller in ByLabeller.Values) {
+			ApplyConfigToggle(controller, enabled);
 		}
 	}
 
 	/// <summary>Cancels active labeller edits and clears static tracking on world teardown.</summary>
 	public static void ClearSessionState() {
-		foreach (var kvp in ByLabeller) {
-			LabellerScreenController controller = kvp.Value;
-			if (controller != null) {
-				controller._linkedTarget = null;
-				controller.CancelEdit(playSound: false);
-				controller._inspect.Reset(controller._labeller);
-			}
+		foreach (LabellerScreenController controller in ByLabeller.Values) {
+			ResetControllerSession(controller);
 		}
 		_activeEditor = null;
 		ByLabeller.Clear();
-
-		if (_cachedLeftButtonMesh != null) {
-			Destroy(_cachedLeftButtonMesh);
-			_cachedLeftButtonMesh = null;
-		}
-		if (_cachedRightButtonMesh != null) {
-			Destroy(_cachedRightButtonMesh);
-			_cachedRightButtonMesh = null;
-		}
-		if (_cachedGreenButtonTexture != null) {
-			Destroy(_cachedGreenButtonTexture);
-			_cachedGreenButtonTexture = null;
-		}
+		LabellerHardwareHost.ClearSharedCache();
 	}
 
 	/// <summary>Updates remote peer inspect state for third-person arm IK.</summary>
-	public void SetRemoteInspecting(bool inspecting) {
-		_inspect.SetRemoteInspecting(inspecting);
-	}
+	public void SetRemoteInspecting(bool inspecting) => _hardware.SetRemoteInspecting(inspecting);
 
 	/// <summary>
 	/// Records the target opened in an external Signage picker modal so the monochrome LCD can
@@ -180,31 +106,26 @@ internal sealed partial class LabellerScreenController : MonoBehaviour {
 
 		CancelEdit(playSound: false);
 
-		_editMode = isPlainSignageSign ? EditMode.SignText : EditMode.Rename;
+		_editMode = isPlainSignageSign ? LabellerEditMode.SignText : LabellerEditMode.Rename;
 		_targetThing = thing;
 		_targetSetable = null;
 		_allowMultiLine = isPlainSignageSign;
-		_allowRichText = isPlainSignageSign || thing is Sign || thing is Label;
+		_allowRichText = LabellerEditActions.AllowsRichText(thing, isPlainSignageSign);
 		_maxLength = isPlainSignageSign ? 128 : 32;
-		_fallbackName = thing.SourcePrefab != null ? thing.SourcePrefab.DisplayName : thing.PrefabName;
+		_fallbackName = LabellerEditActions.ResolveFallbackName(thing);
 
-		string initial = thing.DisplayName ?? string.Empty;
-		if (initial.Length > _maxLength) {
-			initial = initial.Substring(0, _maxLength);
-		}
-
-		OpenEditSession(initial);
+		OpenEditSession(LabellerEditActions.Truncate(thing.DisplayName, _maxLength));
 	}
 
 	/// <summary>Starts a diegetic numeric value edit session on the monochrome LCD.</summary>
 	public void BeginSetValue(ISetable setable, LogicType logicType) {
-		if (GameManager.IsBatchMode || _labeller == null || !IsObjectAlive(setable)) {
+		if (GameManager.IsBatchMode || _labeller == null || !LabellerEditActions.IsObjectAlive(setable)) {
 			return;
 		}
 
 		CancelEdit(playSound: false);
 
-		_editMode = EditMode.SetValue;
+		_editMode = LabellerEditMode.SetValue;
 		_targetThing = null;
 		_targetSetable = setable;
 		_targetLogicType = logicType;
@@ -213,61 +134,76 @@ internal sealed partial class LabellerScreenController : MonoBehaviour {
 		_maxLength = 32;
 		_fallbackName = string.Empty;
 
-		string initial = CartridgeFormatting.FormatLogicValue(setable.GetLogicValue(logicType));
-		OpenEditSession(initial);
+		OpenEditSession(LabellerEditActions.FormatInitialLogicValue(setable, logicType));
 	}
 
 	/// <summary>Commits the current edit text and lowers the Labeller.</summary>
 	internal void SubmitEdit() {
-		if (_editMode == EditMode.None) {
+		if (_editMode == LabellerEditMode.None) {
 			return;
 		}
 
-		EditMode mode = _editMode;
+		LabellerEditMode mode = _editMode;
 		Thing targetThing = _targetThing;
 		ISetable targetSetable = _targetSetable;
 		LogicType logicType = _targetLogicType;
-		string raw = _inputField != null ? _inputField.text : string.Empty;
+		string raw = _hardware.InputText;
 		string fallback = _fallbackName;
 		int maxLen = _maxLength;
 		bool allowRich = _allowRichText;
 
 		CloseEditState();
 
-		if (mode == EditMode.SetValue) {
-			if (IsObjectAlive(targetSetable) && _labeller != null) {
-				// Labeller.InputSetting parses using CultureInfo.CurrentCulture, whereas the LCD buffer uses invariant '.'.
-				string localeValue = double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed)
-					? parsed.ToString("G17", CultureInfo.CurrentCulture)
-					: "0";
-				_labeller.InputSetting(localeValue, targetSetable, logicType);
-				RefreshDisplay();
-			}
-			return;
-		}
-
-		if (targetThing.IsAlive()) {
-			string finalName = CartridgeFormatting.SanitiseLabellerName(raw, fallback, maxLen, allowRich);
-			if (!string.IsNullOrEmpty(finalName)) {
-				if (GameManager.RunSimulation) {
-					Thing.RenameThing(targetThing.ReferenceId, finalName);
-				} else {
-					NetworkClient.RenameThing(targetThing.ReferenceId, finalName);
-				}
-				_labeller?.PlaySound(Labeller.LabelConfirmHash);
-				RefreshDisplay();
-			}
+		bool committed = mode == LabellerEditMode.SetValue
+			? LabellerEditActions.CommitSetValue(_labeller, targetSetable, logicType, raw)
+			: LabellerEditActions.CommitRename(_labeller, targetThing, raw, fallback, maxLen, allowRich);
+		if (committed) {
+			RefreshDisplay();
 		}
 	}
 
 	/// <summary>Cancels the active edit session and lowers the Labeller.</summary>
 	internal void CancelEdit(bool playSound = true) {
-		if (_editMode == EditMode.None) {
+		if (_editMode == LabellerEditMode.None) {
 			return;
 		}
 		CloseEditState();
 		if (playSound && _labeller != null) {
 			_labeller.PlaySound(Animator.StringToHash("LabelCancel"));
+		}
+	}
+
+	/// <summary>Applies a runtime config toggle to one controller if still alive.</summary>
+	private static void ApplyConfigToggle(LabellerScreenController controller, bool enabled) {
+		if (controller == null) {
+			return;
+		}
+		if (!enabled) {
+			controller.CancelEdit(playSound: false);
+			controller._hardware.ResetInspect(controller._labeller);
+		}
+		controller.RefreshDisplay();
+	}
+
+	/// <summary>Resets per-session edit and inspect state for one controller if still alive.</summary>
+	private static void ResetControllerSession(LabellerScreenController controller) {
+		if (controller == null) {
+			return;
+		}
+		controller._linkedTarget = null;
+		controller.CancelEdit(playSound: false);
+		controller._hardware.ResetInspect(controller._labeller);
+	}
+
+	/// <summary>Sets the active editor singleton reference from a static context.</summary>
+	private static void SetActiveEditor(LabellerScreenController editor) {
+		_activeEditor = editor;
+	}
+
+	/// <summary>Clears the active editor singleton reference if it points to <paramref name="editor"/>.</summary>
+	private static void ClearActiveEditorIfMatches(LabellerScreenController editor) {
+		if (ReferenceEquals(_activeEditor, editor)) {
+			_activeEditor = null;
 		}
 	}
 
@@ -281,23 +217,12 @@ internal sealed partial class LabellerScreenController : MonoBehaviour {
 			return;
 		}
 
-		BuildLcdCanvas();
-		BuildIlluminated3dButtons();
-		BuildPhysicalButtonHitboxes();
-		if (_canvas != null) {
-			ScreenLodBridge.RegisterCustomScreen(
-				_labeller,
-				_canvas.gameObject,
-				raycaster: null,
-				profileKind: ScreenLodBridge.ProfileHandheld,
-				eventDriven: false,
-				canRender: () => DiegeticsConfig.IsDiegeticLabellerScreenEnabled
-					&& _labeller != null
-					&& _labeller.OnOff
-					&& _labeller.Powered,
-				isPinnedLive: () => _editMode != EditMode.None
-			);
-		}
+		_hardware.Build(
+			_labeller,
+			onCancel: () => CancelEdit(playSound: true),
+			onConfirm: SubmitEdit,
+			isEditing: () => _editMode != LabellerEditMode.None
+		);
 		RefreshDisplay();
 	}
 
@@ -310,31 +235,15 @@ internal sealed partial class LabellerScreenController : MonoBehaviour {
 	private void OnDisable() {
 		Canvas.willRenderCanvases -= OnWillRenderCanvases;
 		CancelEdit(playSound: false);
-		_inspect.Reset(_labeller);
+		_hardware.ResetInspect(_labeller);
 	}
 
 	/// <summary>Releases runtime materials, modal state, and event subscriptions on destruction.</summary>
 	private void OnDestroy() {
 		Canvas.willRenderCanvases -= OnWillRenderCanvases;
-		if (_inputField != null && _inputField.textComponent != null) {
-			_inputField.textComponent.OnPreRenderText -= OnTextPreRender;
-		}
 		CancelEdit(playSound: false);
-		_inspect.Reset(_labeller);
-		if (_inputModal != null) {
-			Destroy(_inputModal.gameObject);
-			_inputModal = null;
-		}
-		if (_leftBtnMaterial != null) {
-			Destroy(_leftBtnMaterial);
-			_leftBtnMaterial = null;
-		}
-		if (_rightBtnMaterial != null) {
-			Destroy(_rightBtnMaterial);
-			_rightBtnMaterial = null;
-		}
+		_hardware.Cleanup(_labeller);
 		if (!ReferenceEquals(_labeller, null)) {
-			ScreenLodBridge.Unregister(_labeller);
 			ByLabeller.TryRemove(_labeller, out _);
 		}
 	}
@@ -345,198 +254,118 @@ internal sealed partial class LabellerScreenController : MonoBehaviour {
 			return;
 		}
 
-		bool isHeldLocally = HandheldInspectState.IsLocalActiveHeldItem(_labeller);
+		bool isHeldLocally = LabellerHardwareHost.IsHeldLocally(_labeller);
 		bool isPoweredOn = _labeller.OnOff && _labeller.Powered;
 
-		if (_editMode != EditMode.None) {
-			if (!isHeldLocally || !isPoweredOn || WorldManager.IsGamePaused) {
-				CancelEdit(playSound: false);
-			} else {
-				BindWorldCameras();
-				EnsureCaretBehindText();
-				EnsureInputFieldFocused();
-				UpdatePhysicalButtonVisuals();
-				if (Time.unscaledTime >= _nextIdlePollTime) {
-					_nextIdlePollTime = Time.unscaledTime + IdlePollIntervalSeconds;
-					RefreshBatteryReadout();
-				}
-			}
-		} else if (isPoweredOn != _lastPoweredOn) {
-			RefreshDisplay();
-		} else if (isPoweredOn && DiegeticsConfig.IsDiegeticLabellerScreenEnabled && Time.unscaledTime >= _nextIdlePollTime) {
-			bool liveCanvasActive = _canvas == null || _canvas.gameObject.activeInHierarchy;
-			if (liveCanvasActive || !ScreenLodBridge.IsActive) {
-				_nextIdlePollTime = Time.unscaledTime + IdlePollIntervalSeconds;
-				RefreshBatteryReadout();
-				RefreshIdleContent(isHeldLocally);
-			}
+		if (_editMode != LabellerEditMode.None) {
+			UpdateActiveEdit(isHeldLocally, isPoweredOn);
+		} else {
+			UpdateIdlePolling(isHeldLocally, isPoweredOn);
 		}
 
-		bool localInspect = _editMode != EditMode.None && isHeldLocally;
-		_inspect.SyncLocalInspect(_labeller, localInspect);
-		_inspect.SetCrosshairHidden(localInspect);
+		bool localInspect = _editMode != LabellerEditMode.None && isHeldLocally;
+		_hardware.SyncLocalInspect(_labeller, localInspect);
 	}
 
-	/// <summary>Applies first/third-person inspect IK and thumb relaxation after animation updates.</summary>
+	/// <summary>Applies viewport caret scroll, first/third-person inspect IK, and thumb relaxation after animation updates.</summary>
 	private void LateUpdate() {
 		if (GameManager.IsBatchMode
 			|| WorldManager.IsGamePaused
 			|| !DiegeticsConfig.IsDiegeticLabellerScreenEnabled
-			|| _labeller == null
-			|| _screenTransform == null) {
+			|| _labeller == null) {
 			return;
 		}
 
-		_inspect.ApplyHeldItemIk(
-			_labeller,
-			_screenTransform,
-			wantLocalInspect: _editMode != EditMode.None,
-			transitionSpeed: InspectTransitionSpeed,
-			firstPersonDistance: FirstPersonZoomDistance,
-			firstPersonVerticalOffset: FirstPersonZoomVerticalOffset
-		);
+		bool isEditing = _editMode != LabellerEditMode.None;
+		if (isEditing) {
+			_hardware.SyncActiveEditScroll(_allowMultiLine);
+		}
+		_hardware.ApplyInspectAndThumbIk(_labeller, wantLocalInspect: isEditing);
+	}
 
-		float smooth = Mathf.SmoothStep(0f, 1f, _inspect.Blend);
-		if (smooth > 0.001f) {
-			RelaxThumbBelowButtons(smooth);
+	/// <summary>Maintains camera binding, focus, bezel button glow, and battery polling during editing.</summary>
+	private void UpdateActiveEdit(bool isHeldLocally, bool isPoweredOn) {
+		if (!isHeldLocally || !isPoweredOn || WorldManager.IsGamePaused) {
+			CancelEdit(playSound: false);
+			return;
+		}
+
+		_hardware.TickActiveEdit();
+		if (Time.unscaledTime >= _nextIdlePollTime) {
+			_nextIdlePollTime = Time.unscaledTime + IdlePollIntervalSeconds;
+			_hardware.RefreshBatteryReadout(_labeller);
 		}
 	}
 
-	/// <summary>
-	/// Binds both world canvases to the camera that actually draws them so pointer rays use the same
-	/// projection the player sees.
-	/// </summary>
-	private void BindWorldCameras() {
-		HandheldInspectIk.BindWorldCamera(_canvas);
-		HandheldInspectIk.BindWorldCamera(_buttonCanvas);
+	/// <summary>Polls power-state transitions, battery level, and aimed target readout while idle.</summary>
+	private void UpdateIdlePolling(bool isHeldLocally, bool isPoweredOn) {
+		if (isPoweredOn != _lastPoweredOn) {
+			RefreshDisplay();
+			return;
+		}
+		if (!isPoweredOn
+			|| !DiegeticsConfig.IsDiegeticLabellerScreenEnabled
+			|| Time.unscaledTime < _nextIdlePollTime
+			|| !_hardware.ShouldPollIdle) {
+			return;
+		}
+
+		_nextIdlePollTime = Time.unscaledTime + IdlePollIntervalSeconds;
+		_hardware.RefreshBatteryReadout(_labeller);
+		_hardware.RefreshIdleContent(_labeller, isHeldLocally, ref _linkedTarget);
+	}
+
+	/// <summary>Refreshes inverted selection ink and single-line viewport scroll before canvas render.</summary>
+	private void OnWillRenderCanvases() {
+		if (_editMode != LabellerEditMode.None) {
+			_hardware.OnWillRenderCanvases(_allowMultiLine);
+		}
 	}
 
 	/// <summary>Acquires modal typing focus, populates the LCD input field, and illuminates the bezel keys.</summary>
 	private void OpenEditSession(string initialText) {
 		_openFrame = Time.frameCount;
-		_activeEditor = this;
-		_leftBtnPointer?.ResetState();
-		_rightBtnPointer?.ResetState();
-
+		SetActiveEditor(this);
 		_labeller.PlaySound(Animator.StringToHash("Label"));
-		AcquireInputModal();
 		RefreshDisplay();
 
-		TMP_InputField input = EnsureInputField();
-		if (input != null) {
-			ConfigureInputFieldForMode(input);
-			input.gameObject.SetActive(true);
-			input.text = initialText;
-			FocusInputAtEnd(input, initialText.Length);
-			EnsureCaretBehindText();
-		}
-		UpdatePhysicalButtonVisuals();
-	}
-
-	/// <summary>Returns the Labeller body mesh transform used as parent for mounted LCD and button overlays.</summary>
-	private Transform ResolveBodyTransform() {
-		return _labeller.MaterialChanger != null && _labeller.MaterialChanger.renderer != null
-			? _labeller.MaterialChanger.renderer.transform
-			: _labeller.transform;
-	}
-
-	/// <summary>Returns <c>true</c> if <paramref name="obj"/> is non-null and not a destroyed Unity object.</summary>
-	private static bool IsObjectAlive(object obj) {
-		return obj is UnityEngine.Object unityObj ? unityObj != null : obj != null;
-	}
-
-	/// <summary>Ensures the lightweight typing modal exists and acquires modal keyboard focus.</summary>
-	private void AcquireInputModal() {
-		if (_inputModal == null) {
-			GameObject modalGo = new("DD_LabellerInputModal");
-			modalGo.transform.SetParent(transform, worldPositionStays: false);
-			_inputModal = modalGo.AddComponent<LabellerInputModal>();
-			_inputModal.Owner = this;
-		}
-		_inputModal.Open();
+		_hardware.OpenEditSession(
+			transform,
+			getOpenFrame: () => _openFrame,
+			getAllowMultiLine: () => _allowMultiLine,
+			onSubmit: SubmitEdit,
+			onCancel: () => CancelEdit(playSound: true),
+			validator: (text, charIndex, addedChar) => LabellerEditActions.ValidateInputChar(_editMode, _allowMultiLine, text, charIndex, addedChar),
+			initialText: initialText,
+			maxLength: _maxLength,
+			allowMultiLine: _allowMultiLine
+		);
 	}
 
 	/// <summary>Clears edit targets, deactivates the LCD input field, and releases modal input.</summary>
 	private void CloseEditState() {
-		if (ReferenceEquals(_activeEditor, this)) {
-			_activeEditor = null;
-		}
-		_editMode = EditMode.None;
+		ClearActiveEditorIfMatches(this);
+		_editMode = LabellerEditMode.None;
 		_targetThing = null;
 		_targetSetable = null;
-		_leftBtnPointer?.ResetState();
-		_rightBtnPointer?.ResetState();
-		if (_inputField != null) {
-			_inputField.DeactivateInputField();
-			_inputField.SetTextWithoutNotify(string.Empty);
-			_inputField.gameObject.SetActive(false);
-		}
-		_inputModal?.Close();
+		_hardware.CloseEditSession();
 		RefreshDisplay();
 	}
 
-	/// <summary>
-	/// Lightweight <see cref="ModalWindowBase"/> acquiring <c>KeyInputState.Typing</c> and
-	/// suppressing player hotkeys while typing on the handheld Labeller LCD.
-	/// </summary>
-	private sealed class LabellerInputModal : ModalWindowBase {
-		public LabellerScreenController Owner;
-		private bool _sawSubmitDownSinceOpen;
-		private bool _suppressNextSubmitUp;
-
-		/// <summary><c>true</c> while this modal owns input and sits at the top of the modal stack.</summary>
-		public bool IsTopModalActive => IsModalInputAcquired && IsTopModal;
-
-		/// <inheritdoc />
-		public override bool UnlockCursor => true;
-
-		/// <inheritdoc />
-		protected override string InputStateKey => "DelightfulDiegetics.LabellerInput";
-
-		/// <summary>Resets submit latches and acquires modal typing input.</summary>
-		public void Open() {
-			_sawSubmitDownSinceOpen = false;
-			_suppressNextSubmitUp = false;
-			AcquireModalInput();
+	/// <summary>Synchronises LCD canvas visibility, raycasters, 3D bezel buttons, and header text.</summary>
+	private void RefreshDisplay() {
+		if (!_hardware.IsLcdReady || _labeller == null) {
+			return;
 		}
 
-		/// <summary>Resets submit latches and releases modal typing input.</summary>
-		public void Close() {
-			_sawSubmitDownSinceOpen = false;
-			_suppressNextSubmitUp = false;
-			ReleaseModalInput();
-		}
+		bool poweredOn = _labeller.OnOff && _labeller.Powered;
+		_lastPoweredOn = poweredOn;
 
-		/// <summary>Tracks fresh Enter presses after open so Shift+Enter inserts newlines in multi-line mode.</summary>
-		protected override void Update() {
-			if (IsModalInputAcquired && IsTopModal && Owner != null && Time.frameCount > Owner._openFrame
-				&& (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))) {
-				bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
-				if (Owner._allowMultiLine && shift) {
-					_suppressNextSubmitUp = true;
-				} else {
-					_suppressNextSubmitUp = false;
-					_sawSubmitDownSinceOpen = true;
-				}
-			}
-			base.Update();
-		}
+		bool enabled = DiegeticsConfig.IsDiegeticLabellerScreenEnabled;
+		bool showScreen = enabled && poweredOn;
+		bool isEditing = showScreen && _editMode != LabellerEditMode.None;
+		string editHeader = isEditing ? LabellerEditActions.FormatEditHeader(_editMode, _targetLogicType) : string.Empty;
 
-		/// <inheritdoc />
-		protected override void OnSubmitPressed() {
-			if (_suppressNextSubmitUp) {
-				_suppressNextSubmitUp = false;
-				return;
-			}
-			if (!_sawSubmitDownSinceOpen) {
-				return;
-			}
-			Owner?.SubmitEdit();
-		}
-
-		/// <inheritdoc />
-		protected override void OnEscapePressed() {
-			Owner?.CancelEdit(playSound: true);
-		}
+		_hardware.RefreshDisplay(_labeller, enabled, showScreen, isEditing, editHeader, ref _linkedTarget);
 	}
 }

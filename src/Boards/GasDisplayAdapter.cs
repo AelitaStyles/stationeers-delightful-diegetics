@@ -111,33 +111,45 @@ internal sealed class GasDisplayAdapter : ConsoleBoardAdapter {
 		}
 
 		GasDisplay effective = _gas.MasterMotherboard as GasDisplay ?? _gas;
-		string customTitle = GetCustomConsoleTitle();
 		bool isPressure = effective.DisplayMode == GasDisplayMode.Pressure;
+		UpdateHeader(isPressure);
+
+		int linked = effective.LinkedDevices != null ? effective.LinkedDevices.Count : 0;
+		if (linked == 0) {
+			ApplyUnlinkedState(isPressure);
+			return;
+		}
+
+		ApplySensorReading(effective, isPressure);
+	}
+
+	private void UpdateHeader(bool isPressure) {
+		string customTitle = GetCustomConsoleTitle();
 		string modeName = isPressure ? "PRESSURE" : "TEMPERATURE";
 		_headerTitle.text = string.IsNullOrEmpty(customTitle) ? modeName : customTitle;
 		_modeBadge.text = string.IsNullOrEmpty(customTitle) ? string.Empty : modeName;
 		_modeBadge.color = ScreenTheme.TextMuted;
+	}
 
-		int linked = effective.LinkedDevices != null ? effective.LinkedDevices.Count : 0;
+	private void ApplyUnlinkedState(bool isPressure) {
+		_valueLabel.text = "-";
+		_valueLabel.color = ScreenTheme.TextMuted;
+		_unitLabel.gameObject.SetActive(false);
+		UpdateCompanionEmpty(isPressure);
+		_footerLabel.gameObject.SetActive(true);
+		_footerLabel.text = "Not set up";
+		_footerLabel.color = ScreenTheme.TextMuted;
+	}
+
+	private void ApplySensorReading(GasDisplay effective, bool isPressure) {
 		string rawText = effective.DisplayLabel != null ? effective.DisplayLabel.text : "-";
-		string rawUnits = effective.DisplayUnits != null ? effective.DisplayUnits.text : (isPressure ? "kPa" : "\u00B0C");
-
-		if (linked == 0) {
-			_valueLabel.text = "-";
-			_valueLabel.color = ScreenTheme.TextMuted;
-			_unitLabel.gameObject.SetActive(false);
-			UpdateCompanionEmpty(isPressure);
-			_footerLabel.gameObject.SetActive(true);
-			_footerLabel.text = "Not set up";
-			_footerLabel.color = ScreenTheme.TextMuted;
-			return;
-		}
-
+		string rawUnits = ResolveDisplayUnits(effective, isPressure);
 		bool isError = effective.IsError || string.Equals(rawText, "NAN", StringComparison.OrdinalIgnoreCase);
+
 		_valueLabel.text = string.IsNullOrEmpty(rawText) ? "-" : rawText;
 		_valueLabel.color = isError ? ScreenTheme.VariantDanger : ScreenTheme.TextPrimary;
 
-		_unitLabel.text = rawUnits ?? string.Empty;
+		_unitLabel.text = rawUnits;
 		_unitLabel.color = ScreenTheme.TextMuted;
 		_unitLabel.gameObject.SetActive(!isError && !string.IsNullOrEmpty(rawUnits));
 
@@ -150,6 +162,13 @@ internal sealed class GasDisplayAdapter : ConsoleBoardAdapter {
 			_footerLabel.text = "Sensor offline";
 			_footerLabel.color = ScreenTheme.VariantDanger;
 		}
+	}
+
+	private static string ResolveDisplayUnits(GasDisplay effective, bool isPressure) {
+		if (effective.DisplayUnits != null) {
+			return effective.DisplayUnits.text ?? string.Empty;
+		}
+		return isPressure ? "kPa" : "\u00B0C";
 	}
 
 	/// <summary>Resets the secondary companion readout well when no linked sensor data is available.</summary>
@@ -166,63 +185,19 @@ internal sealed class GasDisplayAdapter : ConsoleBoardAdapter {
 	/// <summary>Averages the complementary gas reading (temperature or pressure) across linked sensors.</summary>
 	private void RefreshCompanionReadout(GasDisplay effective, bool primaryIsPressure, bool isError) {
 		_companionTitleLabel.text = primaryIsPressure ? "TEMPERATURE" : "PRESSURE";
-		if (isError || effective.LinkedDevices == null) {
+		if (isError || !GasDisplayCompanionSampler.TrySampleFormatted(effective, primaryIsPressure, out string valueText, out string unitText)) {
 			_companionValueLabel.text = "-";
 			_companionValueLabel.color = ScreenTheme.TextMuted;
 			_companionUnitLabel.gameObject.SetActive(false);
 			return;
 		}
 
-		LogicType targetLogic = primaryIsPressure ? LogicType.Temperature : LogicType.Pressure;
-		double sum = 0.0;
-		int count = 0;
-
-		for (int i = 0; i < effective.LinkedDevices.Count; i++) {
-			Device dev = effective.LinkedDevices[i];
-			if (dev == null || !effective.IsDeviceConnected(dev) || !dev.CanLogicRead(targetLogic)) {
-				continue;
-			}
-			double val = dev.GetLogicValue(targetLogic);
-			if (double.IsNaN(val) || double.IsInfinity(val)) {
-				continue;
-			}
-			if (primaryIsPressure && val <= 0.01) {
-				// Vacuum sensor reports 0 K; skip so vacuum displays "-" for Celsius.
-				continue;
-			}
-			sum += val;
-			count++;
-		}
-
-		if (count == 0) {
-			_companionValueLabel.text = "-";
-			_companionValueLabel.color = ScreenTheme.TextMuted;
-			_companionUnitLabel.gameObject.SetActive(false);
-			return;
-		}
-
-		double avg = sum / count;
-		if (primaryIsPressure) {
-			double celsius = avg - 273.15;
-			_companionValueLabel.text = celsius.ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
-			_companionValueLabel.color = ScreenTheme.TextPrimary;
-			_companionUnitLabel.text = "\u00B0C";
-			_companionUnitLabel.color = ScreenTheme.TextMuted;
-			_companionUnitLabel.gameObject.SetActive(true);
-		} else {
-			string formatted = ControlBoardFormatting.FormatPressureKpa(avg);
-			int spaceIdx = formatted.LastIndexOf(' ');
-			if (spaceIdx > 0) {
-				_companionValueLabel.text = formatted.Substring(0, spaceIdx);
-				_companionUnitLabel.text = formatted.Substring(spaceIdx + 1);
-				_companionUnitLabel.color = ScreenTheme.TextMuted;
-				_companionUnitLabel.gameObject.SetActive(true);
-			} else {
-				_companionValueLabel.text = formatted;
-				_companionUnitLabel.gameObject.SetActive(false);
-			}
-			_companionValueLabel.color = ScreenTheme.TextPrimary;
-		}
+		_companionValueLabel.text = valueText;
+		_companionValueLabel.color = ScreenTheme.TextPrimary;
+		bool hasUnit = !string.IsNullOrEmpty(unitText);
+		_companionUnitLabel.text = unitText ?? string.Empty;
+		_companionUnitLabel.color = ScreenTheme.TextMuted;
+		_companionUnitLabel.gameObject.SetActive(hasUnit);
 	}
 
 	/// <inheritdoc />
@@ -250,7 +225,99 @@ internal sealed class GasDisplayAdapter : ConsoleBoardAdapter {
 	}
 
 	/// <summary>Toggles between Pressure and Temperature readout modes via the vanilla command.</summary>
-	private void OnToggleModeClicked() {
-		_gas?.ButtonToggleMode();
+	private void OnToggleModeClicked() => _gas?.ButtonToggleMode();
+}
+
+/// <summary>
+/// Sensor sampling and formatting helper for <see cref="GasDisplayAdapter"/>'s companion readout panel.
+/// </summary>
+internal static class GasDisplayCompanionSampler {
+	/// <summary>
+	/// Averages the complementary gas reading (temperature when primary is pressure, or pressure when primary is temperature)
+	/// across connected linked sensors and formats it into value + unit strings.
+	/// </summary>
+	public static bool TrySampleFormatted(
+		GasDisplay effective,
+		bool primaryIsPressure,
+		out string valueText,
+		out string unitText
+	) {
+		if (!TrySampleAverage(effective, primaryIsPressure, out double average)) {
+			valueText = "-";
+			unitText = string.Empty;
+			return false;
+		}
+
+		if (primaryIsPressure) {
+			double celsius = average - 273.15;
+			valueText = celsius.ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
+			unitText = "\u00B0C";
+			return true;
+		}
+
+		SplitPressureValueAndUnit(ControlBoardFormatting.FormatPressureKpa(average), out valueText, out unitText);
+		return true;
+	}
+
+	private static bool TrySampleAverage(GasDisplay effective, bool primaryIsPressure, out double average) {
+		average = 0.0;
+		if (effective.LinkedDevices == null) {
+			return false;
+		}
+
+		LogicType targetLogic = primaryIsPressure ? LogicType.Temperature : LogicType.Pressure;
+		double sum = 0.0;
+		int count = 0;
+
+		for (int i = 0; i < effective.LinkedDevices.Count; i++) {
+			if (TryReadSensorValue(effective, effective.LinkedDevices[i], targetLogic, primaryIsPressure, out double val)) {
+				sum += val;
+				count++;
+			}
+		}
+
+		if (count == 0) {
+			return false;
+		}
+
+		average = sum / count;
+		return true;
+	}
+
+	private static bool TryReadSensorValue(
+		GasDisplay effective,
+		Device dev,
+		LogicType targetLogic,
+		bool skipVacuumZero,
+		out double val
+	) {
+		val = 0.0;
+		if (dev == null || !effective.IsDeviceConnected(dev) || !dev.CanLogicRead(targetLogic)) {
+			return false;
+		}
+
+		double reading = dev.GetLogicValue(targetLogic);
+		if (double.IsNaN(reading) || double.IsInfinity(reading)) {
+			return false;
+		}
+		if (skipVacuumZero && reading <= 0.01) {
+			// Vacuum sensor reports 0 K; skip so vacuum displays "-" for Celsius.
+			return false;
+		}
+
+		val = reading;
+		return true;
+	}
+
+	private static void SplitPressureValueAndUnit(string formatted, out string valueText, out string unitText) {
+		int spaceIdx = formatted.LastIndexOf(' ');
+		if (spaceIdx > 0) {
+			valueText = formatted.Substring(0, spaceIdx);
+			unitText = formatted.Substring(spaceIdx + 1);
+			return;
+		}
+
+		valueText = formatted;
+		unitText = string.Empty;
 	}
 }

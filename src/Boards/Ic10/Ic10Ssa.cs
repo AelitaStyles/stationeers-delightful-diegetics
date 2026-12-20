@@ -99,67 +99,86 @@ internal sealed class Ic10SsaGraph {
 
 	/// <summary>Partitions <paramref name="program"/> into basic blocks and wires CFG predecessor/successor edges.</summary>
 	private void BuildBasicBlocks(Ic10Program program) {
-		List<Ic10Instruction> insns = program.Instructions;
 		Dictionary<string, int> labelToBlock = new(StringComparer.Ordinal);
+		PartitionIntoBlocks(program.Instructions, labelToBlock);
+		LinkAllBlockSuccessors(labelToBlock);
+	}
 
-		// Determine leader indices (instruction 0, any label, any instruction after a terminator).
+	private void PartitionIntoBlocks(List<Ic10Instruction> insns, Dictionary<string, int> labelToBlock) {
 		BasicBlock current = new() { Id = 0 };
 		Blocks.Add(current);
 
 		for (int i = 0; i < insns.Count; i++) {
 			Ic10Instruction insn = insns[i];
 			if (insn.IsLabel) {
-				if (current.Instructions.Count > 0) {
-					current = new BasicBlock { Id = Blocks.Count };
-					Blocks.Add(current);
-				}
-				current.Labels.Add(insn.LabelName);
-				if (!labelToBlock.ContainsKey(insn.LabelName)) {
-					labelToBlock[insn.LabelName] = current.Id;
-				}
+				current = AttachLabelToBlock(current, insn.LabelName, labelToBlock);
 				continue;
 			}
 
 			current.Instructions.Add(insn);
 			current.ProgramIndices.Add(i);
 
-			if (Ic10Isa.IsTerminator(insn.Opcode)) {
-				if (i + 1 < insns.Count) {
-					current = new BasicBlock { Id = Blocks.Count };
-					Blocks.Add(current);
-				}
-			}
-		}
-
-		// Link block successors and predecessors (intraprocedural: jal falls through to next block; j ra terminates).
-		for (int b = 0; b < Blocks.Count; b++) {
-			BasicBlock blk = Blocks[b];
-			if (blk.Instructions.Count == 0) {
-				if (b + 1 < Blocks.Count) AddEdge(b, b + 1);
-				continue;
-			}
-
-			Ic10Instruction last = blk.Instructions[blk.Instructions.Count - 1];
-			if (last.Opcode == "hcf") {
-				continue;
-			}
-			if (last.Opcode == "j" && last.Args.Count == 1 && last.Args[0].Kind == Ic10OperandKind.Register && last.Args[0].RegisterIndex == Ic10Isa.RegRa) {
-				continue;
-			}
-
-			if (Ic10Isa.IsBranchOrJump(last.Opcode) && !Ic10Isa.IsCall(last.Opcode)) {
-				Ic10Operand target = last.GetBranchTargetOperand();
-				if (target != null && target.Kind == Ic10OperandKind.LabelRef && labelToBlock.TryGetValue(target.Text, out int targetBlk)) {
-					AddEdge(b, targetBlk);
-				}
-				if (Ic10Isa.IsConditionalBranch(last.Opcode) && b + 1 < Blocks.Count) {
-					AddEdge(b, b + 1);
-				}
-			} else if (b + 1 < Blocks.Count) {
-				AddEdge(b, b + 1);
+			if (Ic10Isa.IsTerminator(insn.Opcode) && i + 1 < insns.Count) {
+				current = CreateNextBlock();
 			}
 		}
 	}
+
+	private BasicBlock AttachLabelToBlock(BasicBlock current, string labelName, Dictionary<string, int> labelToBlock) {
+		if (current.Instructions.Count > 0) {
+			current = CreateNextBlock();
+		}
+		current.Labels.Add(labelName);
+		if (!labelToBlock.ContainsKey(labelName)) {
+			labelToBlock[labelName] = current.Id;
+		}
+		return current;
+	}
+
+	private BasicBlock CreateNextBlock() {
+		BasicBlock next = new() { Id = Blocks.Count };
+		Blocks.Add(next);
+		return next;
+	}
+
+	private void LinkAllBlockSuccessors(Dictionary<string, int> labelToBlock) {
+		for (int b = 0; b < Blocks.Count; b++) {
+			LinkSingleBlockSuccessors(b, labelToBlock);
+		}
+	}
+
+	private void LinkSingleBlockSuccessors(int b, Dictionary<string, int> labelToBlock) {
+		BasicBlock blk = Blocks[b];
+		if (blk.Instructions.Count == 0) {
+			if (b + 1 < Blocks.Count) AddEdge(b, b + 1);
+			return;
+		}
+
+		Ic10Instruction last = blk.Instructions[blk.Instructions.Count - 1];
+		if (last.Opcode == "hcf" || IsReturnJump(last)) return;
+
+		if (Ic10Isa.IsBranchOrJump(last.Opcode) && !Ic10Isa.IsCall(last.Opcode)) {
+			LinkBranchBlockSuccessors(b, last, labelToBlock);
+		} else if (b + 1 < Blocks.Count) {
+			AddEdge(b, b + 1);
+		}
+	}
+
+	private void LinkBranchBlockSuccessors(int b, Ic10Instruction last, Dictionary<string, int> labelToBlock) {
+		Ic10Operand target = last.GetBranchTargetOperand();
+		if (target != null && target.Kind == Ic10OperandKind.LabelRef && labelToBlock.TryGetValue(target.Text, out int targetBlk)) {
+			AddEdge(b, targetBlk);
+		}
+		if (Ic10Isa.IsConditionalBranch(last.Opcode) && b + 1 < Blocks.Count) {
+			AddEdge(b, b + 1);
+		}
+	}
+
+	private static bool IsReturnJump(Ic10Instruction insn) =>
+		insn.Opcode == "j"
+		&& insn.Args.Count == 1
+		&& insn.Args[0].Kind == Ic10OperandKind.Register
+		&& insn.Args[0].RegisterIndex == Ic10Isa.RegRa;
 
 	/// <summary>Adds a directed CFG edge from block <paramref name="from"/> to block <paramref name="to"/> if not already present.</summary>
 	private void AddEdge(int from, int to) {
@@ -173,39 +192,52 @@ internal sealed class Ic10SsaGraph {
 
 	/// <summary>Cooper-Harvey-Kennedy iterative dominator algorithm.</summary>
 	private void ComputeDominators() {
-		int n = Blocks.Count;
 		int[] rpoOrder = ComputeReversePostOrder();
-		int[] rpoNum = new int[n];
-		for (int i = 0; i < n; i++) rpoNum[i] = -1;
-		for (int i = 0; i < rpoOrder.Length; i++) rpoNum[rpoOrder[i]] = i;
+		int[] rpoNum = BuildRpoNumberTable(rpoOrder);
 
 		Blocks[0].IDom = 0;
 		bool changed = true;
 		int guard = 0;
-
 		while (changed && guard++ < 64) {
-			changed = false;
-			for (int idx = 1; idx < rpoOrder.Length; idx++) {
-				int b = rpoOrder[idx];
-				int newIdom = -1;
-				List<int> preds = Blocks[b].Predecessors;
-				for (int p = 0; p < preds.Count; p++) {
-					int pred = preds[p];
-					if (rpoNum[pred] < 0 || Blocks[pred].IDom < 0) continue;
-					if (newIdom < 0) {
-						newIdom = pred;
-					} else {
-						newIdom = IntersectDom(pred, newIdom, rpoNum);
-					}
-				}
-				if (newIdom >= 0 && Blocks[b].IDom != newIdom) {
-					Blocks[b].IDom = newIdom;
-					changed = true;
-				}
-			}
+			changed = RunDominatorIteration(rpoOrder, rpoNum);
 		}
 
-		for (int b = 1; b < n; b++) {
+		BuildDomTreeChildren();
+	}
+
+	private int[] BuildRpoNumberTable(int[] rpoOrder) {
+		int[] rpoNum = new int[Blocks.Count];
+		for (int i = 0; i < rpoNum.Length; i++) rpoNum[i] = -1;
+		for (int i = 0; i < rpoOrder.Length; i++) rpoNum[rpoOrder[i]] = i;
+		return rpoNum;
+	}
+
+	private bool RunDominatorIteration(int[] rpoOrder, int[] rpoNum) {
+		bool changed = false;
+		for (int idx = 1; idx < rpoOrder.Length; idx++) {
+			int b = rpoOrder[idx];
+			int newIdom = ComputeBlockIdom(b, rpoNum);
+			if (newIdom >= 0 && Blocks[b].IDom != newIdom) {
+				Blocks[b].IDom = newIdom;
+				changed = true;
+			}
+		}
+		return changed;
+	}
+
+	private int ComputeBlockIdom(int blockId, int[] rpoNum) {
+		int newIdom = -1;
+		List<int> preds = Blocks[blockId].Predecessors;
+		for (int p = 0; p < preds.Count; p++) {
+			int pred = preds[p];
+			if (rpoNum[pred] < 0 || Blocks[pred].IDom < 0) continue;
+			newIdom = newIdom < 0 ? pred : IntersectDom(pred, newIdom, rpoNum);
+		}
+		return newIdom;
+	}
+
+	private void BuildDomTreeChildren() {
+		for (int b = 1; b < Blocks.Count; b++) {
 			int idom = Blocks[b].IDom;
 			if (idom >= 0 && idom != b) {
 				Blocks[idom].DomChildren.Add(b);
@@ -255,20 +287,22 @@ internal sealed class Ic10SsaGraph {
 	/// <summary>Computes the dominance frontier of every reachable basic block for phi placement.</summary>
 	private void ComputeDominanceFrontiers() {
 		for (int b = 0; b < Blocks.Count; b++) {
-			if (Blocks[b].IDom < 0) continue;
+			if (Blocks[b].IDom < 0 || Blocks[b].Predecessors.Count < 2) continue;
 			List<int> preds = Blocks[b].Predecessors;
-			if (preds.Count < 2) continue;
-
 			for (int p = 0; p < preds.Count; p++) {
-				int runner = preds[p];
-				if (Blocks[runner].IDom < 0) continue;
-				int guard = 0;
-				while (runner != Blocks[b].IDom && runner >= 0 && guard++ <= Blocks.Count) {
-					Blocks[runner].DomFrontier.Add(b);
-					if (runner == 0) break;
-					runner = Blocks[runner].IDom;
-				}
+				PropagateFrontierFromPredecessor(b, preds[p]);
 			}
+		}
+	}
+
+	private void PropagateFrontierFromPredecessor(int blockId, int predId) {
+		if (Blocks[predId].IDom < 0) return;
+		int runner = predId;
+		int guard = 0;
+		while (runner != Blocks[blockId].IDom && runner >= 0 && guard++ <= Blocks.Count) {
+			Blocks[runner].DomFrontier.Add(blockId);
+			if (runner == 0) break;
+			runner = Blocks[runner].IDom;
 		}
 	}
 
@@ -277,78 +311,97 @@ internal sealed class Ic10SsaGraph {
 		Dictionary<int, NaturalLoop> byHeader = new();
 		for (int u = 0; u < Blocks.Count; u++) {
 			if (Blocks[u].IDom < 0) continue;
-			List<int> succ = Blocks[u].Successors;
-			for (int s = 0; s < succ.Count; s++) {
-				int h = succ[s];
-				if (!Dominates(h, u)) continue;
-
-				if (!byHeader.TryGetValue(h, out NaturalLoop loop)) {
-					loop = new NaturalLoop { HeaderId = h };
-					loop.BodyBlocks.Add(h);
-					byHeader[h] = loop;
-				}
-
-				// Reverse DFS from u to h to collect all loop body blocks.
-				Stack<int> work = new();
-				if (loop.BodyBlocks.Add(u)) work.Push(u);
-				while (work.Count > 0) {
-					int cur = work.Pop();
-					List<int> preds = Blocks[cur].Predecessors;
-					for (int p = 0; p < preds.Count; p++) {
-						int pred = preds[p];
-						if (loop.BodyBlocks.Add(pred)) {
-							work.Push(pred);
-						}
-					}
-				}
-			}
+			CollectBackEdgesFrom(u, byHeader);
 		}
 
 		foreach (NaturalLoop loop in byHeader.Values) {
-			// Check for a unique external preheader whose only successor is the loop header.
-			int extPred = -1;
-			int extCount = 0;
-			List<int> hPreds = Blocks[loop.HeaderId].Predecessors;
-			for (int p = 0; p < hPreds.Count; p++) {
-				if (!loop.BodyBlocks.Contains(hPreds[p])) {
-					extPred = hPreds[p];
-					extCount++;
+			AssignLoopPreheader(loop);
+			Loops.Add(loop);
+		}
+	}
+
+	private void CollectBackEdgesFrom(int u, Dictionary<int, NaturalLoop> byHeader) {
+		List<int> succ = Blocks[u].Successors;
+		for (int s = 0; s < succ.Count; s++) {
+			int h = succ[s];
+			if (!Dominates(h, u)) continue;
+
+			if (!byHeader.TryGetValue(h, out NaturalLoop loop)) {
+				loop = new NaturalLoop { HeaderId = h };
+				loop.BodyBlocks.Add(h);
+				byHeader[h] = loop;
+			}
+			PopulateLoopBody(loop, u);
+		}
+	}
+
+	private void PopulateLoopBody(NaturalLoop loop, int backEdgeSource) {
+		Stack<int> work = new();
+		if (loop.BodyBlocks.Add(backEdgeSource)) work.Push(backEdgeSource);
+		while (work.Count > 0) {
+			int cur = work.Pop();
+			List<int> preds = Blocks[cur].Predecessors;
+			for (int p = 0; p < preds.Count; p++) {
+				if (loop.BodyBlocks.Add(preds[p])) {
+					work.Push(preds[p]);
 				}
 			}
-			if (extCount == 1 && Blocks[extPred].Successors.Count == 1 && Blocks[extPred].Successors[0] == loop.HeaderId) {
-				loop.PreheaderId = extPred;
+		}
+	}
+
+	private void AssignLoopPreheader(NaturalLoop loop) {
+		int extPred = -1;
+		int extCount = 0;
+		List<int> hPreds = Blocks[loop.HeaderId].Predecessors;
+		for (int p = 0; p < hPreds.Count; p++) {
+			if (!loop.BodyBlocks.Contains(hPreds[p])) {
+				extPred = hPreds[p];
+				extCount++;
 			}
-			Loops.Add(loop);
+		}
+		if (extCount == 1 && Blocks[extPred].Successors.Count == 1 && Blocks[extPred].Successors[0] == loop.HeaderId) {
+			loop.PreheaderId = extPred;
 		}
 	}
 
 	/// <summary>Inserts minimal SSA phi nodes at iterated dominance frontiers for every written register.</summary>
 	private void InsertPhiNodes() {
+		HashSet<int>[] defBlocks = CollectRegisterDefBlocks();
+		for (int r = 0; r < 16; r++) {
+			InsertPhisForRegister(r, defBlocks[r]);
+		}
+	}
+
+	private HashSet<int>[] CollectRegisterDefBlocks() {
 		HashSet<int>[] defBlocks = new HashSet<int>[16];
 		for (int r = 0; r < 16; r++) defBlocks[r] = new HashSet<int>();
 
 		for (int b = 0; b < Blocks.Count; b++) {
 			if (Blocks[b].IDom < 0) continue;
-			List<Ic10Instruction> insns = Blocks[b].Instructions;
-			for (int i = 0; i < insns.Count; i++) {
-				uint wMask = GetEffectiveWriteMask(insns[i]);
-				for (int r = 0; r < 16; r++) {
-					if ((wMask & (1u << r)) != 0u) defBlocks[r].Add(b);
-				}
+			RecordBlockDefs(b, Blocks[b].Instructions, defBlocks);
+		}
+		return defBlocks;
+	}
+
+	private void RecordBlockDefs(int blockId, List<Ic10Instruction> insns, HashSet<int>[] defBlocks) {
+		for (int i = 0; i < insns.Count; i++) {
+			uint wMask = GetEffectiveWriteMask(insns[i]);
+			for (int r = 0; r < 16; r++) {
+				if ((wMask & (1u << r)) != 0u) defBlocks[r].Add(blockId);
 			}
 		}
+	}
 
-		for (int r = 0; r < 16; r++) {
-			HashSet<int> hasPhi = new();
-			Queue<int> work = new(defBlocks[r]);
-			while (work.Count > 0) {
-				int b = work.Dequeue();
-				foreach (int df in Blocks[b].DomFrontier) {
-					if (!hasPhi.Add(df)) continue;
-					Blocks[df].Phis[r] = new PhiNode { Reg = r };
-					if (defBlocks[r].Add(df)) {
-						work.Enqueue(df);
-					}
+	private void InsertPhisForRegister(int reg, HashSet<int> defBlocks) {
+		HashSet<int> hasPhi = new();
+		Queue<int> work = new(defBlocks);
+		while (work.Count > 0) {
+			int b = work.Dequeue();
+			foreach (int df in Blocks[b].DomFrontier) {
+				if (!hasPhi.Add(df)) continue;
+				Blocks[df].Phis[reg] = new PhiNode { Reg = reg };
+				if (defBlocks.Add(df)) {
+					work.Enqueue(df);
 				}
 			}
 		}
@@ -371,6 +424,20 @@ internal sealed class Ic10SsaGraph {
 		BasicBlock blk = Blocks[blockId];
 		List<int> pushedRegs = new();
 
+		RenameBlockPhis(blockId, blk, stacks, pushedRegs);
+		RenameBlockInstructions(blockId, blk, stacks, pushedRegs);
+		PopulateSuccessorPhis(blockId, blk, stacks);
+
+		for (int c = 0; c < blk.DomChildren.Count; c++) {
+			RenameBlock(blk.DomChildren[c], stacks);
+		}
+
+		for (int p = pushedRegs.Count - 1; p >= 0; p--) {
+			stacks[pushedRegs[p]].Pop();
+		}
+	}
+
+	private void RenameBlockPhis(int blockId, BasicBlock blk, Stack<int>[] stacks, List<int> pushedRegs) {
 		foreach (KeyValuePair<int, PhiNode> kvp in blk.Phis) {
 			int r = kvp.Key;
 			int phiVal = NewValue(r, blockId, -1, isEntry: false, isOpaque: false);
@@ -378,54 +445,65 @@ internal sealed class Ic10SsaGraph {
 			stacks[r].Push(phiVal);
 			pushedRegs.Add(r);
 		}
+	}
 
+	private void RenameBlockInstructions(int blockId, BasicBlock blk, Stack<int>[] stacks, List<int> pushedRegs) {
 		for (int i = 0; i < blk.Instructions.Count; i++) {
 			Ic10Instruction insn = blk.Instructions[i];
+			RecordLiveRegisters(blockId, i, stacks);
+			RecordInstructionUses(blockId, i, insn, stacks);
+			RecordInstructionDefs(blockId, i, insn, stacks, pushedRegs);
+		}
+	}
 
-			// Record active SSA ID for all 16 registers at this instruction (used by GVN safety checks).
-			for (int r = 0; r < 16; r++) {
-				LiveRegSsaAtInsn[(blockId, i, r)] = stacks[r].Peek();
-			}
+	private void RecordLiveRegisters(int blockId, int insnIdx, Stack<int>[] stacks) {
+		for (int r = 0; r < 16; r++) {
+			LiveRegSsaAtInsn[(blockId, insnIdx, r)] = stacks[r].Peek();
+		}
+	}
 
-			int startRead = (Ic10Isa.WritesFirstArg(insn.Opcode) && insn.Opcode != "ins") ? 1 : 0;
-			for (int a = startRead; a < insn.Args.Count; a++) {
-				if (insn.Args[a].IsRegister0To15) {
-					UseSsaId[(blockId, i, a)] = stacks[insn.Args[a].RegisterIndex].Peek();
-				}
-			}
-
-			if (Ic10Isa.WritesFirstArg(insn.Opcode) && insn.Args.Count > 0 && insn.Args[0].IsRegister0To15) {
-				int dstReg = insn.Args[0].RegisterIndex;
-				int defId = NewValue(dstReg, blockId, i, isEntry: false, isOpaque: !Ic10Isa.IsPure(insn.Opcode));
-				DefSsaId[(blockId, i)] = defId;
-				stacks[dstReg].Push(defId);
-				pushedRegs.Add(dstReg);
-			} else if (Ic10Isa.IsCall(insn.Opcode)) {
-				uint clobbered = GetEffectiveWriteMask(insn);
-				for (int r = 0; r < 16; r++) {
-					if ((clobbered & (1u << r)) == 0u) continue;
-					int clobId = NewValue(r, blockId, -1, isEntry: false, isOpaque: true);
-					stacks[r].Push(clobId);
-					pushedRegs.Add(r);
-				}
+	private void RecordInstructionUses(int blockId, int insnIdx, Ic10Instruction insn, Stack<int>[] stacks) {
+		int startRead = (Ic10Isa.WritesFirstArg(insn.Opcode) && insn.Opcode != "ins") ? 1 : 0;
+		for (int a = startRead; a < insn.Args.Count; a++) {
+			if (insn.Args[a].IsRegister0To15) {
+				UseSsaId[(blockId, insnIdx, a)] = stacks[insn.Args[a].RegisterIndex].Peek();
 			}
 		}
+	}
 
-		// Populate outgoing phi operands on successor blocks.
+	private void RecordInstructionDefs(
+		int blockId,
+		int insnIdx,
+		Ic10Instruction insn,
+		Stack<int>[] stacks,
+		List<int> pushedRegs
+	) {
+		if (Ic10Isa.WritesFirstArg(insn.Opcode) && insn.Args.Count > 0 && insn.Args[0].IsRegister0To15) {
+			int dstReg = insn.Args[0].RegisterIndex;
+			int defId = NewValue(dstReg, blockId, insnIdx, isEntry: false, isOpaque: !Ic10Isa.IsPure(insn.Opcode));
+			DefSsaId[(blockId, insnIdx)] = defId;
+			stacks[dstReg].Push(defId);
+			pushedRegs.Add(dstReg);
+		} else if (Ic10Isa.IsCall(insn.Opcode)) {
+			RecordCallClobbers(blockId, GetEffectiveWriteMask(insn), stacks, pushedRegs);
+		}
+	}
+
+	private void RecordCallClobbers(int blockId, uint clobbered, Stack<int>[] stacks, List<int> pushedRegs) {
+		for (int r = 0; r < 16; r++) {
+			if ((clobbered & (1u << r)) == 0u) continue;
+			int clobId = NewValue(r, blockId, -1, isEntry: false, isOpaque: true);
+			stacks[r].Push(clobId);
+			pushedRegs.Add(r);
+		}
+	}
+
+	private void PopulateSuccessorPhis(int blockId, BasicBlock blk, Stack<int>[] stacks) {
 		for (int s = 0; s < blk.Successors.Count; s++) {
 			BasicBlock succ = Blocks[blk.Successors[s]];
 			foreach (KeyValuePair<int, PhiNode> kvp in succ.Phis) {
 				kvp.Value.Incoming[blockId] = stacks[kvp.Key].Peek();
 			}
-		}
-
-		// Recurse down dominator tree children.
-		for (int c = 0; c < blk.DomChildren.Count; c++) {
-			RenameBlock(blk.DomChildren[c], stacks);
-		}
-
-		for (int p = pushedRegs.Count - 1; p >= 0; p--) {
-			stacks[pushedRegs[p]].Pop();
 		}
 	}
 

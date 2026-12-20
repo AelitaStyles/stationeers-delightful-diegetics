@@ -113,21 +113,12 @@ internal sealed class InlineCommsInputController : ModalWindowBase {
 
 	/// <inheritdoc />
 	protected override void Update() {
-		if (IsModalInputAcquired && Time.frameCount > _openFrame
-			&& (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))) {
-			_sawSubmitDownSinceOpen = true;
-		}
+		TrackSubmitKeyDown();
 
 		base.Update();
 		if (!IsModalInputAcquired) return;
 
-		if (GameManager.GameState != GameState.Running
-			|| WorldManager.IsGamePaused
-			|| !InventoryManager.ShowUi
-			|| CommsModCompat.HasBetterChatUI
-			|| (DiegeticsConfig.InlineChatInput != null && !DiegeticsConfig.InlineChatInput.Value)
-			|| Input.GetMouseButtonDown(0)
-			|| Input.GetMouseButtonDown(1)) {
+		if (ShouldCancelTyping()) {
 			CloseInternal(submit: false);
 			return;
 		}
@@ -140,6 +131,28 @@ internal sealed class InlineCommsInputController : ModalWindowBase {
 		}
 
 		_editor.AdvanceBlink(Time.unscaledDeltaTime);
+	}
+
+	/// <summary>
+	/// Records a Return or KeypadEnter press after the opening frame so held opening keys do not submit immediately.
+	/// </summary>
+	private void TrackSubmitKeyDown() {
+		if (!IsModalInputAcquired || Time.frameCount <= _openFrame) return;
+		if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)) {
+			_sawSubmitDownSinceOpen = true;
+		}
+	}
+
+	/// <summary>
+	/// Returns <c>true</c> when game state, config, or a mouse click should abort inline typing.
+	/// </summary>
+	private static bool ShouldCancelTyping() {
+		if (GameManager.GameState != GameState.Running || WorldManager.IsGamePaused || !InventoryManager.ShowUi) {
+			return true;
+		}
+		if (CommsModCompat.HasBetterChatUI) return true;
+		if (DiegeticsConfig.InlineChatInput != null && !DiegeticsConfig.InlineChatInput.Value) return true;
+		return Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1);
 	}
 
 	/// <summary>
@@ -179,6 +192,14 @@ internal sealed class InlineCommsInputController : ModalWindowBase {
 			return;
 		}
 
+		ProcessNavigationKeys(ctrlShortcut);
+		ProcessTypedCharacters(Input.inputString, ctrlShortcut);
+	}
+
+	/// <summary>
+	/// Handles Home/End and repeatable arrow and delete keys.
+	/// </summary>
+	private void ProcessNavigationKeys(bool ctrlShortcut) {
 		if (Input.GetKeyDown(KeyCode.Home)) {
 			_editor.MoveHome();
 		} else if (Input.GetKeyDown(KeyCode.End)) {
@@ -188,23 +209,28 @@ internal sealed class InlineCommsInputController : ModalWindowBase {
 		HandleRepeatableKey(KeyCode.LeftArrow, () => _editor.MoveLeft(ctrlShortcut));
 		HandleRepeatableKey(KeyCode.RightArrow, () => _editor.MoveRight(ctrlShortcut));
 		HandleRepeatableKey(KeyCode.Delete, () => _editor.Delete(ctrlShortcut));
+	}
 
-		string typed = Input.inputString;
-		if (string.IsNullOrEmpty(typed)) return;
+	/// <summary>
+	/// Applies typed printable characters and backspace from Unity's <c>Input.inputString</c>.
+	/// </summary>
+	private void ProcessTypedCharacters(string typed, bool ctrlShortcut) {
+		if (string.IsNullOrEmpty(typed) || ctrlShortcut) return;
 
 		for (int i = 0; i < typed.Length; i++) {
 			char ch = typed[i];
 			if (ch == '\b') {
-				if (!ctrlShortcut) {
-					_editor.Backspace(ctrl: false);
-				}
-			} else if (ch == '\r' || ch == '\n' || ch == '\t' || ch == '\x1b' || ch == '\x7f' || ch < ' ') {
-				continue;
-			} else if (!ctrlShortcut) {
+				_editor.Backspace(ctrl: false);
+			} else if (!IsIgnoredControlChar(ch)) {
 				_editor.InsertText(ch.ToString());
 			}
 		}
 	}
+
+	/// <summary>
+	/// Returns <c>true</c> for non-printable control characters ignored by inline chat input.
+	/// </summary>
+	private static bool IsIgnoredControlChar(char ch) => ch < ' ' || ch == '\x7f';
 
 	/// <summary>
 	/// Handles Ctrl+A/C/X/V and Ctrl+Backspace.

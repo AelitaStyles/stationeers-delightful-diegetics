@@ -4,10 +4,7 @@
 
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
-using System.Linq;
-using Assets.Scripts.Networking;
 using Assets.Scripts.UI;
 using Assets.Scripts.Util;
 
@@ -19,9 +16,6 @@ namespace DelightfulDiegetics.Boards.Ic10;
 /// <see cref="InstructionData.Title"/> and automatic overwrite/delete backups in <c>scripts/.backups/</c>.
 /// </summary>
 internal static class Ic10ScriptLibrary {
-	private const string BackupsFolderName = ".backups";
-	private const int MaxBackupsPerScript = 10;
-
 	/// <summary>Session-scoped empty virtual folders created via "New Folder" or retained after deleting the last script in a folder.</summary>
 	private static readonly HashSet<string> SessionFolders = new(StringComparer.OrdinalIgnoreCase);
 
@@ -37,35 +31,10 @@ internal static class Ic10ScriptLibrary {
 		try {
 			DirectoryInfo[] dirs = root.GetDirectories();
 			for (int i = 0; i < dirs.Length; i++) {
-				DirectoryInfo dir = dirs[i];
-				if (dir.Name.StartsWith(".", StringComparison.Ordinal)) continue;
-
-				string xmlPath = Path.Combine(dir.FullName, "instruction.xml");
-				if (!File.Exists(xmlPath)) continue;
-
-				InstructionData data;
-				try {
-					data = InstructionData.GetFromFile(xmlPath);
-				} catch (Exception ex) {
-					DelightfulDiegeticsPlugin.Log?.LogWarning($"Skipping corrupt IC10 script '{dir.Name}': {ex.Message}");
-					continue;
+				Ic10ScriptEntry entry = TryLoadScriptEntry(dirs[i]);
+				if (entry != null) {
+					results.Add(entry);
 				}
-				if (data == null) continue;
-
-				string rawTitle = string.IsNullOrWhiteSpace(data.Title) ? dir.Name : data.Title.Trim();
-				Ic10VirtualFileSystem.SplitVirtualPath(rawTitle, out string folder, out string name);
-				string code = data.Instructions ?? string.Empty;
-
-				results.Add(new Ic10ScriptEntry {
-					DirectoryName = dir.Name,
-					FullTitle = rawTitle,
-					FolderPath = folder,
-					DisplayName = name,
-					Description = data.Description ?? string.Empty,
-					Author = data.Author ?? string.Empty,
-					Instructions = code,
-					LineCount = Ic10SyntaxHighlighter.CountLines(code)
-				});
 			}
 		} catch (Exception ex) {
 			DelightfulDiegeticsPlugin.Log?.LogWarning($"Failed reading IC10 script library: {ex.Message}");
@@ -134,50 +103,14 @@ internal static class Ic10ScriptLibrary {
 
 		try {
 			if (!root.Exists) root.Create();
-
-			string dirName;
-			if (!string.IsNullOrWhiteSpace(existingDirectoryName)) {
-				if (existingDirectoryName.Contains("..") || existingDirectoryName.Contains("/") || existingDirectoryName.Contains("\\")) {
-					error = "Invalid script directory name";
-					return false;
-				}
-				dirName = existingDirectoryName;
-			} else {
-				dirName = AllocateDirectoryName(root, cleanTitle);
-			}
-			if (string.IsNullOrWhiteSpace(dirName)) {
-				error = "Invalid script directory name";
+			if (!TryResolveSaveDirectoryName(root, cleanTitle, existingDirectoryName, out string dirName, out error)) {
 				return false;
 			}
 
-			string targetDirPath = Path.Combine(root.FullName, dirName);
-			DirectoryInfo targetDir = new(targetDirPath);
-			if (!targetDir.Exists) {
-				targetDir.Create();
-			} else {
-				BackupExistingFile(root, Path.Combine(targetDir.FullName, "instruction.xml"), dirName);
-			}
-
-			string author = !string.IsNullOrWhiteSpace(existingAuthor)
-				? existingAuthor
-				: (NetworkManager.CurrentTransport?.IsInitialised == true ? NetworkManager.Username : "Player");
-			InstructionData data = new() {
-				Title = cleanTitle,
-				Description = existingDescription ?? string.Empty,
-				Author = author,
-				Instructions = code ?? string.Empty
-			};
-			data.SaveToFile(targetDir);
+			WriteScriptToDisk(root, dirName, cleanTitle, code, existingDescription, existingAuthor);
 			savedDirectoryName = dirName;
-
-			Ic10VirtualFileSystem.SplitVirtualPath(cleanTitle, out string parentFolder, out _);
-			if (parentFolder.Length > 0) {
-				SessionFolders.Add(parentFolder);
-			}
-
-			if (ScriptHelpWindow.ScriptLibraryWindow != null) {
-				ScriptHelpWindow.ScriptLibraryWindow.ReloadFileList();
-			}
+			RecordParentFolder(cleanTitle);
+			ReloadVanillaLibraryWindow();
 			return true;
 		} catch (Exception ex) {
 			error = $"Save failed: {ex.Message}";
@@ -192,18 +125,7 @@ internal static class Ic10ScriptLibrary {
 		out string error
 	) {
 		error = string.Empty;
-		if (entry == null || string.IsNullOrWhiteSpace(entry.DirectoryName)) {
-			error = "Invalid script entry";
-			return false;
-		}
-		if (entry.DirectoryName.Contains("..") || entry.DirectoryName.Contains("/") || entry.DirectoryName.Contains("\\")) {
-			error = "Invalid script directory name";
-			return false;
-		}
-
-		DirectoryInfo root = GetScriptsRoot();
-		if (root == null || !root.Exists) {
-			error = "Scripts directory unavailable";
+		if (!TryValidateExistingScript(entry, out DirectoryInfo root, out error)) {
 			return false;
 		}
 
@@ -215,25 +137,9 @@ internal static class Ic10ScriptLibrary {
 			}
 
 			string cleanTitle = Ic10VirtualFileSystem.NormalizeFolderPath(newFullTitle);
-			InstructionData data = new() {
-				Title = cleanTitle,
-				Description = entry.Description ?? string.Empty,
-				Author = string.IsNullOrWhiteSpace(entry.Author) ? "Player" : entry.Author,
-				Instructions = entry.Instructions ?? string.Empty
-			};
-			data.SaveToFile(targetDir);
-
-			if (!string.IsNullOrEmpty(entry.FolderPath)) {
-				SessionFolders.Add(entry.FolderPath);
-			}
-			Ic10VirtualFileSystem.SplitVirtualPath(cleanTitle, out string newFolder, out _);
-			if (newFolder.Length > 0) {
-				SessionFolders.Add(newFolder);
-			}
-
-			if (ScriptHelpWindow.ScriptLibraryWindow != null) {
-				ScriptHelpWindow.ScriptLibraryWindow.ReloadFileList();
-			}
+			SaveInstructionData(targetDir, cleanTitle, entry.Description, entry.Author, entry.Instructions);
+			RecordRenameFolders(entry.FolderPath, cleanTitle);
+			ReloadVanillaLibraryWindow();
 			return true;
 		} catch (Exception ex) {
 			error = $"Rename failed: {ex.Message}";
@@ -244,15 +150,7 @@ internal static class Ic10ScriptLibrary {
 	/// <summary>Backs up and deletes a saved script directory safely under <c>scripts/</c>.</summary>
 	public static bool DeleteScript(Ic10ScriptEntry entry, out string error) {
 		error = string.Empty;
-		string directoryName = entry?.DirectoryName;
-		if (string.IsNullOrWhiteSpace(directoryName) || directoryName.Contains("..") || directoryName.Contains("/") || directoryName.Contains("\\")) {
-			error = "Invalid directory name";
-			return false;
-		}
-
-		DirectoryInfo root = GetScriptsRoot();
-		if (root == null || !root.Exists) {
-			error = "Scripts directory unavailable";
+		if (!TryValidateExistingScript(entry, out DirectoryInfo root, out error)) {
 			return false;
 		}
 
@@ -261,15 +159,13 @@ internal static class Ic10ScriptLibrary {
 				SessionFolders.Add(entry.FolderPath);
 			}
 
-			string fullPath = Path.Combine(root.FullName, directoryName);
+			string fullPath = Path.Combine(root.FullName, entry.DirectoryName);
 			if (!Directory.Exists(fullPath)) {
 				return true;
 			}
-			BackupExistingFile(root, Path.Combine(fullPath, "instruction.xml"), directoryName);
+			Ic10ScriptBackupStore.BackupExistingFile(root, Path.Combine(fullPath, "instruction.xml"), entry.DirectoryName);
 			Directory.Delete(fullPath, recursive: true);
-			if (ScriptHelpWindow.ScriptLibraryWindow != null) {
-				ScriptHelpWindow.ScriptLibraryWindow.ReloadFileList();
-			}
+			ReloadVanillaLibraryWindow();
 			return true;
 		} catch (Exception ex) {
 			error = $"Delete failed: {ex.Message}";
@@ -278,68 +174,126 @@ internal static class Ic10ScriptLibrary {
 	}
 
 	/// <summary>Loads recent timestamped backup snapshots from <c>scripts/.backups/</c>.</summary>
-	public static List<Ic10BackupEntry> LoadBackups() {
-		List<Ic10BackupEntry> list = new();
-		DirectoryInfo root = GetScriptsRoot();
-		if (root == null) return list;
+	public static List<Ic10BackupEntry> LoadBackups() => Ic10ScriptBackupStore.LoadBackups(GetScriptsRoot());
 
-		string backupsDir = Path.Combine(root.FullName, BackupsFolderName);
-		if (!Directory.Exists(backupsDir)) return list;
+	private static Ic10ScriptEntry TryLoadScriptEntry(DirectoryInfo dir) {
+		if (dir.Name.StartsWith(".", StringComparison.Ordinal)) return null;
 
+		string xmlPath = Path.Combine(dir.FullName, "instruction.xml");
+		if (!File.Exists(xmlPath)) return null;
+
+		InstructionData data;
 		try {
-			FileInfo[] files = new DirectoryInfo(backupsDir).GetFiles("*.xml");
-			Array.Sort(files, (a, b) => b.LastWriteTimeUtc.CompareTo(a.LastWriteTimeUtc));
-
-			for (int i = 0; i < files.Length; i++) {
-				FileInfo file = files[i];
-				InstructionData data;
-				try {
-					data = InstructionData.GetFromFile(file.FullName);
-				} catch (Exception ex) {
-					DelightfulDiegeticsPlugin.Log?.LogWarning($"Skipping corrupt IC10 backup '{file.Name}': {ex.Message}");
-					continue;
-				}
-				if (data == null) continue;
-
-				string title = string.IsNullOrWhiteSpace(data.Title) ? Path.GetFileNameWithoutExtension(file.Name) : data.Title;
-				string stamp = file.LastWriteTime.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
-				string code = data.Instructions ?? string.Empty;
-				list.Add(new Ic10BackupEntry {
-					FilePath = file.FullName,
-					FullTitle = title,
-					StampText = stamp,
-					DisplayLabel = $"{title} ({stamp})",
-					Instructions = code,
-					LineCount = Ic10SyntaxHighlighter.CountLines(code),
-					TimestampUtc = file.LastWriteTimeUtc
-				});
-			}
+			data = InstructionData.GetFromFile(xmlPath);
 		} catch (Exception ex) {
-			DelightfulDiegeticsPlugin.Log?.LogWarning($"Failed reading IC10 backups: {ex.Message}");
+			DelightfulDiegeticsPlugin.Log?.LogWarning($"Skipping corrupt IC10 script '{dir.Name}': {ex.Message}");
+			return null;
 		}
+		if (data == null) return null;
 
-		return list;
+		string rawTitle = string.IsNullOrWhiteSpace(data.Title) ? dir.Name : data.Title.Trim();
+		Ic10VirtualFileSystem.SplitVirtualPath(rawTitle, out string folder, out string name);
+		string code = data.Instructions ?? string.Empty;
+
+		return new Ic10ScriptEntry {
+			DirectoryName = dir.Name,
+			FullTitle = rawTitle,
+			FolderPath = folder,
+			DisplayName = name,
+			Description = data.Description ?? string.Empty,
+			Author = data.Author ?? string.Empty,
+			Instructions = code,
+			LineCount = Ic10SyntaxHighlighter.CountLines(code)
+		};
 	}
 
-	private static void BackupExistingFile(DirectoryInfo scriptsRoot, string xmlPath, string baseName) {
-		if (!File.Exists(xmlPath)) return;
-		string backupsDir = Path.Combine(scriptsRoot.FullName, BackupsFolderName);
-		Directory.CreateDirectory(backupsDir);
-
-		string safePrefix = SanitizeDirectoryName(baseName);
-		string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
-		string dest = Path.Combine(backupsDir, $"{safePrefix}_{stamp}.xml");
-		File.Copy(xmlPath, dest, overwrite: true);
-
-		FileInfo[] matches = new DirectoryInfo(backupsDir).GetFiles($"{safePrefix}_*.xml")
-			.OrderByDescending(f => f.LastWriteTimeUtc)
-			.ToArray();
-		for (int i = MaxBackupsPerScript; i < matches.Length; i++) {
-			try {
-				matches[i].Delete();
-			} catch {
-				// Best-effort pruning.
+	private static bool TryResolveSaveDirectoryName(
+		DirectoryInfo root,
+		string cleanTitle,
+		string existingDirectoryName,
+		out string dirName,
+		out string error
+	) {
+		error = string.Empty;
+		if (!string.IsNullOrWhiteSpace(existingDirectoryName)) {
+			if (!Ic10ScriptBackupStore.IsValidDirectoryName(existingDirectoryName)) {
+				dirName = string.Empty;
+				error = "Invalid script directory name";
+				return false;
 			}
+			dirName = existingDirectoryName;
+			return true;
+		}
+
+		dirName = Ic10ScriptBackupStore.AllocateDirectoryName(root, cleanTitle);
+		if (string.IsNullOrWhiteSpace(dirName)) {
+			error = "Invalid script directory name";
+			return false;
+		}
+		return true;
+	}
+
+	private static void WriteScriptToDisk(
+		DirectoryInfo root,
+		string dirName,
+		string cleanTitle,
+		string code,
+		string existingDescription,
+		string existingAuthor
+	) {
+		DirectoryInfo targetDir = new(Path.Combine(root.FullName, dirName));
+		if (!targetDir.Exists) {
+			targetDir.Create();
+		} else {
+			Ic10ScriptBackupStore.BackupExistingFile(root, Path.Combine(targetDir.FullName, "instruction.xml"), dirName);
+		}
+
+		string author = Ic10ScriptBackupStore.ResolveAuthor(existingAuthor);
+		SaveInstructionData(targetDir, cleanTitle, existingDescription, author, code);
+	}
+
+	private static void SaveInstructionData(DirectoryInfo targetDir, string title, string description, string author, string code) {
+		InstructionData data = new() {
+			Title = title,
+			Description = description ?? string.Empty,
+			Author = string.IsNullOrWhiteSpace(author) ? "Player" : author,
+			Instructions = code ?? string.Empty
+		};
+		data.SaveToFile(targetDir);
+	}
+
+	private static bool TryValidateExistingScript(Ic10ScriptEntry entry, out DirectoryInfo root, out string error) {
+		root = null;
+		error = string.Empty;
+		if (entry == null || !Ic10ScriptBackupStore.IsValidDirectoryName(entry.DirectoryName)) {
+			error = "Invalid script directory name";
+			return false;
+		}
+		root = GetScriptsRoot();
+		if (root == null || !root.Exists) {
+			error = "Scripts directory unavailable";
+			return false;
+		}
+		return true;
+	}
+
+	private static void RecordParentFolder(string cleanTitle) {
+		Ic10VirtualFileSystem.SplitVirtualPath(cleanTitle, out string parentFolder, out _);
+		if (parentFolder.Length > 0) {
+			SessionFolders.Add(parentFolder);
+		}
+	}
+
+	private static void RecordRenameFolders(string oldFolderPath, string newCleanTitle) {
+		if (!string.IsNullOrEmpty(oldFolderPath)) {
+			SessionFolders.Add(oldFolderPath);
+		}
+		RecordParentFolder(newCleanTitle);
+	}
+
+	private static void ReloadVanillaLibraryWindow() {
+		if (ScriptHelpWindow.ScriptLibraryWindow != null) {
+			ScriptHelpWindow.ScriptLibraryWindow.ReloadFileList();
 		}
 	}
 
@@ -349,34 +303,5 @@ internal static class Ic10ScriptLibrary {
 		} catch {
 			return null;
 		}
-	}
-
-	private static string AllocateDirectoryName(DirectoryInfo root, string cleanTitle) {
-		string baseDir = SanitizeDirectoryName(cleanTitle);
-		if (string.IsNullOrWhiteSpace(baseDir)) return string.Empty;
-		if (!Directory.Exists(Path.Combine(root.FullName, baseDir))) {
-			return baseDir;
-		}
-		// Avoid colliding on disk if an unrelated renamed script still occupies the sanitized directory name.
-		for (int suffix = 2; suffix <= 999; suffix++) {
-			string candidate = $"{baseDir}_{suffix}";
-			if (!Directory.Exists(Path.Combine(root.FullName, candidate))) {
-				return candidate;
-			}
-		}
-		return $"{baseDir}_{Guid.NewGuid():N}".Substring(0, 48);
-	}
-
-	private static string SanitizeDirectoryName(string input) {
-		string raw = (input ?? string.Empty).Replace('/', '_').Replace('\\', '_');
-		char[] invalid = Path.GetInvalidFileNameChars();
-		char[] chars = raw.ToCharArray();
-		for (int i = 0; i < chars.Length; i++) {
-			if (Array.IndexOf(invalid, chars[i]) >= 0 || chars[i] == ':') {
-				chars[i] = '_';
-			}
-		}
-		string cleaned = new string(chars).Trim().Trim('.');
-		return cleaned.Length > 48 ? cleaned.Substring(0, 48) : cleaned;
 	}
 }

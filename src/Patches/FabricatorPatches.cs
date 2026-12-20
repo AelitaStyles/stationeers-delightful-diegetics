@@ -85,6 +85,17 @@ internal static class FabricatorPatches {
 	}
 
 	/// <summary>
+	/// Notifies <see cref="FabricatorScreenManager"/> whenever a survival printer spawns a crafted item
+	/// so finite-quantity print jobs stop before starting the next cycle.
+	/// </summary>
+	[HarmonyPatch(typeof(SimpleFabricatorBase), nameof(SimpleFabricatorBase.Exported))]
+	[HarmonyPostfix]
+	private static void SimpleFabricatorExportedPostfix(SimpleFabricatorBase __instance) {
+		if (GameManager.IsBatchMode || __instance == null) return;
+		FabricatorScreenManager.NotifyItemExported(__instance);
+	}
+
+	/// <summary>
 	/// Intercepts <see cref="InputPrefabs.ShowInputPanel"/> for survival printers and routes it
 	/// to the built-in WorldSpace monitor browser, leaving Creative Spawner and
 	/// <see cref="InputPrefabs.PopulateList"/> untouched.

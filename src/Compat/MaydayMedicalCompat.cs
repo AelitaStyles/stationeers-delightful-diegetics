@@ -10,10 +10,15 @@ namespace DelightfulDiegetics.Compat;
 /// so Delightful Diegetics' copy of the sensory kit stays idle.
 /// </summary>
 internal static class MaydayMedicalCompat {
-	private const string PluginTypeName = "MaydayMedical.MaydayMedicalPlugin";
+	private static readonly SoftTypeProbe Probe = new("MaydayMedical.MaydayMedicalPlugin");
 
 	/// <summary>
 	/// Whether Mayday Medical is loaded.
 	/// </summary>
-	public static bool IsInstalled() => SoftModCompat.TryFindType(PluginTypeName, out _);
+	public static bool IsInstalled() => Probe.IsPresent;
+
+	/// <summary>
+	/// Unsubscribes the assembly load probe and clears cached detection state on plugin shutdown.
+	/// </summary>
+	public static void Reset() => Probe.Dispose();
 }

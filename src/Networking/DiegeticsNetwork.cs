@@ -32,13 +32,13 @@ internal static class DiegeticsNetwork {
 	/// </summary>
 	private sealed class DiegeticsJoinPrefixSerializer : IJoinPrefixSerializer {
 		/// <inheritdoc />
-	public void SerializeJoinPrefix(RocketBinaryWriter writer) {
+		public void SerializeJoinPrefix(RocketBinaryWriter writer) {
 			writer.WriteBoolean(DiegeticsConfig.SafeAirlockCancel?.Value ?? true);
 			AirlockCrewPresets.SerializeJoinSnapshot(writer);
 		}
 
 		/// <inheritdoc />
-	public void DeserializeJoinPrefix(RocketBinaryReader reader) {
+		public void DeserializeJoinPrefix(RocketBinaryReader reader) {
 			bool safeAirlockCancel = reader.ReadBoolean();
 			if (NetworkManager.IsClient) {
 				DiegeticsConfig.SetServerSafeAirlockCancelOverride(safeAirlockCancel);

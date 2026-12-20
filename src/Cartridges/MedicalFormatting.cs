@@ -49,7 +49,7 @@ public readonly struct MedicalInjuryEntry {
 }
 
 /// <summary>
-/// Pure, Unity-free formatting and severity-classification helpers for
+/// Pure C# formatting and severity-classification helpers for
 /// <see cref="MedicalCartridgeAdapter"/> (zero legacy organ mechanics).
 /// </summary>
 internal static class MedicalFormatting {
@@ -73,7 +73,7 @@ internal static class MedicalFormatting {
 		if (float.IsNaN(ratio) || float.IsInfinity(ratio)) {
 			return "-";
 		}
-		float clamped = ratio < 0f ? 0f : (ratio > maxRatio ? maxRatio : ratio);
+		float clamped = Math.Max(0f, Math.Min(maxRatio, ratio));
 		int pct = (int)Math.Round(clamped * 100f);
 		return $"{pct.ToString(CultureInfo.InvariantCulture)}%";
 	}
@@ -147,6 +147,13 @@ internal static class MedicalFormatting {
 		return anyInjury;
 	}
 
+	/// <summary>
+	/// Appends a single injury channel from a raw 0..100 damage value to <paramref name="destination"/>
+	/// and returns <c>true</c> if it exceeds <see cref="InjuryDisplayThreshold"/>.
+	/// </summary>
+	public static bool AppendInjuryChannel(string label, float rawDamage, List<MedicalInjuryEntry> destination) =>
+		AddChannel(label, rawDamage, destination);
+
 	/// <summary>Appends a non-zero injury channel to <paramref name="destination"/> and returns <c>true</c> if active.</summary>
 	private static bool AddChannel(string label, float rawDamage, List<MedicalInjuryEntry> destination) {
 		float ratio = float.IsNaN(rawDamage) || float.IsInfinity(rawDamage)
@@ -158,5 +165,5 @@ internal static class MedicalFormatting {
 	}
 
 	/// <summary>Clamps <paramref name="v"/> to the unit interval [0, 1].</summary>
-	private static float Clamp01(float v) => v < 0f ? 0f : (v > 1f ? 1f : v);
+	private static float Clamp01(float v) => Math.Max(0f, Math.Min(1f, v));
 }

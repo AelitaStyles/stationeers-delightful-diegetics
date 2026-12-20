@@ -23,16 +23,12 @@ internal sealed class AirlockControlAdapter : AirlockBoardAdapterBase {
 		AirlockControlBase effective
 	) {
 		if (!effective.IsOperable) {
-			bool doorsUnlocked = effective.ExteriorAirlock != null && effective.InteriorAirlock != null
-				&& (!effective.ExteriorAirlock.IsLocked || !effective.InteriorAirlock.IsLocked)
-				&& effective.GasSensors != null && effective.GasSensors.Count > 0
-				&& effective.PoweredVents != null && effective.PoweredVents.Count > 0;
-			return (doorsUnlocked ? "DOORS UNLOCKED" : "NOT SET UP", ScreenVariant.Neutral, false, false, string.Empty);
+			string title = AreDoorsUnlocked(effective) ? "DOORS UNLOCKED" : "NOT SET UP";
+			return (title, ScreenVariant.Neutral, false, false, string.Empty);
 		}
 
 		AirlockControl source = effective as AirlockControl ?? _airlock;
-		AirlockControlState state = source.AirlockControlState;
-		return state switch {
+		return source.AirlockControlState switch {
 			AirlockControlState.Pressurized => ("CYCLE TO EXTERIOR", ScreenVariant.Neutral, true, false, "INTERIOR"),
 			AirlockControlState.Depressurized => ("CYCLE TO INTERIOR", ScreenVariant.Neutral, true, false, "EXTERIOR"),
 			AirlockControlState.Pressurizing => ("CANCEL", ScreenVariant.Warning, true, true, "PRESSURISING"),
@@ -40,6 +36,15 @@ internal sealed class AirlockControlAdapter : AirlockBoardAdapterBase {
 			_ => ("NOT SET UP", ScreenVariant.Neutral, false, false, string.Empty)
 		};
 	}
+
+	private static bool AreDoorsUnlocked(AirlockControlBase effective) =>
+		effective.ExteriorAirlock != null
+		&& effective.InteriorAirlock != null
+		&& (!effective.ExteriorAirlock.IsLocked || !effective.InteriorAirlock.IsLocked)
+		&& effective.GasSensors != null
+		&& effective.GasSensors.Count > 0
+		&& effective.PoweredVents != null
+		&& effective.PoweredVents.Count > 0;
 
 	/// <inheritdoc />
 	protected override ConfigDeviceBadge DescribeVentConfigDevice(IPoweredVent vent, bool isLinked) {

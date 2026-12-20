@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Assets.Scripts;
 using Assets.Scripts.Voxel;
 using UnityEngine;
@@ -129,19 +130,8 @@ internal static class OreElementIcons {
 
 	/// <summary>Destroys cached textures and sprites on shutdown.</summary>
 	public static void Clear() {
-		foreach (Sprite sprite in SpriteCache.Values) {
-			if (sprite != null) {
-				UnityEngine.Object.Destroy(sprite);
-			}
-		}
-		SpriteCache.Clear();
-
-		for (int i = 0; i < OwnedTextures.Count; i++) {
-			if (OwnedTextures[i] != null) {
-				UnityEngine.Object.Destroy(OwnedTextures[i]);
-			}
-		}
-		OwnedTextures.Clear();
+		Stationeers.PrefabKit.PrefabCacheCleanup.DestroyAndClear(SpriteCache, destroyTextures: false);
+		Stationeers.PrefabKit.PrefabCacheCleanup.DestroyAndClear(OwnedTextures);
 	}
 
 	/// <summary>Loads an embedded PNG icon resource by <paramref name="fileName"/> and caches its <see cref="Sprite"/>.</summary>
@@ -150,7 +140,7 @@ internal static class OreElementIcons {
 			return cached;
 		}
 
-		byte[] bytes = Stationeers.PrefabKit.EmbeddedBundleLoader.ReadEmbeddedResource(
+		byte[] bytes = Stationeers.PrefabKit.EmbeddedAssetPack.ReadEmbeddedResource(
 			typeof(OreElementIcons).Assembly,
 			ResourcePrefix + fileName
 		);

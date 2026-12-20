@@ -9,200 +9,57 @@ using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using Object = UnityEngine.Object;
 
 namespace DelightfulDiegetics.Cartridges;
 
-/// <summary>
-/// Wide-pane sidebar/detail and single-pane view rendering for <see cref="TabletStationpediaUi"/>.
-/// </summary>
-internal sealed partial class TabletStationpediaUi {
-	/// <summary>Rebuilds the wide-console left sidebar for <paramref name="entry"/>.</summary>
-	private void RenderWideSidebar(NavEntry entry) {
-		_sidebarRows.Clear();
-		ClearContainer(_sidebarContent, _sidebarScrollRect);
+/// <summary>Active page or index view displayed in the Stationpedia browser.</summary>
+internal enum StationpediaViewKind {
+	Home,
+	CategoryList,
+	CategoryItems,
+	Guides,
+	Mechanics,
+	Lore,
+	Search,
+	Page
+}
 
-		switch (entry.Kind) {
-			case ViewKind.Guides:
-				AddSidebarBackRow("All Sections", new NavEntry(ViewKind.Home));
-				ScreenBuilder.CreateSectionHeader(_sidebarContent, "GUIDES", ScreenTheme.TextMuted);
-				PopulateSidebarPageList(StationpediaDataAdapter.GetGuidePages());
-				break;
+/// <summary>Single entry in the Stationpedia browser navigation history stack.</summary>
+internal readonly struct StationpediaNavEntry {
+	public StationpediaViewKind Kind { get; }
+	public string Key { get; }
 
-			case ViewKind.Mechanics:
-				AddSidebarBackRow("All Sections", new NavEntry(ViewKind.Home));
-				ScreenBuilder.CreateSectionHeader(_sidebarContent, "GAME MECHANICS", ScreenTheme.TextMuted);
-				PopulateSidebarPageList(StationpediaDataAdapter.GetGameMechanicsPages());
-				break;
+	public StationpediaNavEntry(StationpediaViewKind kind, string key = "") {
+		Kind = kind;
+		Key = key ?? string.Empty;
+	}
+}
 
-			case ViewKind.Lore:
-				AddSidebarBackRow("All Sections", new NavEntry(ViewKind.Home));
-				ScreenBuilder.CreateSectionHeader(_sidebarContent, "UNIVERSE", ScreenTheme.TextMuted);
-				PopulateSidebarPageList(StationpediaDataAdapter.GetLorePages());
-				break;
-
-			case ViewKind.CategoryList:
-				AddSidebarBackRow("All Sections", new NavEntry(ViewKind.Home));
-				ScreenBuilder.CreateSectionHeader(_sidebarContent, "ALL CATEGORIES", ScreenTheme.TextMuted);
-				PopulateSidebarAllCategories();
-				break;
-
-			case ViewKind.CategoryItems:
-				AddSidebarBackRow("All Categories", new NavEntry(ViewKind.CategoryList));
-				ScreenBuilder.CreateSectionHeader(_sidebarContent, entry.Key.ToUpperInvariant(), ScreenTheme.TextMuted);
-				Dictionary<string, List<StationpediaPage>> cats = StationpediaDataAdapter.GetCategories();
-				if (cats.TryGetValue(entry.Key, out List<StationpediaPage> catPages)) {
-					PopulateSidebarPageList(catPages);
-				}
-				break;
-
-			case ViewKind.Search:
-				AddSidebarBackRow("Clear Search", new NavEntry(ViewKind.Home), clearSearch: true);
-				PopulateSidebarSearchResults(entry.Key);
-				break;
-
-			default:
-				PopulateSidebarRootSections();
-				break;
-		}
-
-		UpdateSidebarSelectionVisuals();
-		Canvas.ForceUpdateCanvases();
-		LayoutRebuilder.ForceRebuildLayoutImmediate(_sidebarContent);
-		if (_sidebarScrollRect != null) {
-			_sidebarScrollRect.verticalNormalizedPosition = 1f;
-		}
+/// <summary>Manages sidebar navigation row widgets and active-page selection colours.</summary>
+internal sealed class StationpediaSidebarRowList {
+	private sealed class SidebarRowBinding {
+		public Button Button;
+		public TextMeshProUGUI Label;
+		public StationpediaViewKind TargetKind;
+		public string TargetKey;
+		public ScreenVariant? BaseVariant;
 	}
 
-	/// <summary>Populates the wide-console sidebar with top-level reference links, sections, and recent pages.</summary>
-	private void PopulateSidebarRootSections() {
-		bool hasManual = StationpediaDataAdapter.HasSurvivalManual();
-		bool hasMechanics = StationpediaAscendedCompat.IsInstalled
-			&& (StationpediaDataAdapter.GetGameMechanicsPages().Count > 0 || StationpediaDataAdapter.FindPage("GameMechanics") != null);
+	private readonly RectTransform _sidebarContent;
+	private readonly List<SidebarRowBinding> _rows = new();
 
-		ScreenBuilder.CreateSectionHeader(_sidebarContent, "REFERENCE", ScreenTheme.TextMuted);
-		if (hasManual) {
-			AddSidebarNavRow("Survival Manual", null, ViewKind.Page, "SurvivalManual", () => OpenWidePage("SurvivalManual"), ScreenVariant.Accent);
-		}
-		AddSidebarNavRow("Guides", null, ViewKind.Guides, string.Empty, () => SetWideSidebar(new NavEntry(ViewKind.Guides)), ScreenVariant.Accent);
-		if (hasMechanics) {
-			bool multiMech = StationpediaDataAdapter.GetGameMechanicsPages().Count > 0;
-			AddSidebarNavRow(
-				"Game Mechanics",
-				null,
-				multiMech ? ViewKind.Mechanics : ViewKind.Page,
-				multiMech ? string.Empty : "GameMechanics",
-				() => {
-					if (multiMech) SetWideSidebar(new NavEntry(ViewKind.Mechanics));
-					else OpenWidePage("GameMechanics");
-				},
-				ScreenVariant.Info
-			);
-		}
-		AddSidebarNavRow("Universe", null, ViewKind.Lore, string.Empty, () => SetWideSidebar(new NavEntry(ViewKind.Lore)), ScreenVariant.Info);
-
-		List<HomeCategoryCard> homeCards = StationpediaDataAdapter.GetHomeCategoryCards();
-		if (homeCards.Count > 0) {
-			ScreenBuilder.CreateSectionHeader(_sidebarContent, "SECTIONS", ScreenTheme.TextMuted);
-			for (int i = 0; i < homeCards.Count; i++) {
-				HomeCategoryCard card = homeCards[i];
-				string pageKey = card.PageKey;
-				AddSidebarNavRow(card.Title, card.Icon, ViewKind.Page, pageKey, () => OpenWidePage(pageKey));
-			}
-		}
-
-		AddSidebarNavRow("All Categories...", null, ViewKind.CategoryList, string.Empty, () => SetWideSidebar(new NavEntry(ViewKind.CategoryList)));
-
-		if (_recentPages.Count > 0) {
-			ScreenBuilder.CreateSectionHeader(_sidebarContent, "RECENT", ScreenTheme.TextMuted);
-			int shown = 0;
-			for (int i = 0; i < _recentPages.Count && shown < 5; i++) {
-				StationpediaPage p = StationpediaDataAdapter.FindPage(_recentPages[i]);
-				if (p == null) continue;
-				string key = p.Key;
-				AddSidebarNavRow(
-					StationpediaDataAdapter.GetCleanTitle(p),
-					StationpediaDataAdapter.ResolvePageIcon(p),
-					ViewKind.Page,
-					key,
-					() => OpenWidePage(key)
-				);
-				shown++;
-			}
-		}
+	/// <summary>Initialises the row list targeting <paramref name="sidebarContent"/>.</summary>
+	public StationpediaSidebarRowList(RectTransform sidebarContent) {
+		_sidebarContent = sidebarContent;
 	}
 
-	/// <summary>Populates the wide-console sidebar with all Stationpedia categories sorted alphabetically.</summary>
-	private void PopulateSidebarAllCategories() {
-		Dictionary<string, List<StationpediaPage>> categories = StationpediaDataAdapter.GetCategories();
-		List<string> names = new(categories.Keys);
-		names.Sort(StringComparer.OrdinalIgnoreCase);
-
-		if (names.Count == 0) {
-			ScreenDisplayBuilder.CreateWrappedText(_sidebarContent, "Not loaded.", ScreenTheme.TextMuted);
-			return;
-		}
-
-		for (int i = 0; i < names.Count; i++) {
-			string catName = names[i];
-			AddSidebarNavRow(
-				$"{catName} ({categories[catName].Count})",
-				null,
-				ViewKind.CategoryItems,
-				catName,
-				() => SetWideSidebar(new NavEntry(ViewKind.CategoryItems, catName))
-			);
-		}
-	}
-
-	/// <summary>Populates the wide-console sidebar with clickable article rows for <paramref name="pages"/>.</summary>
-	private void PopulateSidebarPageList(IReadOnlyList<StationpediaPage> pages) {
-		if (pages == null || pages.Count == 0) {
-			ScreenDisplayBuilder.CreateWrappedText(_sidebarContent, "Empty.", ScreenTheme.TextMuted);
-			return;
-		}
-		for (int i = 0; i < pages.Count; i++) {
-			StationpediaPage page = pages[i];
-			if (page == null) continue;
-			string key = page.Key;
-			AddSidebarNavRow(
-				StationpediaDataAdapter.GetCleanTitle(page),
-				StationpediaDataAdapter.ResolvePageIcon(page),
-				ViewKind.Page,
-				key,
-				() => OpenWidePage(key)
-			);
-		}
-	}
-
-	/// <summary>Populates the wide-console sidebar with grouped search results for <paramref name="query"/>.</summary>
-	private void PopulateSidebarSearchResults(string query) {
-		List<SearchGroup> groups = StationpediaDataAdapter.Search(query);
-		if (groups.Count == 0) {
-			ScreenDisplayBuilder.CreateWrappedText(_sidebarContent, $"No matches for \"{query}\".", ScreenTheme.TextMuted);
-			return;
-		}
-		for (int g = 0; g < groups.Count; g++) {
-			SearchGroup group = groups[g];
-			ScreenBuilder.CreateSectionHeader(_sidebarContent, $"{group.Category.ToUpperInvariant()} ({group.Pages.Count})", ScreenTheme.TextMuted);
-			PopulateSidebarPageList(group.Pages);
-		}
-	}
+	/// <summary>Clears tracked row bindings before repopulating the sidebar.</summary>
+	public void Clear() => _rows.Clear();
 
 	/// <summary>Adds a return row at the top of a nested sidebar view.</summary>
-	private void AddSidebarBackRow(string label, NavEntry target, bool clearSearch = false) {
-		Button btn = ScreenButtonBuilder.Create(
-			_sidebarContent,
-			"< " + label,
-			() => {
-				if (clearSearch) {
-					BlurSearch();
-					_searchInput?.SetValue(string.Empty, notify: false);
-				}
-				SetWideSidebar(target);
-			},
-			height: 26f,
-			variant: ScreenVariant.Neutral
-		);
+	public void AddBackRow(string label, Action onClick) {
+		Button btn = ScreenButtonBuilder.Create(_sidebarContent, "< " + label, onClick, height: 26f, variant: ScreenVariant.Neutral);
 		TextMeshProUGUI txt = btn.GetComponentInChildren<TextMeshProUGUI>();
 		if (txt != null) {
 			txt.fontSize = 11.5f;
@@ -210,11 +67,11 @@ internal sealed partial class TabletStationpediaUi {
 		}
 	}
 
-	/// <summary>Creates a sidebar navigation row and registers it for active-page highlight tracking.</summary>
-	private void AddSidebarNavRow(
+	/// <summary>Creates a sidebar navigation row and tracks it for selection highlighting.</summary>
+	public void AddNavRow(
 		string title,
 		Sprite icon,
-		ViewKind targetKind,
+		StationpediaViewKind targetKind,
 		string targetKey,
 		Action onClick,
 		ScreenVariant? baseVariant = null
@@ -224,11 +81,9 @@ internal sealed partial class TabletStationpediaUi {
 			: ScreenListBuilder.CreateItem(_sidebarContent, title, onClick, selected: false, height: 26f);
 
 		TextMeshProUGUI lbl = btn.GetComponentInChildren<TextMeshProUGUI>();
-		if (lbl != null) {
-			lbl.fontSize = 12.5f;
-		}
+		if (lbl != null) lbl.fontSize = 12.5f;
 
-		_sidebarRows.Add(new SidebarRowBinding {
+		_rows.Add(new SidebarRowBinding {
 			Button = btn,
 			Label = lbl,
 			TargetKind = targetKind,
@@ -237,173 +92,434 @@ internal sealed partial class TabletStationpediaUi {
 		});
 	}
 
-	/// <summary>Highlights the sidebar row matching the currently open wide-console page.</summary>
-	private void UpdateSidebarSelectionVisuals() {
-		for (int i = 0; i < _sidebarRows.Count; i++) {
-			SidebarRowBinding row = _sidebarRows[i];
+	/// <summary>Highlights the sidebar row matching <paramref name="activePageKey"/>.</summary>
+	public void UpdateSelectionVisuals(string activePageKey) {
+		for (int i = 0; i < _rows.Count; i++) {
+			SidebarRowBinding row = _rows[i];
 			if (row.Button == null) continue;
-
-			bool active = row.TargetKind == ViewKind.Page
+			bool active = row.TargetKind == StationpediaViewKind.Page
 				&& !string.IsNullOrEmpty(row.TargetKey)
-				&& string.Equals(row.TargetKey, _wideActivePageKey, StringComparison.OrdinalIgnoreCase);
-
-			if (active) {
-				row.Button.colors = ScreenTheme.InteractiveColors(ScreenVariant.Light);
-				if (row.Label != null) {
-					row.Label.color = ScreenTheme.TextDark;
-				}
-			} else if (row.BaseVariant.HasValue) {
-				row.Button.colors = ScreenTheme.InteractiveColors(row.BaseVariant.Value);
-				if (row.Label != null) {
-					row.Label.color = ScreenTheme.GetVariantColors(row.BaseVariant.Value).text;
-				}
-			} else {
-				row.Button.colors = ScreenTheme.RowColors;
-				if (row.Label != null) {
-					row.Label.color = ScreenTheme.TextPrimary;
-				}
-			}
+				&& string.Equals(row.TargetKey, activePageKey, StringComparison.OrdinalIgnoreCase);
+			ApplyRowSelectionColors(row, active);
 		}
 	}
 
-	/// <summary>Renders <paramref name="pageKey"/> in the wide-console reader pane.</summary>
-	private void RenderWideDetailPage(string pageKey) {
-		_tocAnchors.Clear();
-		ClearContainer(_bodyContent, _scrollRect);
-
-		if (string.IsNullOrWhiteSpace(pageKey)) {
-			_headerTitle.text = "STATIONPEDIA";
-			ScreenDisplayBuilder.CreateWrappedText(_bodyContent, "Select an entry.", ScreenTheme.TextMuted);
+	private static void ApplyRowSelectionColors(SidebarRowBinding row, bool active) {
+		if (active) {
+			row.Button.colors = ScreenTheme.InteractiveColors(ScreenVariant.Light);
+			if (row.Label != null) row.Label.color = ScreenTheme.TextDark;
 			return;
 		}
-
-		RenderPageDetail(pageKey);
-		Canvas.ForceUpdateCanvases();
-		LayoutRebuilder.ForceRebuildLayoutImmediate(_bodyContent);
-		if (_scrollRect != null) {
-			_scrollRect.verticalNormalizedPosition = 1f;
+		if (row.BaseVariant.HasValue) {
+			row.Button.colors = ScreenTheme.InteractiveColors(row.BaseVariant.Value);
+			if (row.Label != null) row.Label.color = ScreenTheme.GetVariantColors(row.BaseVariant.Value).text;
+			return;
 		}
+		row.Button.colors = ScreenTheme.RowColors;
+		if (row.Label != null) row.Label.color = ScreenTheme.TextPrimary;
+	}
+}
+
+/// <summary>Populates the root sections (Reference, Sections, Recent) of the wide-console sidebar.</summary>
+internal static class StationpediaSidebarRootBuilder {
+	/// <summary>Populates reference links, home category sections, and recent pages.</summary>
+	public static void Populate(
+		RectTransform sidebarContent,
+		StationpediaSidebarRowList rowList,
+		List<string> recentPages,
+		Action<string> onOpenWidePage,
+		Action<StationpediaNavEntry> onSetWideSidebar
+	) {
+		AddReferenceLinks(sidebarContent, rowList, onOpenWidePage, onSetWideSidebar);
+		AddHomeSections(sidebarContent, rowList, onOpenWidePage);
+		rowList.AddNavRow("All Categories...", null, StationpediaViewKind.CategoryList, string.Empty, () => onSetWideSidebar(new StationpediaNavEntry(StationpediaViewKind.CategoryList)));
+		AddRecentPages(sidebarContent, rowList, recentPages, onOpenWidePage);
 	}
 
-	/// <summary>Dispatches rendering for a single-pane navigation entry.</summary>
-	private void RenderSinglePaneEntry(NavEntry entry) {
-		_tocAnchors.Clear();
-		ClearContainer(_bodyContent, _scrollRect);
-
-		switch (entry.Kind) {
-			case ViewKind.Home:
-				RenderSinglePaneHome();
-				break;
-			case ViewKind.CategoryList:
-				RenderCategoryList();
-				break;
-			case ViewKind.CategoryItems:
-				RenderCategoryItems(entry.Key);
-				break;
-			case ViewKind.Guides:
-				RenderPageList("GUIDES", StationpediaDataAdapter.GetGuidePages());
-				break;
-			case ViewKind.Mechanics:
-				RenderPageList("GAME MECHANICS", StationpediaDataAdapter.GetGameMechanicsPages());
-				break;
-			case ViewKind.Lore:
-				RenderPageList("UNIVERSE", StationpediaDataAdapter.GetLorePages());
-				break;
-			case ViewKind.Search:
-				RenderSearchResults(entry.Key);
-				break;
-			case ViewKind.Page:
-				RenderPageDetail(entry.Key);
-				break;
+	private static void AddReferenceLinks(
+		RectTransform sidebarContent,
+		StationpediaSidebarRowList rowList,
+		Action<string> onOpenWidePage,
+		Action<StationpediaNavEntry> onSetWideSidebar
+	) {
+		ScreenBuilder.CreateSectionHeader(sidebarContent, "REFERENCE", ScreenTheme.TextMuted);
+		if (StationpediaDataAdapter.HasSurvivalManual()) {
+			rowList.AddNavRow("Survival Manual", null, StationpediaViewKind.Page, "SurvivalManual", () => onOpenWidePage("SurvivalManual"), ScreenVariant.Accent);
 		}
+		rowList.AddNavRow("Guides", null, StationpediaViewKind.Guides, string.Empty, () => onSetWideSidebar(new StationpediaNavEntry(StationpediaViewKind.Guides)), ScreenVariant.Accent);
 
-		Canvas.ForceUpdateCanvases();
-		LayoutRebuilder.ForceRebuildLayoutImmediate(_bodyContent);
-		if (_scrollRect != null) {
-			_scrollRect.verticalNormalizedPosition = 1f;
-		}
-	}
-
-	/// <summary>Renders the single-pane home view with quick links, category cards, and recent pages.</summary>
-	private void RenderSinglePaneHome() {
-		_headerTitle.text = "STATIONPEDIA";
-
-		bool hasManual = StationpediaDataAdapter.HasSurvivalManual();
 		bool hasMechanics = StationpediaAscendedCompat.IsInstalled
 			&& (StationpediaDataAdapter.GetGameMechanicsPages().Count > 0 || StationpediaDataAdapter.FindPage("GameMechanics") != null);
-
-		float heroHeight = _isTallConsole ? 38f : 32f;
-		if (hasManual || hasMechanics) {
-			GameObject heroRow1 = ScreenBuilder.CreateRow(_bodyContent, "HeroRow1", height: heroHeight, spacing: 6f);
-			if (hasManual) {
-				ScreenButtonBuilder.Create(heroRow1.transform, "SURVIVAL MANUAL", () => OpenPage("SurvivalManual"), height: heroHeight, variant: ScreenVariant.Accent);
-			}
-			if (hasMechanics) {
-				ScreenButtonBuilder.Create(heroRow1.transform, "GAME MECHANICS", OpenGameMechanicsSinglePane, height: heroHeight, variant: ScreenVariant.Info);
-			}
+		if (hasMechanics) {
+			AddGameMechanicsRow(rowList, onOpenWidePage, onSetWideSidebar);
 		}
+		rowList.AddNavRow("Universe", null, StationpediaViewKind.Lore, string.Empty, () => onSetWideSidebar(new StationpediaNavEntry(StationpediaViewKind.Lore)), ScreenVariant.Info);
+	}
 
-		GameObject heroRow2 = ScreenBuilder.CreateRow(_bodyContent, "HeroRow2", height: heroHeight, spacing: 6f);
-		ScreenButtonBuilder.Create(heroRow2.transform, "GUIDES", () => NavigateSinglePane(new NavEntry(ViewKind.Guides)), height: heroHeight, variant: ScreenVariant.Accent);
-		ScreenButtonBuilder.Create(heroRow2.transform, "UNIVERSE", () => NavigateSinglePane(new NavEntry(ViewKind.Lore)), height: heroHeight, variant: ScreenVariant.Info);
+	private static void AddGameMechanicsRow(
+		StationpediaSidebarRowList rowList,
+		Action<string> onOpenWidePage,
+		Action<StationpediaNavEntry> onSetWideSidebar
+	) {
+		bool multiMech = StationpediaDataAdapter.GetGameMechanicsPages().Count > 0;
+		StationpediaViewKind kind = multiMech ? StationpediaViewKind.Mechanics : StationpediaViewKind.Page;
+		string key = multiMech ? string.Empty : "GameMechanics";
+		Action onClick = multiMech
+			? () => onSetWideSidebar(new StationpediaNavEntry(StationpediaViewKind.Mechanics))
+			: () => onOpenWidePage("GameMechanics");
+		rowList.AddNavRow("Game Mechanics", null, kind, key, onClick, ScreenVariant.Info);
+	}
 
-		float catRowHeight = _isTallConsole ? 34f : 30f;
+	private static void AddHomeSections(
+		RectTransform sidebarContent,
+		StationpediaSidebarRowList rowList,
+		Action<string> onOpenWidePage
+	) {
 		List<HomeCategoryCard> homeCards = StationpediaDataAdapter.GetHomeCategoryCards();
-		if (homeCards.Count > 0) {
-			ScreenListBuilder.CreateMultiColumnGrid(
-				_bodyContent,
-				homeCards,
-				columns: SinglePaneGridColumns,
-				"CatRow",
-				rowHeight: catRowHeight,
-				spacing: 5f,
-				(row, card) => ScreenListBuilder.CreateGridCard(row, card.Title, card.Icon, () => OpenPage(card.PageKey), height: catRowHeight)
-			);
-		}
-		ScreenButtonBuilder.Create(
-			_bodyContent,
-			"ALL CATEGORIES",
-			() => NavigateSinglePane(new NavEntry(ViewKind.CategoryList)),
-			height: homeCards.Count > 0 ? (_isTallConsole ? 32f : 28f) : 32f,
-			variant: ScreenVariant.Neutral
-		);
+		if (homeCards.Count == 0) return;
 
-		int maxRecent = _isTallConsole ? 12 : 8;
-		if (_recentPages.Count > 0) {
-			ScreenBuilder.CreateSectionHeader(_bodyContent, "RECENTLY VIEWED", ScreenTheme.TextMuted);
-			List<StationpediaPage> recentResolved = new();
-			for (int i = 0; i < _recentPages.Count && recentResolved.Count < maxRecent; i++) {
-				StationpediaPage p = StationpediaDataAdapter.FindPage(_recentPages[i]);
-				if (p != null) recentResolved.Add(p);
-			}
-			StationpediaUiWidgets.RenderPageGrid(_bodyContent, recentResolved, OpenPage, columns: SinglePaneGridColumns);
+		ScreenBuilder.CreateSectionHeader(sidebarContent, "SECTIONS", ScreenTheme.TextMuted);
+		for (int i = 0; i < homeCards.Count; i++) {
+			HomeCategoryCard card = homeCards[i];
+			string pageKey = card.PageKey;
+			rowList.AddNavRow(card.Title, card.Icon, StationpediaViewKind.Page, pageKey, () => onOpenWidePage(pageKey));
 		}
 	}
 
-	/// <summary>Opens either the Game Mechanics list or single article in single-pane mode.</summary>
-	private void OpenGameMechanicsSinglePane() {
-		if (StationpediaDataAdapter.GetGameMechanicsPages().Count > 0) {
-			NavigateSinglePane(new NavEntry(ViewKind.Mechanics));
-		} else if (StationpediaDataAdapter.FindPage("GameMechanics") != null) {
-			OpenPage("GameMechanics");
+	private static void AddRecentPages(
+		RectTransform sidebarContent,
+		StationpediaSidebarRowList rowList,
+		List<string> recentPages,
+		Action<string> onOpenWidePage
+	) {
+		if (recentPages.Count == 0) return;
+
+		ScreenBuilder.CreateSectionHeader(sidebarContent, "RECENT", ScreenTheme.TextMuted);
+		int shown = 0;
+		for (int i = 0; i < recentPages.Count && shown < 5; i++) {
+			StationpediaPage p = StationpediaDataAdapter.FindPage(recentPages[i]);
+			if (p == null) continue;
+			string key = p.Key;
+			rowList.AddNavRow(StationpediaDataAdapter.GetCleanTitle(p), StationpediaDataAdapter.ResolvePageIcon(p), StationpediaViewKind.Page, key, () => onOpenWidePage(key));
+			shown++;
+		}
+	}
+}
+
+/// <summary>Renders the wide-console left sidebar views and tracks active-page row highlights.</summary>
+internal sealed class StationpediaSidebarRenderer {
+	private readonly RectTransform _sidebarContent;
+	private readonly ScrollRect _sidebarScrollRect;
+	private readonly StationpediaSidebarRowList _rowList;
+	private readonly Action<string> _onOpenWidePage;
+	private readonly Action<StationpediaNavEntry> _onSetWideSidebar;
+	private readonly Action _onClearSearch;
+
+	/// <summary>Initialises the sidebar renderer targeting <paramref name="sidebarContent"/>.</summary>
+	public StationpediaSidebarRenderer(
+		RectTransform sidebarContent,
+		ScrollRect sidebarScrollRect,
+		Action<string> onOpenWidePage,
+		Action<StationpediaNavEntry> onSetWideSidebar,
+		Action onClearSearch
+	) {
+		_sidebarContent = sidebarContent;
+		_sidebarScrollRect = sidebarScrollRect;
+		_rowList = new StationpediaSidebarRowList(sidebarContent);
+		_onOpenWidePage = onOpenWidePage;
+		_onSetWideSidebar = onSetWideSidebar;
+		_onClearSearch = onClearSearch;
+	}
+
+	/// <summary>Rebuilds the wide-console left sidebar for <paramref name="entry"/>.</summary>
+	public void Render(StationpediaNavEntry entry, List<string> recentPages, string activePageKey) {
+		_rowList.Clear();
+		StationpediaShellChrome.ClearContainer(_sidebarContent, _sidebarScrollRect);
+		PopulateEntry(entry, recentPages);
+		_rowList.UpdateSelectionVisuals(activePageKey);
+
+		Canvas.ForceUpdateCanvases();
+		LayoutRebuilder.ForceRebuildLayoutImmediate(_sidebarContent);
+		if (_sidebarScrollRect != null) {
+			_sidebarScrollRect.verticalNormalizedPosition = 1f;
 		}
 	}
 
-	/// <summary>Renders all Stationpedia categories as a two-column grid.</summary>
-	private void RenderCategoryList() {
-		_headerTitle.text = "ALL CATEGORIES";
+	/// <summary>Highlights the sidebar row matching <paramref name="activePageKey"/>.</summary>
+	public void UpdateSelectionVisuals(string activePageKey) => _rowList.UpdateSelectionVisuals(activePageKey);
+
+	private void PopulateEntry(StationpediaNavEntry entry, List<string> recentPages) {
+		switch (entry.Kind) {
+			case StationpediaViewKind.Guides:
+				RenderSubPageList("GUIDES", StationpediaDataAdapter.GetGuidePages());
+				break;
+			case StationpediaViewKind.Mechanics:
+				RenderSubPageList("GAME MECHANICS", StationpediaDataAdapter.GetGameMechanicsPages());
+				break;
+			case StationpediaViewKind.Lore:
+				RenderSubPageList("UNIVERSE", StationpediaDataAdapter.GetLorePages());
+				break;
+			case StationpediaViewKind.CategoryList:
+				AddBackRow("All Sections", new StationpediaNavEntry(StationpediaViewKind.Home));
+				ScreenBuilder.CreateSectionHeader(_sidebarContent, "ALL CATEGORIES", ScreenTheme.TextMuted);
+				PopulateAllCategories();
+				break;
+			case StationpediaViewKind.CategoryItems:
+				RenderCategoryItems(entry.Key);
+				break;
+			case StationpediaViewKind.Search:
+				AddBackRow("Clear Search", new StationpediaNavEntry(StationpediaViewKind.Home), clearSearch: true);
+				PopulateSearchResults(entry.Key);
+				break;
+			default:
+				StationpediaSidebarRootBuilder.Populate(_sidebarContent, _rowList, recentPages, _onOpenWidePage, _onSetWideSidebar);
+				break;
+		}
+	}
+
+	private void RenderSubPageList(string header, IReadOnlyList<StationpediaPage> pages) {
+		AddBackRow("All Sections", new StationpediaNavEntry(StationpediaViewKind.Home));
+		ScreenBuilder.CreateSectionHeader(_sidebarContent, header, ScreenTheme.TextMuted);
+		PopulatePageList(pages);
+	}
+
+	private void RenderCategoryItems(string categoryKey) {
+		AddBackRow("All Categories", new StationpediaNavEntry(StationpediaViewKind.CategoryList));
+		ScreenBuilder.CreateSectionHeader(_sidebarContent, categoryKey.ToUpperInvariant(), ScreenTheme.TextMuted);
+		StationpediaSidebarListBuilder.PopulateCategoryItems(_sidebarContent, _rowList, categoryKey, _onOpenWidePage);
+	}
+
+	private void PopulateAllCategories() =>
+		StationpediaSidebarListBuilder.PopulateAllCategories(_sidebarContent, _rowList, _onSetWideSidebar);
+
+	private void PopulatePageList(IReadOnlyList<StationpediaPage> pages) =>
+		StationpediaSidebarListBuilder.PopulatePageList(_sidebarContent, _rowList, pages, _onOpenWidePage);
+
+	private void PopulateSearchResults(string query) =>
+		StationpediaSidebarListBuilder.PopulateSearchResults(_sidebarContent, _rowList, query, _onOpenWidePage);
+
+	private void AddBackRow(string label, StationpediaNavEntry target, bool clearSearch = false) {
+		_rowList.AddBackRow(label, () => {
+			if (clearSearch) _onClearSearch();
+			_onSetWideSidebar(target);
+		});
+	}
+}
+
+/// <summary>Populates category, page-list, and search-result rows for the wide-console sidebar.</summary>
+internal static class StationpediaSidebarListBuilder {
+	/// <summary>Populates the pages belonging to <paramref name="categoryKey"/>.</summary>
+	public static void PopulateCategoryItems(
+		RectTransform sidebarContent,
+		StationpediaSidebarRowList rowList,
+		string categoryKey,
+		Action<string> onOpenWidePage
+	) {
+		Dictionary<string, List<StationpediaPage>> cats = StationpediaDataAdapter.GetCategories();
+		if (cats.TryGetValue(categoryKey, out List<StationpediaPage> catPages)) {
+			PopulatePageList(sidebarContent, rowList, catPages, onOpenWidePage);
+		}
+	}
+
+	/// <summary>Populates all Stationpedia categories sorted alphabetically.</summary>
+	public static void PopulateAllCategories(
+		RectTransform sidebarContent,
+		StationpediaSidebarRowList rowList,
+		Action<StationpediaNavEntry> onSetWideSidebar
+	) {
 		Dictionary<string, List<StationpediaPage>> categories = StationpediaDataAdapter.GetCategories();
 		List<string> names = new(categories.Keys);
 		names.Sort(StringComparer.OrdinalIgnoreCase);
 
 		if (names.Count == 0) {
-			ScreenDisplayBuilder.CreateWrappedText(_bodyContent, "Not loaded.", ScreenTheme.TextMuted);
+			ScreenDisplayBuilder.CreateWrappedText(sidebarContent, "Not loaded.", ScreenTheme.TextMuted);
 			return;
 		}
 
-		float rowH = _isTallConsole ? 32f : 28f;
+		for (int i = 0; i < names.Count; i++) {
+			string catName = names[i];
+			rowList.AddNavRow(
+				$"{catName} ({categories[catName].Count})",
+				null,
+				StationpediaViewKind.CategoryItems,
+				catName,
+				() => onSetWideSidebar(new StationpediaNavEntry(StationpediaViewKind.CategoryItems, catName))
+			);
+		}
+	}
+
+	/// <summary>Populates clickable article rows for <paramref name="pages"/>.</summary>
+	public static void PopulatePageList(
+		RectTransform sidebarContent,
+		StationpediaSidebarRowList rowList,
+		IReadOnlyList<StationpediaPage> pages,
+		Action<string> onOpenWidePage
+	) {
+		if (pages == null || pages.Count == 0) {
+			ScreenDisplayBuilder.CreateWrappedText(sidebarContent, "Empty.", ScreenTheme.TextMuted);
+			return;
+		}
+		for (int i = 0; i < pages.Count; i++) {
+			StationpediaPage page = pages[i];
+			if (page == null) continue;
+			string key = page.Key;
+			rowList.AddNavRow(
+				StationpediaDataAdapter.GetCleanTitle(page),
+				StationpediaDataAdapter.ResolvePageIcon(page),
+				StationpediaViewKind.Page,
+				key,
+				() => onOpenWidePage(key)
+			);
+		}
+	}
+
+	/// <summary>Populates grouped search results for <paramref name="query"/>.</summary>
+	public static void PopulateSearchResults(
+		RectTransform sidebarContent,
+		StationpediaSidebarRowList rowList,
+		string query,
+		Action<string> onOpenWidePage
+	) {
+		List<SearchGroup> groups = StationpediaDataAdapter.Search(query);
+		if (groups.Count == 0) {
+			ScreenDisplayBuilder.CreateWrappedText(sidebarContent, $"No matches for \"{query}\".", ScreenTheme.TextMuted);
+			return;
+		}
+		for (int g = 0; g < groups.Count; g++) {
+			SearchGroup group = groups[g];
+			ScreenBuilder.CreateSectionHeader(sidebarContent, $"{group.Category.ToUpperInvariant()} ({group.Pages.Count})", ScreenTheme.TextMuted);
+			PopulatePageList(sidebarContent, rowList, group.Pages, onOpenWidePage);
+		}
+	}
+}
+
+/// <summary>Renders the single-pane Stationpedia Home landing screen.</summary>
+internal static class StationpediaHomeViewRenderer {
+	private const int SinglePaneGridColumns = 2;
+
+	/// <summary>Populates quick-link hero rows, home category cards, and recently viewed pages.</summary>
+	public static void Render(
+		RectTransform bodyContent,
+		bool isTallConsole,
+		List<string> recentPages,
+		Action<string> onOpenPage,
+		Action<StationpediaNavEntry> onNavigateSinglePane
+	) {
+		RenderHeroButtons(bodyContent, isTallConsole, onOpenPage, onNavigateSinglePane);
+		RenderCategoryCards(bodyContent, isTallConsole, onOpenPage, onNavigateSinglePane);
+		RenderRecentPages(bodyContent, isTallConsole, recentPages, onOpenPage);
+	}
+
+	private static void RenderHeroButtons(
+		RectTransform bodyContent,
+		bool isTallConsole,
+		Action<string> onOpenPage,
+		Action<StationpediaNavEntry> onNavigateSinglePane
+	) {
+		bool hasManual = StationpediaDataAdapter.HasSurvivalManual();
+		bool hasMechanics = StationpediaAscendedCompat.IsInstalled
+			&& (StationpediaDataAdapter.GetGameMechanicsPages().Count > 0 || StationpediaDataAdapter.FindPage("GameMechanics") != null);
+
+		float heroHeight = isTallConsole ? 38f : 32f;
+		if (hasManual || hasMechanics) {
+			GameObject heroRow1 = ScreenBuilder.CreateRow(bodyContent, "HeroRow1", height: heroHeight, spacing: 6f);
+			if (hasManual) {
+				ScreenButtonBuilder.Create(heroRow1.transform, "SURVIVAL MANUAL", () => onOpenPage("SurvivalManual"), height: heroHeight, variant: ScreenVariant.Accent);
+			}
+			if (hasMechanics) {
+				ScreenButtonBuilder.Create(heroRow1.transform, "GAME MECHANICS", () => OpenGameMechanics(onOpenPage, onNavigateSinglePane), height: heroHeight, variant: ScreenVariant.Info);
+			}
+		}
+
+		GameObject heroRow2 = ScreenBuilder.CreateRow(bodyContent, "HeroRow2", height: heroHeight, spacing: 6f);
+		ScreenButtonBuilder.Create(heroRow2.transform, "GUIDES", () => onNavigateSinglePane(new StationpediaNavEntry(StationpediaViewKind.Guides)), height: heroHeight, variant: ScreenVariant.Accent);
+		ScreenButtonBuilder.Create(heroRow2.transform, "UNIVERSE", () => onNavigateSinglePane(new StationpediaNavEntry(StationpediaViewKind.Lore)), height: heroHeight, variant: ScreenVariant.Info);
+	}
+
+	private static void RenderCategoryCards(
+		RectTransform bodyContent,
+		bool isTallConsole,
+		Action<string> onOpenPage,
+		Action<StationpediaNavEntry> onNavigateSinglePane
+	) {
+		float catRowHeight = isTallConsole ? 34f : 30f;
+		List<HomeCategoryCard> homeCards = StationpediaDataAdapter.GetHomeCategoryCards();
+		if (homeCards.Count > 0) {
+			ScreenListBuilder.CreateMultiColumnGrid(
+				bodyContent,
+				homeCards,
+				columns: SinglePaneGridColumns,
+				"CatRow",
+				rowHeight: catRowHeight,
+				spacing: 5f,
+				(row, card) => ScreenListBuilder.CreateGridCard(row, card.Title, card.Icon, () => onOpenPage(card.PageKey), height: catRowHeight)
+			);
+		}
+
+		float allCatHeight = ResolveAllCategoriesButtonHeight(homeCards.Count > 0, isTallConsole);
+		ScreenButtonBuilder.Create(
+			bodyContent,
+			"ALL CATEGORIES",
+			() => onNavigateSinglePane(new StationpediaNavEntry(StationpediaViewKind.CategoryList)),
+			height: allCatHeight,
+			variant: ScreenVariant.Neutral
+		);
+	}
+
+	private static float ResolveAllCategoriesButtonHeight(bool hasHomeCards, bool isTallConsole) {
+		if (!hasHomeCards) return 32f;
+		return isTallConsole ? 32f : 28f;
+	}
+
+	private static void RenderRecentPages(
+		RectTransform bodyContent,
+		bool isTallConsole,
+		List<string> recentPages,
+		Action<string> onOpenPage
+	) {
+		if (recentPages.Count == 0) return;
+
+		int maxRecent = isTallConsole ? 12 : 8;
+		ScreenBuilder.CreateSectionHeader(bodyContent, "RECENTLY VIEWED", ScreenTheme.TextMuted);
+		List<StationpediaPage> recentResolved = new();
+		for (int i = 0; i < recentPages.Count && recentResolved.Count < maxRecent; i++) {
+			StationpediaPage p = StationpediaDataAdapter.FindPage(recentPages[i]);
+			if (p != null) recentResolved.Add(p);
+		}
+		StationpediaUiWidgets.RenderPageGrid(bodyContent, recentResolved, onOpenPage, columns: SinglePaneGridColumns);
+	}
+
+	private static void OpenGameMechanics(Action<string> onOpenPage, Action<StationpediaNavEntry> onNavigateSinglePane) {
+		if (StationpediaDataAdapter.GetGameMechanicsPages().Count > 0) {
+			onNavigateSinglePane(new StationpediaNavEntry(StationpediaViewKind.Mechanics));
+		} else if (StationpediaDataAdapter.FindPage("GameMechanics") != null) {
+			onOpenPage("GameMechanics");
+		}
+	}
+}
+
+/// <summary>Renders category lists, page lists, and search results in single-pane mode.</summary>
+internal static class StationpediaIndexViewRenderer {
+	private const int SinglePaneGridColumns = 2;
+
+	/// <summary>Renders all Stationpedia categories as a two-column grid.</summary>
+	public static void RenderCategoryList(
+		RectTransform bodyContent,
+		bool isTallConsole,
+		Action<StationpediaNavEntry> onNavigateSinglePane
+	) {
+		Dictionary<string, List<StationpediaPage>> categories = StationpediaDataAdapter.GetCategories();
+		List<string> names = new(categories.Keys);
+		names.Sort(StringComparer.OrdinalIgnoreCase);
+
+		if (names.Count == 0) {
+			ScreenDisplayBuilder.CreateWrappedText(bodyContent, "Not loaded.", ScreenTheme.TextMuted);
+			return;
+		}
+
+		float rowH = isTallConsole ? 32f : 28f;
 		ScreenListBuilder.CreateMultiColumnGrid(
-			_bodyContent,
+			bodyContent,
 			names,
 			columns: SinglePaneGridColumns,
 			"AllCatRow",
@@ -413,83 +529,168 @@ internal sealed partial class TabletStationpediaUi {
 				row,
 				$"{catName} ({categories[catName].Count})",
 				null,
-				() => NavigateSinglePane(new NavEntry(ViewKind.CategoryItems, catName)),
+				() => onNavigateSinglePane(new StationpediaNavEntry(StationpediaViewKind.CategoryItems, catName)),
 				height: rowH
 			)
 		);
 	}
 
 	/// <summary>Renders the pages belonging to <paramref name="categoryName"/> in a grid.</summary>
-	private void RenderCategoryItems(string categoryName) {
-		_headerTitle.text = categoryName.ToUpperInvariant();
+	public static void RenderCategoryItems(RectTransform bodyContent, string categoryName, Action<string> onOpenPage) {
 		Dictionary<string, List<StationpediaPage>> categories = StationpediaDataAdapter.GetCategories();
 		if (!categories.TryGetValue(categoryName, out List<StationpediaPage> pages) || pages.Count == 0) {
-			ScreenDisplayBuilder.CreateWrappedText(_bodyContent, "Empty.", ScreenTheme.TextMuted);
+			ScreenDisplayBuilder.CreateWrappedText(bodyContent, "Empty.", ScreenTheme.TextMuted);
 			return;
 		}
-
-		StationpediaUiWidgets.RenderPageGrid(_bodyContent, pages, OpenPage, columns: SinglePaneGridColumns);
+		StationpediaUiWidgets.RenderPageGrid(bodyContent, pages, onOpenPage, columns: SinglePaneGridColumns);
 	}
 
-	/// <summary>Renders a titled vertical list of Stationpedia pages.</summary>
-	private void RenderPageList(string title, IReadOnlyList<StationpediaPage> pages) {
-		_headerTitle.text = title;
+	/// <summary>Renders a vertical list of Stationpedia pages.</summary>
+	public static void RenderPageList(RectTransform bodyContent, IReadOnlyList<StationpediaPage> pages, Action<string> onOpenPage) {
 		if (pages == null || pages.Count == 0) {
-			ScreenDisplayBuilder.CreateWrappedText(_bodyContent, "Empty.", ScreenTheme.TextMuted);
+			ScreenDisplayBuilder.CreateWrappedText(bodyContent, "Empty.", ScreenTheme.TextMuted);
 			return;
 		}
-
 		for (int i = 0; i < pages.Count; i++) {
-			AddPageRow(pages[i]);
+			AddPageRow(bodyContent, pages[i], onOpenPage);
 		}
 	}
 
 	/// <summary>Renders grouped Stationpedia search results in single-pane mode.</summary>
-	private void RenderSearchResults(string query) {
-		_headerTitle.text = $"SEARCH: {query.ToUpperInvariant()}";
+	public static void RenderSearchResults(RectTransform bodyContent, string query, Action<string> onOpenPage) {
 		List<SearchGroup> groups = StationpediaDataAdapter.Search(query);
 		if (groups.Count == 0) {
-			ScreenDisplayBuilder.CreateWrappedText(_bodyContent, $"No matches for \"{query}\".", ScreenTheme.TextMuted);
+			ScreenDisplayBuilder.CreateWrappedText(bodyContent, $"No matches for \"{query}\".", ScreenTheme.TextMuted);
 			return;
 		}
-
 		for (int g = 0; g < groups.Count; g++) {
 			SearchGroup group = groups[g];
-			ScreenBuilder.CreateSectionHeader(_bodyContent, $"{group.Category.ToUpperInvariant()} ({group.Pages.Count})", ScreenTheme.TextMuted);
-			StationpediaUiWidgets.RenderPageGrid(_bodyContent, group.Pages, OpenPage, columns: SinglePaneGridColumns);
+			ScreenBuilder.CreateSectionHeader(bodyContent, $"{group.Category.ToUpperInvariant()} ({group.Pages.Count})", ScreenTheme.TextMuted);
+			StationpediaUiWidgets.RenderPageGrid(bodyContent, group.Pages, onOpenPage, columns: SinglePaneGridColumns);
 		}
 	}
 
-	/// <summary>Resolves and renders a single Stationpedia article into the body container.</summary>
-	private void RenderPageDetail(string pageKey) {
-		StationpediaPage page = StationpediaDataAdapter.FindPage(pageKey);
-		if (page == null) {
-			_headerTitle.text = "NOT FOUND";
-			ScreenDisplayBuilder.CreateWrappedText(_bodyContent, $"Page '{pageKey}' not found.", ScreenTheme.TextMuted);
-			return;
-		}
-
-		RecordRecent(page.Key);
-		string title = _pageRenderer.Render(page);
-		_headerTitle.text = title.ToUpperInvariant();
-	}
-
-	/// <summary>Appends a single clickable article row to the body list.</summary>
-	private void AddPageRow(StationpediaPage page) {
+	private static void AddPageRow(RectTransform bodyContent, StationpediaPage page, Action<string> onOpenPage) {
 		string title = StationpediaDataAdapter.GetCleanTitle(page);
 		Sprite icon = StationpediaDataAdapter.ResolvePageIcon(page);
 		string key = page.Key;
 		Button btn = icon != null
-			? ScreenListBuilder.CreateItem(_bodyContent, title, icon, () => OpenPage(key), height: 28f, iconColor: Color.white)
-			: ScreenListBuilder.CreateItem(_bodyContent, title, () => OpenPage(key), height: 28f);
+			? ScreenListBuilder.CreateItem(bodyContent, title, icon, () => onOpenPage(key), height: 28f, iconColor: Color.white)
+			: ScreenListBuilder.CreateItem(bodyContent, title, () => onOpenPage(key), height: 28f);
 		TextMeshProUGUI lbl = btn.GetComponentInChildren<TextMeshProUGUI>();
 		if (lbl != null) lbl.fontSize = 13f;
 	}
+}
 
-	/// <summary>Scrolls the active reading pane to the table-of-contents anchor <paramref name="anchorKey"/>.</summary>
-	private void ScrollToAnchor(string anchorKey) {
-		if (_tocAnchors.TryGetValue(anchorKey, out RectTransform target)) {
-			ScreenListBuilder.ScrollToChild(_scrollRect, target);
+/// <summary>Renders single-pane index views and article detail views into the main body scroll pane.</summary>
+internal sealed class StationpediaBodyViewRenderer {
+	private readonly RectTransform _bodyContent;
+	private readonly ScrollRect _scrollRect;
+	private readonly StationpediaPageRenderer _pageRenderer;
+	private readonly Action<string> _setHeaderTitle;
+	private readonly Action<string> _onOpenPage;
+	private readonly Action<StationpediaNavEntry> _onNavigateSinglePane;
+	private readonly Action<string> _onRecordRecent;
+
+	/// <summary>Initialises the main body view renderer.</summary>
+	public StationpediaBodyViewRenderer(
+		RectTransform bodyContent,
+		ScrollRect scrollRect,
+		StationpediaPageRenderer pageRenderer,
+		Action<string> setHeaderTitle,
+		Action<string> onOpenPage,
+		Action<StationpediaNavEntry> onNavigateSinglePane,
+		Action<string> onRecordRecent
+	) {
+		_bodyContent = bodyContent;
+		_scrollRect = scrollRect;
+		_pageRenderer = pageRenderer;
+		_setHeaderTitle = setHeaderTitle;
+		_onOpenPage = onOpenPage;
+		_onNavigateSinglePane = onNavigateSinglePane;
+		_onRecordRecent = onRecordRecent;
+	}
+
+	/// <summary>Renders <paramref name="pageKey"/> in the wide-console reader pane.</summary>
+	public void RenderWideDetailPage(string pageKey, Dictionary<string, RectTransform> tocAnchors) {
+		tocAnchors.Clear();
+		StationpediaShellChrome.ClearContainer(_bodyContent, _scrollRect);
+
+		if (string.IsNullOrWhiteSpace(pageKey)) {
+			_setHeaderTitle("STATIONPEDIA");
+			ScreenDisplayBuilder.CreateWrappedText(_bodyContent, "Select an entry.", ScreenTheme.TextMuted);
+			return;
 		}
+
+		RenderPageDetail(pageKey);
+		RebuildBodyScroll();
+	}
+
+	/// <summary>Dispatches rendering for a single-pane navigation entry.</summary>
+	public void RenderSinglePaneEntry(
+		StationpediaNavEntry entry,
+		bool isTallConsole,
+		List<string> recentPages,
+		Dictionary<string, RectTransform> tocAnchors
+	) {
+		tocAnchors.Clear();
+		StationpediaShellChrome.ClearContainer(_bodyContent, _scrollRect);
+
+		switch (entry.Kind) {
+			case StationpediaViewKind.Home:
+				_setHeaderTitle("STATIONPEDIA");
+				StationpediaHomeViewRenderer.Render(_bodyContent, isTallConsole, recentPages, _onOpenPage, _onNavigateSinglePane);
+				break;
+			case StationpediaViewKind.CategoryList:
+				_setHeaderTitle("ALL CATEGORIES");
+				StationpediaIndexViewRenderer.RenderCategoryList(_bodyContent, isTallConsole, _onNavigateSinglePane);
+				break;
+			case StationpediaViewKind.CategoryItems:
+				_setHeaderTitle(entry.Key.ToUpperInvariant());
+				StationpediaIndexViewRenderer.RenderCategoryItems(_bodyContent, entry.Key, _onOpenPage);
+				break;
+			case StationpediaViewKind.Guides:
+				_setHeaderTitle("GUIDES");
+				StationpediaIndexViewRenderer.RenderPageList(_bodyContent, StationpediaDataAdapter.GetGuidePages(), _onOpenPage);
+				break;
+			case StationpediaViewKind.Mechanics:
+				_setHeaderTitle("GAME MECHANICS");
+				StationpediaIndexViewRenderer.RenderPageList(_bodyContent, StationpediaDataAdapter.GetGameMechanicsPages(), _onOpenPage);
+				break;
+			case StationpediaViewKind.Lore:
+				_setHeaderTitle("UNIVERSE");
+				StationpediaIndexViewRenderer.RenderPageList(_bodyContent, StationpediaDataAdapter.GetLorePages(), _onOpenPage);
+				break;
+			case StationpediaViewKind.Search:
+				_setHeaderTitle($"SEARCH: {entry.Key.ToUpperInvariant()}");
+				StationpediaIndexViewRenderer.RenderSearchResults(_bodyContent, entry.Key, _onOpenPage);
+				break;
+			case StationpediaViewKind.Page:
+				RenderPageDetail(entry.Key);
+				break;
+		}
+
+		RebuildBodyScroll();
+	}
+
+	private void RebuildBodyScroll() {
+		Canvas.ForceUpdateCanvases();
+		LayoutRebuilder.ForceRebuildLayoutImmediate(_bodyContent);
+		if (_scrollRect != null) {
+			_scrollRect.verticalNormalizedPosition = 1f;
+		}
+	}
+
+	private void RenderPageDetail(string pageKey) {
+		StationpediaPage page = StationpediaDataAdapter.FindPage(pageKey);
+		if (page == null) {
+			_setHeaderTitle("NOT FOUND");
+			ScreenDisplayBuilder.CreateWrappedText(_bodyContent, $"Page '{pageKey}' not found.", ScreenTheme.TextMuted);
+			return;
+		}
+
+		_onRecordRecent(page.Key);
+		string title = _pageRenderer.Render(page);
+		_setHeaderTitle(title.ToUpperInvariant());
 	}
 }

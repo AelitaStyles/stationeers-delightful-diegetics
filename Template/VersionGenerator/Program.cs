@@ -8,16 +8,36 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 
+namespace VersionGenerator;
+
 /// <summary>
 /// Build-time code generator that writes <c>VersionInfo.g.cs</c> from git tags.
 /// </summary>
 internal static class Program {
 	/// <summary>
+	/// Resolves an absolute path to the <c>git</c> executable from standard locations or <c>PATH</c>.
+	/// </summary>
+	private static string ResolveGitPath() {
+		var exeName = OperatingSystem.IsWindows() ? "git.exe" : "git";
+		var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+		foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)) {
+			var candidate = Path.Combine(dir.Trim(), exeName);
+			if (File.Exists(candidate))
+				return Path.GetFullPath(candidate);
+		}
+		return null;
+	}
+
+	/// <summary>
 	/// Runs <c>git describe --tags --dirty --always</c>, returning a dev sentinel if git is unavailable.
 	/// </summary>
 	private static string RunGitDescribe() {
+		var gitPath = ResolveGitPath();
+		if (string.IsNullOrEmpty(gitPath))
+			return "v0.0.0-0-dev";
+
 		var psi = new ProcessStartInfo {
-			FileName = "git",
+			FileName = gitPath,
 			Arguments = "describe --tags --dirty --always",
 			RedirectStandardOutput = true,
 			RedirectStandardError = true,
@@ -49,7 +69,7 @@ internal static class Program {
 	private static string ParseVersion(string describe) {
 		var parts = describe.Split('-');
 		var version = parts[0];
-		if (version.StartsWith("v"))
+		if (version.StartsWith('v'))
 			version = version.Substring(1);
 		var leadingToken = version.Split('.')[0];
 		if (!int.TryParse(leadingToken, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))

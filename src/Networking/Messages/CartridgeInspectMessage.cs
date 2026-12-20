@@ -20,10 +20,10 @@ namespace DelightfulDiegetics.Networking.Messages;
 /// </summary>
 public sealed class CartridgeInspectMessage : INetworkMessage {
 	/// <summary>Reference ID of the inspected <see cref="Cartridge"/>, <see cref="Labeller"/>, or <see cref="Laptop"/>.</summary>
-	public long CartridgeId;
+	public long CartridgeId { get; set; }
 
 	/// <summary>Whether the holding player is currently inspecting the item.</summary>
-	public bool IsInspecting;
+	public bool IsInspecting { get; set; }
 
 	/// <summary>
 	/// Writes the cartridge ID and inspect flag to the network stream.
@@ -44,13 +44,12 @@ public sealed class CartridgeInspectMessage : INetworkMessage {
 	/// <summary>
 	/// Validates ownership on the server, applies the inspect state, and relays it to other clients.
 	/// </summary>
-	public void Process(long hostId) {
+	public void Process(long clientId) {
 		if (CartridgeId <= 0) {
 			return;
 		}
 
-		Thing target = Thing.Find(CartridgeId);
-		if (!target.IsAlive()) {
+		if (!ThingLifetime.TryFindAlive(CartridgeId, out Thing target)) {
 			return;
 		}
 
@@ -60,7 +59,7 @@ public sealed class CartridgeInspectMessage : INetworkMessage {
 			Laptop laptop => laptop,
 			_ => null
 		};
-		if (heldItem == null || !ValidateHeldBySender(heldItem, hostId, IsInspecting)) {
+		if (heldItem == null || !ValidateHeldBySender(heldItem, clientId, IsInspecting)) {
 			return;
 		}
 
@@ -69,16 +68,16 @@ public sealed class CartridgeInspectMessage : INetworkMessage {
 		}
 
 		if (NetworkManager.IsServer) {
-			this.SendAll(hostId);
+			this.SendAll(clientId);
 		}
 	}
 
 	/// <summary>Verifies on the server that <paramref name="heldItem"/> belongs to the sending client (and is in hand when inspecting).</summary>
-	private static bool ValidateHeldBySender(DynamicThing heldItem, long hostId, bool isInspecting) {
+	private static bool ValidateHeldBySender(DynamicThing heldItem, long clientId, bool isInspecting) {
 		if (!NetworkManager.IsServer) {
 			return true;
 		}
-		Human senderHuman = Client.Find(hostId)?.RegisteredHuman;
+		Human senderHuman = Client.Find(clientId)?.RegisteredHuman;
 		if (!senderHuman.IsAlive() || !heldItem.IsAlive() || heldItem.RootParentHuman != senderHuman) {
 			return false;
 		}

@@ -10,11 +10,11 @@ using DelightfulDiegetics.Boards;
 namespace DelightfulDiegetics.Cartridges;
 
 /// <summary>
-/// Pure, Unity-free formatting, validation, and aggregation helpers for the
+/// Pure C# formatting, validation, and aggregation helpers for the
 /// handheld Labeller and utility Tablet Cartridges.
 /// </summary>
 internal static class CartridgeFormatting {
-	private static readonly Regex RichTextTagRegex = new("<.*?>", RegexOptions.Compiled);
+	private static readonly Regex RichTextTagRegex = new("<.*?>", RegexOptions.Compiled, TimeSpan.FromMilliseconds(100));
 
 	/// <summary>
 	/// Returns <c>true</c> if <paramref name="c"/> is an acceptable character for numeric
@@ -225,25 +225,29 @@ internal static class CartridgeFormatting {
 			if (string.IsNullOrEmpty(line)) {
 				continue;
 			}
-			int colonIdx = line.IndexOf(':');
-			if (colonIdx > 0 && colonIdx < line.Length - 1) {
-				string name = line.Substring(0, colonIdx).Trim();
-				string val = line.Substring(colonIdx + 1).Trim();
-				if (!string.IsNullOrEmpty(name)) {
-					output.Add((name, val));
-					continue;
-				}
-			}
-			int lastSpace = line.LastIndexOf(' ');
-			if (lastSpace > 0 && (line[line.Length - 1] == '%' || char.IsDigit(line[line.Length - 1]))) {
-				string name = line.Substring(0, lastSpace).Trim();
-				string val = line.Substring(lastSpace + 1).Trim();
-				if (!string.IsNullOrEmpty(name)) {
-					output.Add((name, val));
-					continue;
-				}
-			}
-			output.Add((line, string.Empty));
+			output.Add(ParseDeepMinerLine(line));
 		}
+	}
+
+	/// <summary>Splits a single Deep Miner tooltip line into a (name, value) pair.</summary>
+	private static (string Name, string Value) ParseDeepMinerLine(string line) {
+		int colonIdx = line.IndexOf(':');
+		if (colonIdx > 0 && colonIdx < line.Length - 1) {
+			string name = line.Substring(0, colonIdx).Trim();
+			if (!string.IsNullOrEmpty(name)) {
+				return (name, line.Substring(colonIdx + 1).Trim());
+			}
+		}
+
+		int lastSpace = line.LastIndexOf(' ');
+		char lastChar = line[line.Length - 1];
+		if (lastSpace > 0 && (lastChar == '%' || char.IsDigit(lastChar))) {
+			string name = line.Substring(0, lastSpace).Trim();
+			if (!string.IsNullOrEmpty(name)) {
+				return (name, line.Substring(lastSpace + 1).Trim());
+			}
+		}
+
+		return (line, string.Empty);
 	}
 }

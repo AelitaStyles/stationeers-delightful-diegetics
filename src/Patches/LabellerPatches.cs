@@ -33,10 +33,7 @@ internal static class LabellerPatches {
 	[HarmonyPrefix]
 	[HarmonyPriority(Priority.High)]
 	private static bool LabellerRenamePrefix(Labeller __instance, Thing thing) {
-		if (GameManager.IsBatchMode || !DiegeticsConfig.IsDiegeticLabellerScreenEnabled) {
-			return true;
-		}
-		if (__instance == null || thing == null || __instance.ParentSlot?.Parent == null || !__instance.ParentSlot.Parent.HasAuthority) {
+		if (!CanInterceptLabeller(__instance) || thing == null) {
 			return true;
 		}
 
@@ -60,10 +57,7 @@ internal static class LabellerPatches {
 	[HarmonyPatch(typeof(Labeller), nameof(Labeller.Set))]
 	[HarmonyPrefix]
 	private static bool LabellerSetPrefix(Labeller __instance, ISetable setable, LogicType logicType) {
-		if (GameManager.IsBatchMode || !DiegeticsConfig.IsDiegeticLabellerScreenEnabled) {
-			return true;
-		}
-		if (__instance == null || setable == null || __instance.ParentSlot?.Parent == null || !__instance.ParentSlot.Parent.HasAuthority) {
+		if (!CanInterceptLabeller(__instance) || setable == null) {
 			return true;
 		}
 
@@ -74,5 +68,14 @@ internal static class LabellerPatches {
 
 		controller.BeginSetValue(setable, logicType);
 		return false;
+	}
+
+	/// <summary>Returns whether the diegetic Labeller screen is active and the local player has authority over <paramref name="labeller"/>.</summary>
+	private static bool CanInterceptLabeller(Labeller labeller) {
+		return !GameManager.IsBatchMode
+			&& DiegeticsConfig.IsDiegeticLabellerScreenEnabled
+			&& labeller != null
+			&& labeller.ParentSlot?.Parent != null
+			&& labeller.ParentSlot.Parent.HasAuthority;
 	}
 }

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using Assets.Scripts.Objects.Motherboards;
 using Assets.Scripts.Objects.Pipes;
@@ -28,10 +29,7 @@ internal abstract class LinkedCircuitboardAdapter : ConsoleBoardAdapter {
 	private TextMeshProUGUI _wideSummarySubtitle;
 	private bool _isWideLayout;
 
-	private GameObject _deviceListFrame;
-	private RectTransform _deviceListContent;
-	private TextMeshProUGUI _emptyDevicesLabel;
-	private readonly List<(GameObject Row, TextMeshProUGUI Name, TextMeshProUGUI Status)> _deviceRows = new();
+	private LinkedDeviceListPanel _deviceListPanel;
 
 	private GameObject _headerRow;
 	private TextMeshProUGUI _headerTitle;
@@ -79,52 +77,13 @@ internal abstract class LinkedCircuitboardAdapter : ConsoleBoardAdapter {
 			height: -1f
 		);
 
-		// Scrollable per-device live state list shown only on wide (2x1) and tall (1x2) consoles.
-		var (listScroll, listContent, _, _) = ScreenListBuilder.Create(
-			content, height: -1f, showFrame: true, autoHideStepButtons: true);
-		_deviceListFrame = listScroll.transform.parent.gameObject;
-		_deviceListContent = listContent;
-		_emptyDevicesLabel = UiPrimitives.CreateLabel(
-			_deviceListContent, "No devices linked", 14f, ScreenTheme.TextMuted);
-		_emptyDevicesLabel.alignment = TextAlignmentOptions.Center;
-		_emptyDevicesLabel.raycastTarget = false;
-		UiPrimitives.SetFixedHeight(_emptyDevicesLabel.gameObject.AddComponent<LayoutElement>(), 48f, flexibleWidth: 1f);
-		_emptyDevicesLabel.gameObject.SetActive(false);
-		_deviceListFrame.SetActive(false);
+		_deviceListPanel = LinkedDeviceListPanel.Create(content);
 
 		// Two-column container activated on wide (2x1) consoles: summary well + proportional pad left, device list right.
 		_wideBody = ScreenLayoutBuilder.CreateWideRow(content, "LinkedWideBody");
 		_wideActionCol = ScreenLayoutBuilder.CreateFlexColumn(_wideBody.transform, "LinkedWideActionCol", flexibleWidth: 0.9f);
-
-		_wideSummaryWell = ScreenLayoutBuilder.CreateWell(
-			_wideActionCol.transform, "LinkedWideSummaryWell", verticalLayout: true, padding: 14, spacing: 4f);
-		_wideSummaryWell.GetComponent<VerticalLayoutGroup>().childAlignment = TextAnchor.MiddleCenter;
-
-		_wideSummaryCaption = UiPrimitives.CreateLabel(
-			_wideSummaryWell.transform, string.Empty, 12f, ScreenTheme.TextMuted, FontStyles.Bold);
-		_wideSummaryCaption.alignment = TextAlignmentOptions.Center;
-		_wideSummaryCaption.characterSpacing = 1f;
-		_wideSummaryCaption.enableWordWrapping = false;
-		_wideSummaryCaption.raycastTarget = false;
-		UiPrimitives.SetFixedHeight(_wideSummaryCaption.gameObject.AddComponent<LayoutElement>(), 18f, flexibleWidth: 1f);
-
-		_wideSummaryValue = UiPrimitives.CreateLabel(
-			_wideSummaryWell.transform, "-", 44f, ScreenTheme.TextPrimary, FontStyles.Bold);
-		_wideSummaryValue.alignment = TextAlignmentOptions.Center;
-		_wideSummaryValue.enableWordWrapping = false;
-		_wideSummaryValue.enableAutoSizing = true;
-		_wideSummaryValue.fontSizeMin = 20f;
-		_wideSummaryValue.fontSizeMax = 44f;
-		_wideSummaryValue.raycastTarget = false;
-		UiPrimitives.SetFixedHeight(_wideSummaryValue.gameObject.AddComponent<LayoutElement>(), 54f, flexibleWidth: 1f);
-
-		_wideSummarySubtitle = UiPrimitives.CreateLabel(
-			_wideSummaryWell.transform, string.Empty, 14f, ScreenTheme.TextMuted);
-		_wideSummarySubtitle.alignment = TextAlignmentOptions.Center;
-		_wideSummarySubtitle.enableWordWrapping = false;
-		_wideSummarySubtitle.overflowMode = TextOverflowModes.Ellipsis;
-		_wideSummarySubtitle.raycastTarget = false;
-		UiPrimitives.SetFixedHeight(_wideSummarySubtitle.gameObject.AddComponent<LayoutElement>(), 20f, flexibleWidth: 1f);
+		(_wideSummaryWell, _wideSummaryCaption, _wideSummaryValue, _wideSummarySubtitle) =
+			LinkedDeviceListPanel.CreateWideSummaryWell(_wideActionCol.transform);
 
 		_footerLabel = ScreenLayoutBuilder.CreateFooterLabel(content, string.Empty);
 		_footerLabel.gameObject.SetActive(false);
@@ -132,7 +91,7 @@ internal abstract class LinkedCircuitboardAdapter : ConsoleBoardAdapter {
 
 	/// <inheritdoc />
 	protected override void OnViewportResized(Vector2 virtualSize, ScreenAspectLayout layout) {
-		if (_wideBody == null || _actionPad == null || _deviceListFrame == null) {
+		if (_wideBody == null || _actionPad == null || _deviceListPanel == null) {
 			return;
 		}
 
@@ -141,21 +100,21 @@ internal abstract class LinkedCircuitboardAdapter : ConsoleBoardAdapter {
 		_isWideLayout = isWide;
 		_wideBody.SetActive(isWide);
 		_wideSummaryWell.SetActive(isWide);
-		_deviceListFrame.SetActive(isWide || isTall);
+		_deviceListPanel.SetActive(isWide || isTall);
 
 		LayoutElement padLe = _actionPad.GetComponent<LayoutElement>();
-		LayoutElement listLe = _deviceListFrame.GetComponent<LayoutElement>();
+		LayoutElement listLe = _deviceListPanel.FrameLayout;
 		LayoutElement summaryLe = _wideSummaryWell.GetComponent<LayoutElement>();
 
 		if (isWide) {
 			ScreenLayoutBuilder.ReparentInOrder(_wideActionCol.transform, 0, _wideSummaryWell.transform, _actionPad.transform);
-			ScreenLayoutBuilder.ReparentInOrder(_wideBody.transform, 0, _wideActionCol.transform, _deviceListFrame.transform);
+			ScreenLayoutBuilder.ReparentInOrder(_wideBody.transform, 0, _wideActionCol.transform, _deviceListPanel.FrameTransform);
 			ScreenLayoutBuilder.SetFlexibleLayout(summaryLe, flexibleWidth: 1f);
 			UiPrimitives.SetFixedHeight(padLe, 136f, flexibleWidth: 1f);
 			ScreenLayoutBuilder.SetFlexibleLayout(listLe, flexibleWidth: 1.15f);
 			_footerLabel.gameObject.SetActive(false);
 		} else {
-			ScreenLayoutBuilder.ReparentInOrder(_contentRoot, 1, _actionPad.transform, _deviceListFrame.transform, _footerLabel.transform);
+			ScreenLayoutBuilder.ReparentInOrder(_contentRoot, 1, _actionPad.transform, _deviceListPanel.FrameTransform, _footerLabel.transform);
 			if (isTall) {
 				UiPrimitives.SetFixedHeight(padLe, 128f, flexibleWidth: 1f);
 				ScreenLayoutBuilder.SetFlexibleLayout(listLe, flexibleWidth: 1f);
@@ -169,15 +128,33 @@ internal abstract class LinkedCircuitboardAdapter : ConsoleBoardAdapter {
 	/// Returns the authoritative board for live telemetry (resolving <see cref="Motherboard.MasterMotherboard"/>
 	/// on enslaved consoles so they display live state and allow toggling).
 	/// </summary>
-	protected LinkedCircuitboard EffectiveBoard => LinkedBoard?.MasterMotherboard as LinkedCircuitboard ?? LinkedBoard;
+	protected LinkedCircuitboard EffectiveBoard =>
+		LinkedBoard != null && LinkedBoard.MasterMotherboard is LinkedCircuitboard master && master != null
+			? master
+			: LinkedBoard;
 
 	/// <inheritdoc />
 	public override void RefreshLive() {
 		if (LinkedBoard == null) {
 			return;
 		}
-		LinkedCircuitboard effective = EffectiveBoard;
 
+		LinkedCircuitboard effective = EffectiveBoard;
+		UpdateHeader(effective);
+		_actionPad.interactable = effective.IsOperable && CanInteractLinkedDevices();
+
+		if (!effective.IsOperable) {
+			ApplyInoperableState();
+			return;
+		}
+
+		var (padTitle, variant) = DescribePrimaryAction();
+		ScreenButtonBuilder.SetActionPadState(_actionPad, variant, padTitle);
+		UpdateSummaryDisplay(DescribeDeviceSummary());
+		_deviceListPanel?.Refresh(effective, DescribeLinkedDeviceState);
+	}
+
+	private void UpdateHeader(LinkedCircuitboard effective) {
 		string customTitle = GetCustomConsoleTitle();
 		bool showLocked = effective.IsLockedMode;
 		bool showHeader = !string.IsNullOrEmpty(customTitle) || showLocked;
@@ -187,28 +164,22 @@ internal abstract class LinkedCircuitboardAdapter : ConsoleBoardAdapter {
 			_modeBadge.text = showLocked ? "LOCKED" : string.Empty;
 			_modeBadge.color = ScreenTheme.TextMuted;
 		}
+	}
 
-		bool operable = effective.IsOperable && CanInteractLinkedDevices();
-		_actionPad.interactable = operable;
-
-		if (!effective.IsOperable) {
-			ScreenButtonBuilder.SetActionPadState(_actionPad, ScreenVariant.Neutral, "NOT SET UP");
-			_footerLabel.gameObject.SetActive(false);
-			if (_isWideLayout && _wideSummaryWell != null) {
-				_wideSummaryCaption.text = DefaultTitle;
-				_wideSummaryValue.text = "-";
-				_wideSummaryValue.color = ScreenTheme.TextMuted;
-				_wideSummarySubtitle.gameObject.SetActive(true);
-				_wideSummarySubtitle.text = "No devices linked";
-			}
-			RefreshDeviceList(null);
-			return;
+	private void ApplyInoperableState() {
+		ScreenButtonBuilder.SetActionPadState(_actionPad, ScreenVariant.Neutral, "NOT SET UP");
+		_footerLabel.gameObject.SetActive(false);
+		if (_isWideLayout && _wideSummaryWell != null) {
+			_wideSummaryCaption.text = DefaultTitle;
+			_wideSummaryValue.text = "-";
+			_wideSummaryValue.color = ScreenTheme.TextMuted;
+			_wideSummarySubtitle.gameObject.SetActive(true);
+			_wideSummarySubtitle.text = "No devices linked";
 		}
+		_deviceListPanel?.Refresh(null, DescribeLinkedDeviceState);
+	}
 
-		var (padTitle, variant) = DescribePrimaryAction();
-		ScreenButtonBuilder.SetActionPadState(_actionPad, variant, padTitle);
-
-		string summary = DescribeDeviceSummary();
+	private void UpdateSummaryDisplay(string summary) {
 		bool hasSummary = !string.IsNullOrEmpty(summary);
 		if (_isWideLayout && _wideSummaryWell != null) {
 			_footerLabel.gameObject.SetActive(false);
@@ -218,58 +189,13 @@ internal abstract class LinkedCircuitboardAdapter : ConsoleBoardAdapter {
 			_wideSummaryValue.color = headlineCol;
 			_wideSummarySubtitle.gameObject.SetActive(hasSummary);
 			_wideSummarySubtitle.text = summary ?? string.Empty;
-		} else {
-			_footerLabel.gameObject.SetActive(hasSummary);
-			if (hasSummary) {
-				_footerLabel.text = summary;
-				_footerLabel.color = ScreenTheme.TextMuted;
-			}
-		}
-
-		RefreshDeviceList(effective.LinkedDevices);
-	}
-
-	/// <summary>Updates the expanded per-device status rows for wide and tall consoles.</summary>
-	private void RefreshDeviceList(List<Device> devices) {
-		if (_deviceListFrame == null || !_deviceListFrame.activeSelf || _deviceListContent == null) {
 			return;
 		}
 
-		int rowIndex = 0;
-		if (devices != null) {
-			for (int i = 0; i < devices.Count; i++) {
-				Device d = devices[i];
-				if (d == null) {
-					continue;
-				}
-				EnsureDeviceRow(rowIndex);
-				var (row, nameLabel, statusLabel) = _deviceRows[rowIndex];
-				row.SetActive(true);
-				nameLabel.text = string.IsNullOrWhiteSpace(d.DisplayName) ? d.PrefabName : d.DisplayName;
-				var (statusText, statusColor) = EffectiveBoard.IsDeviceConnected(d)
-					? DescribeLinkedDeviceState(d)
-					: ("Offline", ScreenTheme.VariantDanger);
-				statusLabel.text = statusText;
-				statusLabel.color = statusColor;
-				rowIndex++;
-			}
-		}
-
-		for (int i = rowIndex; i < _deviceRows.Count; i++) {
-			_deviceRows[i].Row.SetActive(false);
-		}
-		if (_emptyDevicesLabel != null) {
-			_emptyDevicesLabel.gameObject.SetActive(rowIndex == 0);
-		}
-	}
-
-	/// <summary>Grows the pooled device-row list until it can hold <paramref name="index"/>.</summary>
-	private void EnsureDeviceRow(int index) {
-		while (_deviceRows.Count <= index) {
-			var (nameLabel, statusLabel) = ScreenDisplayBuilder.CreateMetricRow(
-				_deviceListContent, string.Empty, string.Empty, height: 24f);
-			nameLabel.color = ScreenTheme.TextPrimary;
-			_deviceRows.Add((nameLabel.transform.parent.gameObject, nameLabel, statusLabel));
+		_footerLabel.gameObject.SetActive(hasSummary);
+		if (hasSummary) {
+			_footerLabel.text = summary;
+			_footerLabel.color = ScreenTheme.TextMuted;
 		}
 	}
 
@@ -278,7 +204,7 @@ internal abstract class LinkedCircuitboardAdapter : ConsoleBoardAdapter {
 		_configModeButton = ScreenButtonBuilder.Create(
 			extrasContainer,
 			"Mode: Toggle",
-			() => LinkedBoard?.ButtonToggleMode(),
+			() => { if (LinkedBoard != null) LinkedBoard.ButtonToggleMode(); },
 			height: 34f,
 			width: -1f,
 			variant: ScreenVariant.Neutral
@@ -287,7 +213,7 @@ internal abstract class LinkedCircuitboardAdapter : ConsoleBoardAdapter {
 		_configLockButton = ScreenButtonBuilder.Create(
 			extrasContainer,
 			"Manual: Enabled",
-			() => LinkedBoard?.ButtonToggleLock(),
+			() => { if (LinkedBoard != null) LinkedBoard.ButtonToggleLock(); },
 			height: 34f,
 			width: -1f,
 			variant: ScreenVariant.Neutral
@@ -332,6 +258,135 @@ internal abstract class LinkedCircuitboardAdapter : ConsoleBoardAdapter {
 
 	/// <summary>Forwards the primary action pad click to the underlying board toggle command.</summary>
 	private void OnPrimaryActionClicked() {
-		LinkedBoard?.ButtonToggle();
+		if (LinkedBoard != null) LinkedBoard.ButtonToggle();
+	}
+}
+
+/// <summary>
+/// Pooled per-device status list and wide summary well builder for <see cref="LinkedCircuitboardAdapter"/>.
+/// </summary>
+internal sealed class LinkedDeviceListPanel {
+	private readonly GameObject _frame;
+	private readonly RectTransform _content;
+	private readonly TextMeshProUGUI _emptyLabel;
+	private readonly List<(GameObject Row, TextMeshProUGUI Name, TextMeshProUGUI Status)> _rows = new();
+
+	private LinkedDeviceListPanel(GameObject frame, RectTransform content, TextMeshProUGUI emptyLabel) {
+		_frame = frame;
+		_content = content;
+		_emptyLabel = emptyLabel;
+	}
+
+	public Transform FrameTransform => _frame.transform;
+
+	public LayoutElement FrameLayout => _frame.GetComponent<LayoutElement>();
+
+	public void SetActive(bool active) => _frame?.SetActive(active);
+
+	/// <summary>Creates the scrollable per-device live state list (hidden until wide or tall layout).</summary>
+	public static LinkedDeviceListPanel Create(RectTransform content) {
+		var (listScroll, listContent, _, _) = ScreenListBuilder.Create(
+			content, height: -1f, showFrame: true, autoHideStepButtons: true);
+		GameObject frame = listScroll.transform.parent.gameObject;
+
+		TextMeshProUGUI emptyLabel = UiPrimitives.CreateLabel(listContent, "No devices linked", 14f, ScreenTheme.TextMuted);
+		emptyLabel.alignment = TextAlignmentOptions.Center;
+		emptyLabel.raycastTarget = false;
+		UiPrimitives.SetFixedHeight(emptyLabel.gameObject.AddComponent<LayoutElement>(), 48f, flexibleWidth: 1f);
+		emptyLabel.gameObject.SetActive(false);
+		frame.SetActive(false);
+
+		return new LinkedDeviceListPanel(frame, listContent, emptyLabel);
+	}
+
+	/// <summary>Creates the wide-layout summary well above the primary action pad.</summary>
+	public static (GameObject Well, TextMeshProUGUI Caption, TextMeshProUGUI Value, TextMeshProUGUI Subtitle)
+		CreateWideSummaryWell(Transform parent) {
+		GameObject well = ScreenLayoutBuilder.CreateWell(parent, "LinkedWideSummaryWell", verticalLayout: true, padding: 14, spacing: 4f);
+		well.GetComponent<VerticalLayoutGroup>().childAlignment = TextAnchor.MiddleCenter;
+
+		TextMeshProUGUI caption = UiPrimitives.CreateLabel(well.transform, string.Empty, 12f, ScreenTheme.TextMuted, FontStyles.Bold);
+		caption.alignment = TextAlignmentOptions.Center;
+		caption.characterSpacing = 1f;
+		caption.enableWordWrapping = false;
+		caption.raycastTarget = false;
+		UiPrimitives.SetFixedHeight(caption.gameObject.AddComponent<LayoutElement>(), 18f, flexibleWidth: 1f);
+
+		TextMeshProUGUI value = UiPrimitives.CreateLabel(well.transform, "-", 44f, ScreenTheme.TextPrimary, FontStyles.Bold);
+		value.alignment = TextAlignmentOptions.Center;
+		value.enableWordWrapping = false;
+		value.enableAutoSizing = true;
+		value.fontSizeMin = 20f;
+		value.fontSizeMax = 44f;
+		value.raycastTarget = false;
+		UiPrimitives.SetFixedHeight(value.gameObject.AddComponent<LayoutElement>(), 54f, flexibleWidth: 1f);
+
+		TextMeshProUGUI subtitle = UiPrimitives.CreateLabel(well.transform, string.Empty, 14f, ScreenTheme.TextMuted);
+		subtitle.alignment = TextAlignmentOptions.Center;
+		subtitle.enableWordWrapping = false;
+		subtitle.overflowMode = TextOverflowModes.Ellipsis;
+		subtitle.raycastTarget = false;
+		UiPrimitives.SetFixedHeight(subtitle.gameObject.AddComponent<LayoutElement>(), 20f, flexibleWidth: 1f);
+
+		return (well, caption, value, subtitle);
+	}
+
+	/// <summary>Updates pooled per-device status rows from <paramref name="board"/>'s linked devices.</summary>
+	public void Refresh(LinkedCircuitboard board, Func<Device, (string text, Color color)> describeState) {
+		if (_frame == null || !_frame.activeSelf || _content == null) {
+			return;
+		}
+
+		int rowIndex = PopulateRows(board, describeState);
+		for (int i = rowIndex; i < _rows.Count; i++) {
+			_rows[i].Row.SetActive(false);
+		}
+		if (_emptyLabel != null) {
+			_emptyLabel.gameObject.SetActive(rowIndex == 0);
+		}
+	}
+
+	private int PopulateRows(LinkedCircuitboard board, Func<Device, (string text, Color color)> describeState) {
+		var devices = board?.LinkedDevices;
+		if (devices == null) {
+			return 0;
+		}
+
+		int rowIndex = 0;
+		for (int i = 0; i < devices.Count; i++) {
+			Device d = devices[i];
+			if (d == null) {
+				continue;
+			}
+			UpdateDeviceRow(rowIndex, board, d, describeState);
+			rowIndex++;
+		}
+		return rowIndex;
+	}
+
+	private void UpdateDeviceRow(
+		int rowIndex,
+		LinkedCircuitboard board,
+		Device device,
+		Func<Device, (string text, Color color)> describeState
+	) {
+		EnsureRow(rowIndex);
+		var (row, nameLabel, statusLabel) = _rows[rowIndex];
+		row.SetActive(true);
+		nameLabel.text = string.IsNullOrWhiteSpace(device.DisplayName) ? device.PrefabName : device.DisplayName;
+		var (statusText, statusColor) = board.IsDeviceConnected(device)
+			? describeState(device)
+			: ("Offline", ScreenTheme.VariantDanger);
+		statusLabel.text = statusText;
+		statusLabel.color = statusColor;
+	}
+
+	private void EnsureRow(int index) {
+		while (_rows.Count <= index) {
+			var (nameLabel, statusLabel) = ScreenDisplayBuilder.CreateMetricRow(
+				_content, string.Empty, string.Empty, height: 24f);
+			nameLabel.color = ScreenTheme.TextPrimary;
+			_rows.Add((nameLabel.transform.parent.gameObject, nameLabel, statusLabel));
+		}
 	}
 }

@@ -52,26 +52,12 @@ internal static class FabricatorScreenGeometry {
 		}
 
 		// Secondary fallback: Tier 2 IconMaterial quad when present and active.
-		if (fabricator.IconMaterial != null && fabricator.IconMaterial.gameObject.activeInHierarchy) {
-			MeshFilter mf = fabricator.IconMaterial.GetComponent<MeshFilter>();
-			if (mf != null && mf.sharedMesh != null
-				&& DeviceScreenHost.TryResolveFromLocalBounds(
-					root,
-					fabricator.IconMaterial.transform,
-					mf.sharedMesh.bounds,
-					out ScreenSurfacePose iconPose,
-					minWidthMeters: MinWidthMeters,
-					maxWidthMeters: MaxWidthMeters,
-					minHeightMeters: MinHeightMeters,
-					maxHeightMeters: MaxHeightMeters
-				)) {
-				return ExpandAcrossTouchscreen(fabricator, root, null, iconPose);
-			}
+		if (TryResolveIconMaterial(fabricator, root, out ScreenSurfacePose iconPose)) {
+			return ExpandAcrossTouchscreen(fabricator, root, null, iconPose);
 		}
 
 		// Tertiary fallback: any inactive InfoPanel collider (e.g. during build-state transition).
-		Collider fallbackPanel = fabricator.InfoPanel2 != null ? fabricator.InfoPanel2 : fabricator.InfoPanel;
-		if (fallbackPanel != null && TryResolvePanel(root, fallbackPanel, out ScreenSurfacePose fallbackPose)) {
+		if (TryResolveFallbackPanel(fabricator, root, out ScreenSurfacePose fallbackPose)) {
 			return fallbackPose;
 		}
 
@@ -82,6 +68,114 @@ internal static class FabricatorScreenGeometry {
 			0.42f,
 			0.30f
 		);
+	}
+
+	/// <summary>Attempts to resolve the monitor pose from the printer's active Tier 2 <c>IconMaterial</c> mesh.</summary>
+	private static bool TryResolveIconMaterial(
+		SimpleFabricatorBase fabricator,
+		Transform root,
+		out ScreenSurfacePose pose
+	) {
+		pose = default;
+		if (fabricator.IconMaterial == null || !fabricator.IconMaterial.gameObject.activeInHierarchy) {
+			return false;
+		}
+		MeshFilter mf = fabricator.IconMaterial.GetComponent<MeshFilter>();
+		if (mf == null || mf.sharedMesh == null) {
+			return false;
+		}
+		return DeviceScreenHost.TryResolveFromLocalBounds(
+			root,
+			fabricator.IconMaterial.transform,
+			mf.sharedMesh.bounds,
+			out pose,
+			minWidthMeters: MinWidthMeters,
+			maxWidthMeters: MaxWidthMeters,
+			minHeightMeters: MinHeightMeters,
+			maxHeightMeters: MaxHeightMeters
+		);
+	}
+
+	/// <summary>Attempts to resolve the monitor pose from any inactive info-panel collider.</summary>
+	private static bool TryResolveFallbackPanel(
+		SimpleFabricatorBase fabricator,
+		Transform root,
+		out ScreenSurfacePose pose
+	) {
+		Collider fallbackPanel = fabricator.InfoPanel2 != null ? fabricator.InfoPanel2 : fabricator.InfoPanel;
+		if (fallbackPanel != null && TryResolvePanel(root, fallbackPanel, out pose)) {
+			return true;
+		}
+		pose = default;
+		return false;
+	}
+
+	/// <summary>Accumulates projected 2D touchscreen bounds across coplanar colliders.</summary>
+	private struct ProjectedExtents {
+		public float MinX;
+		public float MaxX;
+		public float MinY;
+		public float MaxY;
+		public float SumCenterZ;
+		public int Matched;
+
+		/// <summary>Creates an empty extents accumulator.</summary>
+		public static ProjectedExtents Empty() => new() {
+			MinX = float.PositiveInfinity,
+			MaxX = float.NegativeInfinity,
+			MinY = float.PositiveInfinity,
+			MaxY = float.NegativeInfinity
+		};
+
+		/// <summary>Projects all 8 corners of <paramref name="col"/> into the plane if coplanar.</summary>
+		public void Accumulate(
+			Transform root,
+			Collider col,
+			Vector3 baseOrigin,
+			Vector3 right,
+			Vector3 up,
+			Vector3 normal
+		) {
+			if (col == null || !col.gameObject.activeInHierarchy || !TryGetColliderLocalBounds(col, out Bounds localBounds)) {
+				return;
+			}
+
+			Vector3 localCenter = root.InverseTransformPoint(col.transform.TransformPoint(localBounds.center));
+			float planeDist = Vector3.Dot(localCenter - baseOrigin, normal);
+			if (Mathf.Abs(planeDist) > CoplanarToleranceMeters) {
+				return;
+			}
+
+			SumCenterZ += planeDist;
+			ExpandWithBounds(root, col.transform, localBounds, baseOrigin, right, up);
+			Matched++;
+		}
+
+		/// <summary>Expands 2D plane bounds with the 8 local-space corners of <paramref name="bounds"/>.</summary>
+		private void ExpandWithBounds(
+			Transform root,
+			Transform colTransform,
+			Bounds bounds,
+			Vector3 baseOrigin,
+			Vector3 right,
+			Vector3 up
+		) {
+			Vector3 c = bounds.center;
+			Vector3 e = bounds.extents;
+			for (int mask = 0; mask < 8; mask++) {
+				float sx = (mask & 1) == 0 ? -1f : 1f;
+				float sy = (mask & 2) == 0 ? -1f : 1f;
+				float sz = (mask & 4) == 0 ? -1f : 1f;
+				Vector3 cornerLocal = new(c.x + sx * e.x, c.y + sy * e.y, c.z + sz * e.z);
+				Vector3 rel = root.InverseTransformPoint(colTransform.TransformPoint(cornerLocal)) - baseOrigin;
+				float px = Vector3.Dot(rel, right);
+				float py = Vector3.Dot(rel, up);
+				MinX = Mathf.Min(MinX, px);
+				MaxX = Mathf.Max(MaxX, px);
+				MinY = Mathf.Min(MinY, py);
+				MaxY = Mathf.Max(MaxY, py);
+			}
+		}
 	}
 
 	/// <summary>
@@ -105,87 +199,74 @@ internal static class FabricatorScreenGeometry {
 		List<Collider> allCandidates = new(8);
 		CollectActiveTouchscreenColliders(fabricator, activePanel, topRow, botRow, allCandidates);
 
-		// Estimate exact screen tilt from the vertical vs depth delta between top and bottom button rows.
-		Vector3 up = baseUp;
-		Vector3 normal = baseNormal;
-		if (TryAverageCenter(root, baseOrigin, baseNormal, topRow, out Vector3 topCenter)
-			&& TryAverageCenter(root, baseOrigin, baseNormal, botRow, out Vector3 botCenter)) {
-			Vector3 rowDelta = topCenter - botCenter;
-			Vector3 tiltedUp = Vector3.ProjectOnPlane(rowDelta, right);
-			if (tiltedUp.sqrMagnitude > 0.0016f) {
-				tiltedUp.Normalize();
-				if (Vector3.Dot(tiltedUp, baseUp) < 0f) {
-					tiltedUp = -tiltedUp;
-				}
-				if (Vector3.Dot(tiltedUp, baseUp) >= MinTiltUpAlignment) {
-					Vector3 tiltedNormal = Vector3.Cross(tiltedUp, right);
-					if (tiltedNormal.sqrMagnitude > 0.0001f) {
-						tiltedNormal.Normalize();
-						if (Vector3.Dot(tiltedNormal, baseNormal) < 0f) {
-							tiltedNormal = -tiltedNormal;
-						}
-						up = tiltedUp;
-						normal = tiltedNormal;
-					}
-				}
-			}
-		}
-
+		SolveTiltedBasis(root, baseOrigin, right, baseUp, baseNormal, topRow, botRow, out Vector3 up, out Vector3 normal);
 		Quaternion screenRot = Quaternion.LookRotation(-normal, up);
 
-		float minX = float.PositiveInfinity;
-		float maxX = float.NegativeInfinity;
-		float minY = float.PositiveInfinity;
-		float maxY = float.NegativeInfinity;
-		float sumCenterZ = 0f;
-		int matched = 0;
-
+		ProjectedExtents extents = ProjectedExtents.Empty();
 		for (int i = 0; i < allCandidates.Count; i++) {
-			Collider col = allCandidates[i];
-			if (col == null || !col.gameObject.activeInHierarchy) continue;
-			if (!TryGetColliderLocalBounds(col, out Bounds localBounds)) continue;
-
-			Vector3 localCenter = root.InverseTransformPoint(col.transform.TransformPoint(localBounds.center));
-			float planeDist = Vector3.Dot(localCenter - baseOrigin, normal);
-			if (Mathf.Abs(planeDist) > CoplanarToleranceMeters) continue;
-
-			sumCenterZ += planeDist;
-
-			Vector3 c = localBounds.center;
-			Vector3 e = localBounds.extents;
-			for (int sx = -1; sx <= 1; sx += 2) {
-				for (int sy = -1; sy <= 1; sy += 2) {
-					for (int sz = -1; sz <= 1; sz += 2) {
-						Vector3 cornerLocal = new(c.x + sx * e.x, c.y + sy * e.y, c.z + sz * e.z);
-						Vector3 cornerRoot = root.InverseTransformPoint(col.transform.TransformPoint(cornerLocal));
-						Vector3 rel = cornerRoot - baseOrigin;
-
-						float px = Vector3.Dot(rel, right);
-						float py = Vector3.Dot(rel, up);
-
-						if (px < minX) minX = px;
-						if (px > maxX) maxX = px;
-						if (py < minY) minY = py;
-						if (py > maxY) maxY = py;
-					}
-				}
-			}
-			matched++;
+			extents.Accumulate(root, allCandidates[i], baseOrigin, right, up, normal);
 		}
 
-		if (matched < 2) {
+		if (extents.Matched < 2) {
 			return basePose;
 		}
 
 		// Seat the canvas right on the collider mid-plane (+2 mm) so it lies flush on the recessed glass.
-		float avgZ = sumCenterZ / matched;
-		float width = Mathf.Clamp((maxX - minX) + ScreenMarginMeters * 2f, MinWidthMeters, MaxWidthMeters);
-		float height = Mathf.Clamp((maxY - minY) + ScreenMarginMeters * 2f, MinHeightMeters, MaxHeightMeters);
-		Vector3 centerOffset = right * ((minX + maxX) * 0.5f)
-			+ up * ((minY + maxY) * 0.5f)
+		float avgZ = extents.SumCenterZ / extents.Matched;
+		float width = Mathf.Clamp((extents.MaxX - extents.MinX) + ScreenMarginMeters * 2f, MinWidthMeters, MaxWidthMeters);
+		float height = Mathf.Clamp((extents.MaxY - extents.MinY) + ScreenMarginMeters * 2f, MinHeightMeters, MaxHeightMeters);
+		Vector3 centerOffset = right * ((extents.MinX + extents.MaxX) * 0.5f)
+			+ up * ((extents.MinY + extents.MaxY) * 0.5f)
 			+ normal * (avgZ + FrontClearanceMeters);
 
 		return new ScreenSurfacePose(baseOrigin + centerOffset, screenRot, width, height);
+	}
+
+	/// <summary>
+	/// Estimates screen tilt from the vertical and depth delta between top and bottom button rows,
+	/// falling back to <paramref name="baseUp"/> and <paramref name="baseNormal"/> when degenerate.
+	/// </summary>
+	private static void SolveTiltedBasis(
+		Transform root,
+		Vector3 baseOrigin,
+		Vector3 right,
+		Vector3 baseUp,
+		Vector3 baseNormal,
+		List<Collider> topRow,
+		List<Collider> botRow,
+		out Vector3 up,
+		out Vector3 normal
+	) {
+		up = baseUp;
+		normal = baseNormal;
+
+		if (!TryAverageCenter(root, baseOrigin, baseNormal, topRow, out Vector3 topCenter)
+			|| !TryAverageCenter(root, baseOrigin, baseNormal, botRow, out Vector3 botCenter)) {
+			return;
+		}
+
+		Vector3 tiltedUp = Vector3.ProjectOnPlane(topCenter - botCenter, right);
+		if (tiltedUp.sqrMagnitude <= 0.0016f) {
+			return;
+		}
+		tiltedUp.Normalize();
+		if (Vector3.Dot(tiltedUp, baseUp) < 0f) {
+			tiltedUp = -tiltedUp;
+		}
+		if (Vector3.Dot(tiltedUp, baseUp) < MinTiltUpAlignment) {
+			return;
+		}
+
+		Vector3 tiltedNormal = Vector3.Cross(tiltedUp, right);
+		if (tiltedNormal.sqrMagnitude <= 0.0001f) {
+			return;
+		}
+		tiltedNormal.Normalize();
+		if (Vector3.Dot(tiltedNormal, baseNormal) < 0f) {
+			tiltedNormal = -tiltedNormal;
+		}
+		up = tiltedUp;
+		normal = tiltedNormal;
 	}
 
 	/// <summary>
@@ -354,20 +435,29 @@ internal static class FabricatorScreenGeometry {
 	/// </summary>
 	private static Collider PickActivePanelCollider(SimpleFabricatorBase fabricator) {
 		MachineTier tier = fabricator.CurrentTier;
-		if (tier == MachineTier.TierTwo) {
-			if (fabricator.InfoPanel2 != null && fabricator.InfoPanel2.gameObject.activeInHierarchy && IsColliderOnTier(fabricator.InfoPanel2.transform, tier)) {
-				return fabricator.InfoPanel2;
-			}
-			Transform tier2Info = fabricator.transform.Find("Tier2/Structure/BoxColliderTriggerInfo");
-			if (tier2Info != null && tier2Info.gameObject.activeInHierarchy && tier2Info.TryGetComponent(out Collider tier2Col)) {
-				return tier2Col;
-			}
+		if (tier == MachineTier.TierTwo && TryFindTierTwoPanel(fabricator, tier, out Collider tierTwoPanel)) {
+			return tierTwoPanel;
 		}
-		if (fabricator.InfoPanel != null && fabricator.InfoPanel.gameObject.activeInHierarchy && IsColliderOnTier(fabricator.InfoPanel.transform, tier)) {
-			return fabricator.InfoPanel;
-		}
-		return null;
+		return IsActiveTierCollider(fabricator.InfoPanel, tier) ? fabricator.InfoPanel : null;
 	}
+
+	/// <summary>Finds an active Tier 2 info-panel collider on <paramref name="fabricator"/>.</summary>
+	private static bool TryFindTierTwoPanel(SimpleFabricatorBase fabricator, MachineTier tier, out Collider panel) {
+		if (IsActiveTierCollider(fabricator.InfoPanel2, tier)) {
+			panel = fabricator.InfoPanel2;
+			return true;
+		}
+		Transform tier2Info = fabricator.transform.Find("Tier2/Structure/BoxColliderTriggerInfo");
+		if (tier2Info != null && tier2Info.gameObject.activeInHierarchy && tier2Info.TryGetComponent(out panel)) {
+			return true;
+		}
+		panel = null;
+		return false;
+	}
+
+	/// <summary>Returns <c>true</c> when <paramref name="col"/> is active in the hierarchy and belongs to <paramref name="tier"/>.</summary>
+	private static bool IsActiveTierCollider(Collider col, MachineTier tier) =>
+		col != null && col.gameObject.activeInHierarchy && IsColliderOnTier(col.transform, tier);
 
 	/// <summary>
 	/// Resolves a monitor collider via <see cref="DeviceScreenHost"/> using printer dimension bounds.

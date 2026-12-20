@@ -22,10 +22,24 @@ internal static class VisorIconSprites {
 	private static Texture2D _hazardRight;
 
 	/// <summary>Fading diagonal hazard stripes tapering off to the left.</summary>
-	public static Texture2D HazardLeft => _hazardLeft != null ? _hazardLeft : (_hazardLeft = CreateHazardTexture(fadeLeft: true));
+	public static Texture2D HazardLeft {
+		get {
+			if (_hazardLeft == null) {
+				_hazardLeft = CreateHazardTexture(fadeLeft: true);
+			}
+			return _hazardLeft;
+		}
+	}
 
 	/// <summary>Fading diagonal hazard stripes tapering off to the right.</summary>
-	public static Texture2D HazardRight => _hazardRight != null ? _hazardRight : (_hazardRight = CreateHazardTexture(fadeLeft: false));
+	public static Texture2D HazardRight {
+		get {
+			if (_hazardRight == null) {
+				_hazardRight = CreateHazardTexture(fadeLeft: false);
+			}
+			return _hazardRight;
+		}
+	}
 
 	/// <summary>Fork-and-knife nutrition icon tuned for small-scale visor legibility.</summary>
 	public static Sprite Food => GetProcedural("Food", 36, 36, DrawFood);
@@ -50,6 +64,9 @@ internal static class VisorIconSprites {
 
 	/// <summary>Logic / CPU diagnostics icon for Droids (tight-cropped).</summary>
 	public static Sprite LogicChip => GetEmbedded("Icon_LogicChip.png");
+
+	/// <summary>MDI shipping-pallet icon for fabricator loaded-materials buttons.</summary>
+	public static Sprite ShippingPallet => GetEmbedded("Icon_ShippingPallet.png");
 
 	/// <summary>Atmospherics fan / filter icon (tight-cropped).</summary>
 	public static Sprite Filter => GetEmbedded("Icon_Atmospherics.png");
@@ -132,7 +149,7 @@ internal static class VisorIconSprites {
 			return existing;
 		}
 
-		byte[] bytes = EmbeddedBundleLoader.ReadEmbeddedResource(
+		byte[] bytes = EmbeddedAssetPack.ReadEmbeddedResource(
 			typeof(VisorIconSprites).Assembly,
 			ResourcePrefix + fileName
 		);

@@ -23,15 +23,11 @@ internal sealed class GraphDisplayAdapter : ConsoleBoardAdapter {
 	private const int WideChartWidth = 512;
 	private const int TallChartHeight = 224;
 
-	private static readonly Color32 BgColor = new(16, 18, 22, 255);
-	private static readonly Color32 GridColor = new(34, 38, 44, 255);
-	private static readonly Color32 ZeroAxisColor = new(96, 102, 114, 255);
-
 	private readonly GraphDisplay _graph;
+	private readonly GraphChartRenderer _renderer = new();
 
 	private TextMeshProUGUI _headerTitle;
 	private TextMeshProUGUI _currentValueLabel;
-	private RawImage _chartImage;
 	private TextMeshProUGUI _maxLabel;
 	private TextMeshProUGUI _minLabel;
 	private GameObject _tallStatsWell;
@@ -46,10 +42,6 @@ internal sealed class GraphDisplayAdapter : ConsoleBoardAdapter {
 	private TextMeshProUGUI _wideDeltaValue;
 	private TextMeshProUGUI _footerLabel;
 
-	private int _chartWidth = DefaultChartWidth;
-	private int _chartHeight = DefaultChartHeight;
-	private Texture2D _chartTexture;
-	private Color32[] _pixels;
 	private double[] _samples = new double[64];
 
 	/// <inheritdoc />
@@ -62,23 +54,81 @@ internal sealed class GraphDisplayAdapter : ConsoleBoardAdapter {
 
 	/// <inheritdoc />
 	public override void BuildLiveScreen(RectTransform content) {
-		Dispose();
+		_renderer.Dispose();
 
 		(_headerTitle, _currentValueLabel) = ScreenLayoutBuilder.CreateBadgedHeader(
 			content, string.Empty, "-", height: 26f, titleSize: 15f, badgeSize: 16f, badgeColor: ScreenTheme.TextPrimary);
 
 		GameObject well = ScreenLayoutBuilder.CreateWell(content, "ChartWell");
-
-		GameObject imgGo = UiPrimitives.CreateChild(well.transform, "ChartTexture", typeof(RectTransform), typeof(RawImage));
-		UiPrimitives.StretchFull(imgGo.GetComponent<RectTransform>(), new Vector2(6f, 6f), new Vector2(-6f, -6f));
-		_chartImage = imgGo.GetComponent<RawImage>();
-		_chartImage.raycastTarget = false;
-		EnsureChartTexture(DefaultChartWidth, DefaultChartHeight);
-
+		_renderer.AttachImage(well.transform, DefaultChartWidth, DefaultChartHeight);
 		_maxLabel = CreateAxisOverlayLabel(well.transform, "MaxLabel", top: true);
 		_minLabel = CreateAxisOverlayLabel(well.transform, "MinLabel", top: false);
 
-		// Extra summary well shown only on tall (1x2) consoles.
+		BuildTallStatsWell(content);
+		BuildWideStatsWell(content);
+
+		_footerLabel = ScreenLayoutBuilder.CreateFooterLabel(content, string.Empty, fontSize: 12f, height: 20f);
+		_footerLabel.gameObject.SetActive(false);
+	}
+
+	/// <inheritdoc />
+	protected override void OnViewportResized(Vector2 virtualSize, ScreenAspectLayout layout) {
+		int targetW = layout == ScreenAspectLayout.Wide ? WideChartWidth : DefaultChartWidth;
+		int targetH = layout == ScreenAspectLayout.Tall ? TallChartHeight : DefaultChartHeight;
+		_renderer.EnsureTexture(targetW, targetH);
+
+		if (_tallStatsWell != null) {
+			_tallStatsWell.SetActive(layout == ScreenAspectLayout.Tall);
+		}
+		if (_wideStatsWell != null) {
+			_wideStatsWell.SetActive(layout == ScreenAspectLayout.Wide);
+		}
+	}
+
+	/// <inheritdoc />
+	public override void RefreshLive() {
+		if (_graph == null || !_renderer.HasTexture) {
+			return;
+		}
+
+		GraphDisplay effective = _graph.MasterMotherboard as GraphDisplay ?? _graph;
+		_headerTitle.text = GetCustomConsoleTitle() ?? string.Empty;
+
+		int linked = effective.SetableDevices != null ? effective.SetableDevices.Count : 0;
+		_footerLabel.gameObject.SetActive(linked == 0);
+		if (linked == 0) {
+			_footerLabel.text = "Not set up";
+		}
+
+		CircularArray<double> values = effective._values;
+		int count = values != null ? values.Count : 0;
+		if (linked == 0 || count == 0) {
+			ApplyEmptyChart();
+			return;
+		}
+
+		var stats = ExtractSamples(values, count);
+		double latest = _samples[count - 1];
+		double delta = latest - _samples[0];
+		_currentValueLabel.text = FormatCompact(latest);
+		_maxLabel.text = FormatCompact(stats.AxisMax);
+		_minLabel.text = FormatCompact(stats.AxisMin);
+
+		Color accent = ResolveLineAccent();
+		_currentValueLabel.color = accent;
+		UpdateTallStats(hasData: true, latest, stats.SeriesMax, stats.SeriesMin, delta, accent);
+
+		_renderer.RenderSeries(_samples, count, stats.AxisMin, stats.AxisMax, accent);
+	}
+
+	/// <inheritdoc />
+	protected override void Dispose(bool disposing) {
+		if (disposing) {
+			_renderer.Dispose();
+		}
+	}
+
+	private void BuildTallStatsWell(RectTransform content) {
 		_tallStatsWell = ScreenLayoutBuilder.CreateWell(content, "GraphStatsWell", verticalLayout: true, padding: 14, spacing: 6f);
 		UiPrimitives.SetFixedHeight(_tallStatsWell.GetComponent<LayoutElement>(), 132f, flexibleWidth: 1f);
 		(_, _tallCurrentValue) = ScreenDisplayBuilder.CreateMetricRow(_tallStatsWell.transform, "Current", "-", height: 24f);
@@ -86,8 +136,9 @@ internal sealed class GraphDisplayAdapter : ConsoleBoardAdapter {
 		(_, _tallMinValue) = ScreenDisplayBuilder.CreateMetricRow(_tallStatsWell.transform, "Min", "-", height: 24f);
 		(_, _tallDeltaValue) = ScreenDisplayBuilder.CreateMetricRow(_tallStatsWell.transform, "Change", "-", height: 24f);
 		_tallStatsWell.SetActive(false);
+	}
 
-		// Compact horizontal stats strip shown below the wide chart on 2x1 consoles.
+	private void BuildWideStatsWell(RectTransform content) {
 		_wideStatsWell = ScreenLayoutBuilder.CreateStatStrip(content, "GraphWideStatsWell", height: 56f, spacing: 10f, paddingX: 16, paddingY: 6);
 		(_, _wideCurrentValue) = ScreenDisplayBuilder.CreateStatTile(
 			_wideStatsWell.transform, "CurrentTile", "Current", "-", TextAlignmentOptions.Left,
@@ -102,27 +153,160 @@ internal sealed class GraphDisplayAdapter : ConsoleBoardAdapter {
 			_wideStatsWell.transform, "DeltaTile", "Change", "-", TextAlignmentOptions.Right,
 			captionSize: 11f, valueMinSize: 12f, valueMaxSize: 18f, captionHeight: 14f, valueHeight: 22f);
 		_wideStatsWell.SetActive(false);
-
-		_footerLabel = ScreenLayoutBuilder.CreateFooterLabel(content, string.Empty, fontSize: 12f, height: 20f);
-		_footerLabel.gameObject.SetActive(false);
 	}
 
-	/// <inheritdoc />
-	protected override void OnViewportResized(Vector2 virtualSize, ScreenAspectLayout layout) {
-		int targetW = layout == ScreenAspectLayout.Wide ? WideChartWidth : DefaultChartWidth;
-		int targetH = layout == ScreenAspectLayout.Tall ? TallChartHeight : DefaultChartHeight;
-		EnsureChartTexture(targetW, targetH);
+	private void ApplyEmptyChart() {
+		_currentValueLabel.text = "-";
+		_maxLabel.text = string.Empty;
+		_minLabel.text = string.Empty;
+		UpdateTallStats(hasData: false, 0.0, 0.0, 0.0, 0.0, ScreenTheme.TextMuted);
+		_renderer.ClearAndApply();
+	}
 
-		if (_tallStatsWell != null) {
-			_tallStatsWell.SetActive(layout == ScreenAspectLayout.Tall);
+	private (double AxisMin, double AxisMax, double SeriesMin, double SeriesMax) ExtractSamples(CircularArray<double> values, int count) {
+		if (_samples.Length < count) {
+			_samples = new double[count];
 		}
-		if (_wideStatsWell != null) {
-			_wideStatsWell.SetActive(layout == ScreenAspectLayout.Wide);
+
+		double axisMin = 0.0;
+		double axisMax = 0.0;
+		double seriesMin = double.PositiveInfinity;
+		double seriesMax = double.NegativeInfinity;
+		for (int i = 0; i < count; i++) {
+			double v = SanitiseSample(values[i]);
+			_samples[i] = v;
+			axisMax = Math.Max(axisMax, v);
+			axisMin = Math.Min(axisMin, v);
+			seriesMax = Math.Max(seriesMax, v);
+			seriesMin = Math.Min(seriesMin, v);
 		}
+
+		if (Math.Abs(axisMax - axisMin) < 1e-6) {
+			axisMax = axisMin + 1.0;
+			axisMin -= 1.0;
+		}
+		return (axisMin, axisMax, seriesMin, seriesMax);
+	}
+
+	private static double SanitiseSample(double v) => double.IsNaN(v) || double.IsInfinity(v) ? 0.0 : v;
+
+	/// <summary>Creates a top-left or bottom-left axis scale label overlaid on the chart well.</summary>
+	private static TextMeshProUGUI CreateAxisOverlayLabel(Transform parent, string name, bool top) {
+		TextMeshProUGUI label = UiPrimitives.CreateLabel(parent, string.Empty, 12f, ScreenTheme.TextMuted, FontStyles.Bold);
+		label.gameObject.name = name;
+		RectTransform rt = label.rectTransform;
+		rt.anchorMin = new Vector2(0f, top ? 1f : 0f);
+		rt.anchorMax = new Vector2(0.5f, top ? 1f : 0f);
+		rt.pivot = new Vector2(0f, top ? 1f : 0f);
+		rt.anchoredPosition = new Vector2(12f, top ? -10f : 10f);
+		rt.sizeDelta = new Vector2(0f, 20f);
+		label.alignment = TextAlignmentOptions.MidlineLeft;
+		label.enableWordWrapping = false;
+		label.raycastTarget = false;
+		return label;
+	}
+
+	/// <summary>Updates the extra summary metric wells shown on tall (1x2) and wide (2x1) consoles.</summary>
+	private void UpdateTallStats(bool hasData, double current, double maxVal, double minVal, double delta, Color accent) {
+		bool showTall = _tallStatsWell != null && _tallStatsWell.activeSelf;
+		bool showWide = _wideStatsWell != null && _wideStatsWell.activeSelf;
+		if (!showTall && !showWide) {
+			return;
+		}
+
+		string curText = FormatMetricOrDash(hasData, current);
+		Color curColor = hasData ? accent : ScreenTheme.TextMuted;
+		string maxText = FormatMetricOrDash(hasData, maxVal);
+		string minText = FormatMetricOrDash(hasData, minVal);
+		string deltaText = FormatDelta(hasData, delta);
+
+		if (showTall) {
+			ApplyStatLabels(_tallCurrentValue, _tallMaxValue, _tallMinValue, _tallDeltaValue, curText, curColor, maxText, minText, deltaText);
+		}
+		if (showWide) {
+			ApplyStatLabels(_wideCurrentValue, _wideMaxValue, _wideMinValue, _wideDeltaValue, curText, curColor, maxText, minText, deltaText);
+		}
+	}
+
+	private static string FormatMetricOrDash(bool hasData, double value) =>
+		hasData ? FormatCompact(value) : "-";
+
+	private static void ApplyStatLabels(
+		TextMeshProUGUI current,
+		TextMeshProUGUI max,
+		TextMeshProUGUI min,
+		TextMeshProUGUI delta,
+		string curText,
+		Color curColor,
+		string maxText,
+		string minText,
+		string deltaText
+	) {
+		current.text = curText;
+		current.color = curColor;
+		max.text = maxText;
+		min.text = minText;
+		delta.text = deltaText;
+	}
+
+	private static string FormatDelta(bool hasData, double delta) {
+		if (!hasData) {
+			return "-";
+		}
+		return delta >= 0.0 ? $"+{FormatCompact(delta)}" : FormatCompact(delta);
+	}
+
+	/// <summary>Resolves the series line colour from the host console's paint swatch, lifting very dark paints for legibility.</summary>
+	private Color ResolveLineAccent() {
+		var customColor = _graph.ParentComputer?.AsThing()?.CustomColor;
+		if (customColor != null && customColor.Color.a > 0.05f) {
+			Color c = customColor.Color;
+			// Keep very dark console paint legible against the dark chart well.
+			float lum = PrefabTextureHelper.GetLuminance(c);
+			return lum < 0.25f ? Color.Lerp(c, Color.white, 0.5f) : c;
+		}
+		return ScreenTheme.VariantAccent;
+	}
+
+	/// <summary>Formats a numeric chart value using compact SI suffixes for header and axis labels.</summary>
+	private static string FormatCompact(double value) {
+		double abs = Math.Abs(value);
+		if (abs >= 1_000_000.0) return $"{value / 1_000_000.0:0.##}M";
+		if (abs >= 10_000.0) return $"{value / 1_000.0:0.#}k";
+		if (abs >= 100.0) return $"{value:0.#}";
+		return $"{value:0.##}";
+	}
+}
+
+/// <summary>
+/// Offscreen 2D <see cref="Texture2D"/> rasteriser for <see cref="GraphDisplayAdapter"/>.
+/// </summary>
+internal sealed class GraphChartRenderer : IDisposable {
+	private const int DefaultChartWidth = 256;
+
+	private static readonly Color32 BgColor = new(16, 18, 22, 255);
+	private static readonly Color32 GridColor = new(34, 38, 44, 255);
+	private static readonly Color32 ZeroAxisColor = new(96, 102, 114, 255);
+
+	private RawImage _chartImage;
+	private Texture2D _chartTexture;
+	private Color32[] _pixels;
+	private int _chartWidth;
+	private int _chartHeight;
+
+	public bool HasTexture => _chartTexture != null;
+
+	/// <summary>Creates the chart <see cref="RawImage"/> child and allocates the initial texture.</summary>
+	public void AttachImage(Transform parent, int width, int height) {
+		GameObject imgGo = UiPrimitives.CreateChild(parent, "ChartTexture", typeof(RectTransform), typeof(RawImage));
+		UiPrimitives.StretchFull(imgGo.GetComponent<RectTransform>(), new Vector2(6f, 6f), new Vector2(-6f, -6f));
+		_chartImage = imgGo.GetComponent<RawImage>();
+		_chartImage.raycastTarget = false;
+		EnsureTexture(width, height);
 	}
 
 	/// <summary>Allocates or resizes the 2D chart texture when the viewport aspect changes.</summary>
-	private void EnsureChartTexture(int width, int height) {
+	public void EnsureTexture(int width, int height) {
 		if (_chartTexture != null && _chartWidth == width && _chartHeight == height) {
 			return;
 		}
@@ -141,181 +325,14 @@ internal sealed class GraphDisplayAdapter : ConsoleBoardAdapter {
 		}
 	}
 
-	/// <summary>Creates a top-left or bottom-left axis scale label overlaid on the chart well.</summary>
-	private static TextMeshProUGUI CreateAxisOverlayLabel(Transform parent, string name, bool top) {
-		TextMeshProUGUI label = UiPrimitives.CreateLabel(parent, string.Empty, 12f, ScreenTheme.TextMuted, FontStyles.Bold);
-		label.gameObject.name = name;
-		RectTransform rt = label.rectTransform;
-		rt.anchorMin = new Vector2(0f, top ? 1f : 0f);
-		rt.anchorMax = new Vector2(0.5f, top ? 1f : 0f);
-		rt.pivot = new Vector2(0f, top ? 1f : 0f);
-		rt.anchoredPosition = new Vector2(12f, top ? -10f : 10f);
-		rt.sizeDelta = new Vector2(0f, 20f);
-		label.alignment = TextAlignmentOptions.MidlineLeft;
-		label.enableWordWrapping = false;
-		label.raycastTarget = false;
-		return label;
-	}
-
-	/// <inheritdoc />
-	public override void RefreshLive() {
-		if (_graph == null || _chartTexture == null) {
-			return;
-		}
-
-		GraphDisplay effective = _graph.MasterMotherboard as GraphDisplay ?? _graph;
-		_headerTitle.text = GetCustomConsoleTitle() ?? string.Empty;
-
-		int linked = effective.SetableDevices != null ? effective.SetableDevices.Count : 0;
-		_footerLabel.gameObject.SetActive(linked == 0);
-		if (linked == 0) {
-			_footerLabel.text = "Not set up";
-		}
-
-		CircularArray<double> values = effective._values;
-		int count = values != null ? values.Count : 0;
-		if (linked == 0 || count == 0) {
-			_currentValueLabel.text = "-";
-			_maxLabel.text = string.Empty;
-			_minLabel.text = string.Empty;
-			UpdateTallStats(hasData: false, 0.0, 0.0, 0.0, 0.0, ScreenTheme.TextMuted);
-			ClearChart(zeroY: _chartHeight / 2);
-			_chartTexture.SetPixels32(_pixels);
-			_chartTexture.Apply(updateMipmaps: false);
-			return;
-		}
-
-		if (_samples.Length < count) {
-			_samples = new double[count];
-		}
-
-		double axisMin = 0.0;
-		double axisMax = 0.0;
-		double seriesMin = double.PositiveInfinity;
-		double seriesMax = double.NegativeInfinity;
-		for (int i = 0; i < count; i++) {
-			double v = values[i];
-			if (double.IsNaN(v) || double.IsInfinity(v)) {
-				v = 0.0;
-			}
-			_samples[i] = v;
-			if (v > axisMax) axisMax = v;
-			if (v < axisMin) axisMin = v;
-			if (v > seriesMax) seriesMax = v;
-			if (v < seriesMin) seriesMin = v;
-		}
-
-		if (Math.Abs(axisMax - axisMin) < 1e-6) {
-			axisMax = axisMin + 1.0;
-			axisMin -= 1.0;
-		}
-
-		double latest = _samples[count - 1];
-		double delta = latest - _samples[0];
-		_currentValueLabel.text = FormatCompact(latest);
-		_maxLabel.text = FormatCompact(axisMax);
-		_minLabel.text = FormatCompact(axisMin);
-
-		Color accent = ResolveLineAccent();
-		_currentValueLabel.color = accent;
-		UpdateTallStats(hasData: true, latest, seriesMax, seriesMin, delta, accent);
-
-		RenderSeries(_samples, count, axisMin, axisMax, accent);
-		_chartTexture.SetPixels32(_pixels);
-		_chartTexture.Apply(updateMipmaps: false);
-	}
-
-	/// <summary>Updates the extra summary metric wells shown on tall (1x2) and wide (2x1) consoles.</summary>
-	private void UpdateTallStats(bool hasData, double current, double maxVal, double minVal, double delta, Color accent) {
-		bool showTall = _tallStatsWell != null && _tallStatsWell.activeSelf;
-		bool showWide = _wideStatsWell != null && _wideStatsWell.activeSelf;
-		if (!showTall && !showWide) {
-			return;
-		}
-
-		string curText = hasData ? FormatCompact(current) : "-";
-		Color curColor = hasData ? accent : ScreenTheme.TextMuted;
-		string maxText = hasData ? FormatCompact(maxVal) : "-";
-		string minText = hasData ? FormatCompact(minVal) : "-";
-		string deltaText = !hasData ? "-" : delta >= 0.0 ? $"+{FormatCompact(delta)}" : FormatCompact(delta);
-
-		if (showTall) {
-			_tallCurrentValue.text = curText;
-			_tallCurrentValue.color = curColor;
-			_tallMaxValue.text = maxText;
-			_tallMinValue.text = minText;
-			_tallDeltaValue.text = deltaText;
-		}
-		if (showWide) {
-			_wideCurrentValue.text = curText;
-			_wideCurrentValue.color = curColor;
-			_wideMaxValue.text = maxText;
-			_wideMinValue.text = minText;
-			_wideDeltaValue.text = deltaText;
-		}
-	}
-
-	/// <inheritdoc />
-	public override void Dispose() {
-		if (_chartImage != null) {
-			_chartImage.texture = null;
-		}
-		if (_chartTexture != null) {
-			UnityEngine.Object.Destroy(_chartTexture);
-			_chartTexture = null;
-		}
-	}
-
-	/// <summary>Resolves the series line colour from the host console's paint swatch, lifting very dark paints for legibility.</summary>
-	private Color ResolveLineAccent() {
-		var customColor = _graph.ParentComputer?.AsThing()?.CustomColor;
-		if (customColor != null && customColor.Color.a > 0.05f) {
-			Color c = customColor.Color;
-			// Keep very dark console paint legible against the dark chart well.
-			float lum = PrefabTextureHelper.GetLuminance(c);
-			return lum < 0.25f ? Color.Lerp(c, Color.white, 0.5f) : c;
-		}
-		return ScreenTheme.VariantAccent;
-	}
-
-	/// <summary>Fills the chart pixel buffer with the background and subtle gridlines.</summary>
-	private void ClearChart(int zeroY, bool drawZeroAxis = true) {
-		PixelDrawing.Fill(_pixels, BgColor);
-
-		// Subtle horizontal and vertical gridlines (denser horizontally on wide 2x1 charts).
-		int verticalDivisions = _chartWidth > DefaultChartWidth ? 12 : 6;
-		for (int gx = 1; gx < verticalDivisions; gx++) {
-			int x = gx * _chartWidth / verticalDivisions;
-			for (int y = 0; y < _chartHeight; y++) {
-				_pixels[y * _chartWidth + x] = GridColor;
-			}
-		}
-		for (int gy = 1; gy < 4; gy++) {
-			int y = gy * _chartHeight / 4;
-			int row = y * _chartWidth;
-			for (int x = 0; x < _chartWidth; x++) {
-				_pixels[row + x] = GridColor;
-			}
-		}
-
-		if (drawZeroAxis) {
-			DrawZeroAxis(zeroY);
-		}
-	}
-
-	/// <summary>Draws a horizontal zero-reference line across the chart buffer.</summary>
-	private void DrawZeroAxis(int zeroY) {
-		if (zeroY < 0 || zeroY >= _chartHeight) {
-			return;
-		}
-		int row = zeroY * _chartWidth;
-		for (int x = 0; x < _chartWidth; x++) {
-			_pixels[row + x] = ZeroAxisColor;
-		}
+	/// <summary>Clears the chart to gridlines + centre zero-axis and uploads to the GPU.</summary>
+	public void ClearAndApply() {
+		ClearChart(zeroY: _chartHeight / 2);
+		ApplyPixels();
 	}
 
 	/// <summary>Rasterises the sample history with translucent area fill, zero axis, and anti-aliased stroke.</summary>
-	private void RenderSeries(double[] samples, int count, double minVal, double maxVal, Color accent) {
+	public void RenderSeries(double[] samples, int count, double minVal, double maxVal, Color accent) {
 		const int padY = 10;
 		const float strokeRadius = 1.15f;
 		int plotHeight = _chartHeight - padY * 2;
@@ -327,12 +344,12 @@ internal sealed class GraphDisplayAdapter : ConsoleBoardAdapter {
 		int clampedZeroY = Mathf.Clamp(zeroY, padY, _chartHeight - padY - 1);
 		int firstY = SampleToY(samples[0], minVal, span, padY, plotHeight);
 
-		// Render a flat indicator across the chart when only a single sample has arrived so far.
 		if (count == 1) {
 			FillColumnSpan(0, _chartWidth - 1, firstY, firstY, clampedZeroY, accent, includeStart: true);
 			DrawZeroAxis(zeroY);
 			PixelDrawing.DrawThickLine(
 				_pixels, _chartWidth, _chartHeight, new Vector2(0f, firstY), new Vector2(_chartWidth - 1, firstY), strokeRadius, accent);
+			ApplyPixels();
 			return;
 		}
 
@@ -360,9 +377,58 @@ internal sealed class GraphDisplayAdapter : ConsoleBoardAdapter {
 			prevX = x;
 			prevY = y;
 		}
+		ApplyPixels();
 	}
 
-	/// <summary>Blends vertical area-fill columns between a segment and the clamped zero axis.</summary>
+	/// <inheritdoc />
+	public void Dispose() {
+		if (_chartImage != null) {
+			_chartImage.texture = null;
+		}
+		if (_chartTexture != null) {
+			UnityEngine.Object.Destroy(_chartTexture);
+			_chartTexture = null;
+		}
+	}
+
+	private void ApplyPixels() {
+		_chartTexture.SetPixels32(_pixels);
+		_chartTexture.Apply(updateMipmaps: false);
+	}
+
+	private void ClearChart(int zeroY, bool drawZeroAxis = true) {
+		PixelDrawing.Fill(_pixels, BgColor);
+
+		int verticalDivisions = _chartWidth > DefaultChartWidth ? 12 : 6;
+		for (int gx = 1; gx < verticalDivisions; gx++) {
+			int x = gx * _chartWidth / verticalDivisions;
+			for (int y = 0; y < _chartHeight; y++) {
+				_pixels[y * _chartWidth + x] = GridColor;
+			}
+		}
+		for (int gy = 1; gy < 4; gy++) {
+			int y = gy * _chartHeight / 4;
+			int row = y * _chartWidth;
+			for (int x = 0; x < _chartWidth; x++) {
+				_pixels[row + x] = GridColor;
+			}
+		}
+
+		if (drawZeroAxis) {
+			DrawZeroAxis(zeroY);
+		}
+	}
+
+	private void DrawZeroAxis(int zeroY) {
+		if (zeroY < 0 || zeroY >= _chartHeight) {
+			return;
+		}
+		int row = zeroY * _chartWidth;
+		for (int x = 0; x < _chartWidth; x++) {
+			_pixels[row + x] = ZeroAxisColor;
+		}
+	}
+
 	private void FillColumnSpan(int x0, int x1, int y0, int y1, int clampedZeroY, Color accent, bool includeStart) {
 		int spanX = x1 - x0;
 		if (spanX <= 0 && !includeStart) {
@@ -385,18 +451,8 @@ internal sealed class GraphDisplayAdapter : ConsoleBoardAdapter {
 		}
 	}
 
-	/// <summary>Maps a data sample value into a clamped chart pixel Y coordinate.</summary>
 	private int SampleToY(double value, double minVal, double span, int padY, int plotHeight) {
 		double norm = (value - minVal) / span;
 		return Mathf.Clamp(padY + (int)Math.Round(norm * plotHeight), padY, _chartHeight - padY - 1);
-	}
-
-	/// <summary>Formats a numeric chart value using compact SI suffixes for header and axis labels.</summary>
-	private static string FormatCompact(double value) {
-		double abs = Math.Abs(value);
-		if (abs >= 1_000_000.0) return $"{value / 1_000_000.0:0.##}M";
-		if (abs >= 10_000.0) return $"{value / 1_000.0:0.#}k";
-		if (abs >= 100.0) return $"{value:0.#}";
-		return $"{value:0.##}";
 	}
 }

@@ -26,7 +26,7 @@ public enum AirlockCrewPreset : byte {
 }
 
 /// <summary>
-/// Pure, Unity-free formatting, parsing, and threshold classification helpers for
+/// Pure C# formatting, parsing, and threshold classification helpers for
 /// control circuitboards (Solar, Air Control, and Airlock displays).
 /// </summary>
 internal static class ControlBoardFormatting {
@@ -177,43 +177,78 @@ internal static class ControlBoardFormatting {
 		}
 
 		bool hasGas = pressureKpa >= 5.0;
-		switch (preset) {
-			case AirlockCrewPreset.Human:
-				if (hasGas && (toxicOtherRatio >= 0.01 || volatilesRatio >= 0.01 || acidRatio >= 0.005 || carbonDioxideRatio >= 0.10)) {
-					return "TOXIC AIR";
-				}
-				if (pressureKpa * oxygenRatio < MinimumOxygenKpa) {
-					return "LOW OXYGEN";
-				}
-				if (hasGas && (tempKelvin < 273.15 || tempKelvin > 323.15)) {
-					return "EXTREME TEMP";
-				}
-				return null;
+		return preset switch {
+			AirlockCrewPreset.Human => EvaluateHumanHazard(hasGas, pressureKpa, tempKelvin, oxygenRatio, volatilesRatio, carbonDioxideRatio, toxicOtherRatio, acidRatio),
+			AirlockCrewPreset.Zillian => EvaluateZillianHazard(hasGas, pressureKpa, tempKelvin, oxygenRatio, volatilesRatio, toxicOtherRatio, acidRatio),
+			AirlockCrewPreset.Droid => EvaluateDroidHazard(hasGas, tempKelvin, acidRatio),
+			_ => null
+		};
+	}
 
-			case AirlockCrewPreset.Zillian:
-				// Zillians breathe Volatiles (H2/CH4); Oxygen and Pollutants are toxic to them.
-				if (hasGas && (oxygenRatio >= 0.01 || toxicOtherRatio >= 0.01 || acidRatio >= 0.005)) {
-					return "TOXIC AIR";
-				}
-				if (pressureKpa * volatilesRatio < MinimumOxygenKpa) {
-					return "LOW VOLATILES";
-				}
-				if (hasGas && (tempKelvin < 253.15 || tempKelvin > 323.15)) {
-					return "EXTREME TEMP";
-				}
-				return null;
-
-			case AirlockCrewPreset.Droid:
-				if (hasGas && acidRatio >= 0.005) {
-					return "CORROSIVE GAS";
-				}
-				if (hasGas && tempKelvin > 423.15) {
-					return "EXTREME TEMP";
-				}
-				return null;
-
-			default:
-				return null;
+	private static string EvaluateHumanHazard(
+		bool hasGas,
+		double pressureKpa,
+		double tempKelvin,
+		double oxygenRatio,
+		double volatilesRatio,
+		double carbonDioxideRatio,
+		double toxicOtherRatio,
+		double acidRatio
+	) {
+		if (hasGas && IsToxicForHuman(volatilesRatio, carbonDioxideRatio, toxicOtherRatio, acidRatio)) {
+			return "TOXIC AIR";
 		}
+		if (pressureKpa * oxygenRatio < MinimumOxygenKpa) {
+			return "LOW OXYGEN";
+		}
+		if (hasGas && (tempKelvin < 273.15 || tempKelvin > 323.15)) {
+			return "EXTREME TEMP";
+		}
+		return null;
+	}
+
+	private static bool IsToxicForHuman(
+		double volatilesRatio,
+		double carbonDioxideRatio,
+		double toxicOtherRatio,
+		double acidRatio
+	) => toxicOtherRatio >= 0.01
+		|| volatilesRatio >= 0.01
+		|| acidRatio >= 0.005
+		|| carbonDioxideRatio >= 0.10;
+
+	private static string EvaluateZillianHazard(
+		bool hasGas,
+		double pressureKpa,
+		double tempKelvin,
+		double oxygenRatio,
+		double volatilesRatio,
+		double toxicOtherRatio,
+		double acidRatio
+	) {
+		// Zillians breathe Volatiles (H2/CH4); Oxygen and Pollutants are toxic to them.
+		if (hasGas && (oxygenRatio >= 0.01 || toxicOtherRatio >= 0.01 || acidRatio >= 0.005)) {
+			return "TOXIC AIR";
+		}
+		if (pressureKpa * volatilesRatio < MinimumOxygenKpa) {
+			return "LOW VOLATILES";
+		}
+		if (hasGas && (tempKelvin < 253.15 || tempKelvin > 323.15)) {
+			return "EXTREME TEMP";
+		}
+		return null;
+	}
+
+	private static string EvaluateDroidHazard(bool hasGas, double tempKelvin, double acidRatio) {
+		if (!hasGas) {
+			return null;
+		}
+		if (acidRatio >= 0.005) {
+			return "CORROSIVE GAS";
+		}
+		if (tempKelvin > 423.15) {
+			return "EXTREME TEMP";
+		}
+		return null;
 	}
 }

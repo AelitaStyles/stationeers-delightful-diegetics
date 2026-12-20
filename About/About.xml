@@ -6,7 +6,7 @@
 	<ModID>stationeers-delightful-diegetics</ModID>
 	<Name>Delightful Diegetics</Name>
 	<Author>Snowy</Author>
-	<Version>1.0.2</Version>
+	<Version>1.1.0</Version>
 	<Description>[h1]Delightful Diegetics[/h1]
 
 		Replaces 2D HUD panels and popups with in-world displays and sensory health cues.
@@ -43,6 +43,13 @@
 		[b]AI Disclosure:[/b] Designed and tested by me with human-made assets; AI is only used for C# coding assistance and every line is reviewed. If it breaks, yell at me and I'll fix it.
 	</Description>
 	<ChangeLog>
+		[h3]Version 1.1.0:[/h3]
+		[list]
+		[*]Added Cartridge (Link) for tablets to mirror nearby Fabricators, Consoles, and Pipe/Cable Analysers onto your handheld screen, with short-range pinning up to 5 m
+		[*]Added cycleable %, kPa, mol, and L display modes on the Pipe Analyser screen
+		[*]Minor backend changes
+		[/list]
+
 		[h3]Version 1.0.2:[/h3]
 		[list]
 		[*]Fixed IC10 editor status bar budget text overlapping the error jump button

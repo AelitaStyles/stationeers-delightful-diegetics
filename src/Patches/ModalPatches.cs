@@ -57,17 +57,6 @@ internal static class ModalPatches {
 	private static Action ToAction(UnityAction action) => action != null ? action.Invoke : null;
 
 	/// <summary>
-	/// Returns <c>true</c> if <paramref name="label"/> matches a localised Cancel, No, or Close button.
-	/// </summary>
-	private static bool IsCancelLabel(string label) {
-		if (string.IsNullOrWhiteSpace(label)) return false;
-		return string.Equals(label, Localization.GetInterface("ButtonCancel"), StringComparison.OrdinalIgnoreCase)
-			|| string.Equals(label, Localization.GetInterface("ButtonNo"), StringComparison.OrdinalIgnoreCase)
-			|| string.Equals(label, Localization.GetInterface("ButtonClose"), StringComparison.OrdinalIgnoreCase)
-			|| string.Equals(label, "Cancel", StringComparison.OrdinalIgnoreCase);
-	}
-
-	/// <summary>
 	/// Returns <c>true</c> if the dialogue represents a destructive delete confirmation.
 	/// </summary>
 	private static bool IsDeleteDialog(string title, string btn1, string btn2, string btn3) {
@@ -149,56 +138,79 @@ internal static class ModalPatches {
 		Action<string, string> directSubmitCallback = null,
 		UnityAction<string> onValueChanged = null
 	) {
-		InputWindow.InputState = InputPanelState.Waiting;
-		InputWindow.PreviousString = defaultText;
-		InputWindow.Register(contentType);
-		InputWindow.OutputRequired = !multiLine;
-		InputWindow.Output2Required = multiLine;
-		InputWindow.InputPanelOutput = defaultText ?? string.Empty;
-		InputWindow.InputPanelOutput2 = defaultText ?? string.Empty;
-
+		InitialiseVanillaInputWindowState(defaultText, multiLine, contentType);
 		startVanillaWaiter?.Invoke();
 
 		TextPromptModal.Show(
 			title: string.IsNullOrWhiteSpace(title) ? "Enter Value" : title,
 			initialValue: defaultText,
-			onConfirm: submitted => {
-				string safe = submitted ?? string.Empty;
-				InputWindow.InputPanelOutput = safe;
-				InputWindow.InputPanelOutput2 = safe;
-				InputWindow.Register(contentType, safe);
-				InputWindow.InputState = InputPanelState.Submitted;
-
-				Action<string, string> onSubmit = InputOnSubmitField?.GetValue(null) as Action<string, string>;
-				InputOnSubmitField?.SetValue(null, null);
-				InputOnCancelField?.SetValue(null, null);
-
-				onSubmit?.Invoke(safe, safe);
-				directSubmitCallback?.Invoke(safe, safe);
-			},
+			onConfirm: submitted => HandleInputConfirm(submitted, contentType, directSubmitCallback),
 			placeholder: multiLine ? "Enter text..." : "Enter value...",
 			multiLine: multiLine,
 			markdown: false,
 			characterLimit: characterLimit,
 			owner: null,
 			contentType: contentType,
-			onCancel: () => {
-				InputWindow.InputPanelOutput = string.Empty;
-				InputWindow.InputPanelOutput2 = string.Empty;
-				InputWindow.InputState = InputPanelState.Cancelled;
-
-				Action onCancel = InputOnCancelField?.GetValue(null) as Action;
-				InputOnSubmitField?.SetValue(null, null);
-				InputOnCancelField?.SetValue(null, null);
-
-				onCancel?.Invoke();
-				if (InputWindow.InputState == InputPanelState.Cancelled) {
-					InputWindow.InputState = InputPanelState.None;
-				}
-			},
+			onCancel: HandleInputCancel,
 			onValueChanged: onValueChanged != null ? onValueChanged.Invoke : null,
 			selectAll: !multiLine
 		);
+	}
+
+	/// <summary>Populates static <see cref="InputWindow"/> fields before opening the UIKit text prompt.</summary>
+	private static void InitialiseVanillaInputWindowState(
+		string defaultText,
+		bool multiLine,
+		TMP_InputField.ContentType contentType
+	) {
+		string safeDefault = defaultText ?? string.Empty;
+		InputWindow.InputState = InputPanelState.Waiting;
+		InputWindow.PreviousString = defaultText;
+		InputWindow.Register(contentType);
+		InputWindow.OutputRequired = !multiLine;
+		InputWindow.Output2Required = multiLine;
+		InputWindow.InputPanelOutput = safeDefault;
+		InputWindow.InputPanelOutput2 = safeDefault;
+	}
+
+	/// <summary>Commits submitted text back to <see cref="InputWindow"/> and fires registered submit callbacks.</summary>
+	private static void HandleInputConfirm(
+		string submitted,
+		TMP_InputField.ContentType contentType,
+		Action<string, string> directSubmitCallback
+	) {
+		string safe = submitted ?? string.Empty;
+		InputWindow.InputPanelOutput = safe;
+		InputWindow.InputPanelOutput2 = safe;
+		InputWindow.Register(contentType, safe);
+		InputWindow.InputState = InputPanelState.Submitted;
+
+		Action<string, string> onSubmit = InputOnSubmitField?.GetValue(null) as Action<string, string>;
+		ClearVanillaInputCallbacks();
+
+		onSubmit?.Invoke(safe, safe);
+		directSubmitCallback?.Invoke(safe, safe);
+	}
+
+	/// <summary>Clears <see cref="InputWindow"/> outputs and fires any registered cancel callback.</summary>
+	private static void HandleInputCancel() {
+		InputWindow.InputPanelOutput = string.Empty;
+		InputWindow.InputPanelOutput2 = string.Empty;
+		InputWindow.InputState = InputPanelState.Cancelled;
+
+		Action onCancel = InputOnCancelField?.GetValue(null) as Action;
+		ClearVanillaInputCallbacks();
+
+		onCancel?.Invoke();
+		if (InputWindow.InputState == InputPanelState.Cancelled) {
+			InputWindow.InputState = InputPanelState.None;
+		}
+	}
+
+	/// <summary>Clears the static submit and cancel event delegates on <see cref="InputWindow"/>.</summary>
+	private static void ClearVanillaInputCallbacks() {
+		InputOnSubmitField?.SetValue(null, null);
+		InputOnCancelField?.SetValue(null, null);
 	}
 
 	/// <summary>
@@ -223,22 +235,11 @@ internal static class ModalPatches {
 		) {
 			if (!ShouldIntercept()) return true;
 
-			ButtonStyle button3Style = ButtonStyle.Default;
-			bool hasBtn1 = !string.IsNullOrEmpty(button1Text);
-			bool hasBtn2 = !string.IsNullOrEmpty(button2Text);
-			bool hasBtn3 = !string.IsNullOrEmpty(button3Text);
-
-			if (hasBtn1 && hasBtn2 && !hasBtn3 && IsCancelLabel(button2Text) && !IsCancelLabel(button1Text)) {
-				// Keep Cancel/No/Close on the left and the confirming action on the right.
-				(button1Text, button2Text) = (button2Text, button1Text);
-				(button1OnClick, button2OnClick) = (button2OnClick, button1OnClick);
-			} else if (hasBtn2 && hasBtn3
-				&& string.Equals(button2Text, Localization.GetInterface("ButtonSave"), StringComparison.OrdinalIgnoreCase)) {
-				// Place "Save And Exit" in the rightmost primary slot instead of the middle.
-				(button2Text, button3Text) = (button3Text, button2Text);
-				(button2OnClick, button3OnClick) = (button3OnClick, button2OnClick);
-				button3Style = ButtonStyle.Primary;
-			}
+			ButtonStyle button3Style = NormalizeButtonOrder(
+				ref button1Text, ref button1OnClick,
+				ref button2Text, ref button2OnClick,
+				ref button3Text, ref button3OnClick
+			);
 
 			bool isDelete = IsDeleteDialog(title, button1Text, button2Text, button3Text);
 
@@ -257,6 +258,44 @@ internal static class ModalPatches {
 				Tag = ConfirmationTag
 			});
 			return false;
+		}
+
+		/// <summary>Orders Cancel on the left and Save/Confirm on the right for consistent modal button layout.</summary>
+		private static ButtonStyle NormalizeButtonOrder(
+			ref string button1Text,
+			ref UnityAction button1OnClick,
+			ref string button2Text,
+			ref UnityAction button2OnClick,
+			ref string button3Text,
+			ref UnityAction button3OnClick
+		) {
+			bool hasBtn1 = !string.IsNullOrEmpty(button1Text);
+			bool hasBtn2 = !string.IsNullOrEmpty(button2Text);
+			bool hasBtn3 = !string.IsNullOrEmpty(button3Text);
+
+			if (hasBtn1 && hasBtn2 && !hasBtn3 && IsCancelLabel(button2Text) && !IsCancelLabel(button1Text)) {
+				// Keep Cancel/No/Close on the left and the confirming action on the right.
+				(button1Text, button2Text) = (button2Text, button1Text);
+				(button1OnClick, button2OnClick) = (button2OnClick, button1OnClick);
+				return ButtonStyle.Default;
+			}
+			if (hasBtn2 && hasBtn3
+				&& string.Equals(button2Text, Localization.GetInterface("ButtonSave"), StringComparison.OrdinalIgnoreCase)) {
+				// Place "Save And Exit" in the rightmost primary slot instead of the middle.
+				(button2Text, button3Text) = (button3Text, button2Text);
+				(button2OnClick, button3OnClick) = (button3OnClick, button2OnClick);
+				return ButtonStyle.Primary;
+			}
+			return ButtonStyle.Default;
+		}
+
+		/// <summary>Returns <c>true</c> if <paramref name="label"/> matches a localised Cancel, No, or Close button.</summary>
+		private static bool IsCancelLabel(string label) {
+			if (string.IsNullOrWhiteSpace(label)) return false;
+			return string.Equals(label, Localization.GetInterface("ButtonCancel"), StringComparison.OrdinalIgnoreCase)
+				|| string.Equals(label, Localization.GetInterface("ButtonNo"), StringComparison.OrdinalIgnoreCase)
+				|| string.Equals(label, Localization.GetInterface("ButtonClose"), StringComparison.OrdinalIgnoreCase)
+				|| string.Equals(label, "Cancel", StringComparison.OrdinalIgnoreCase);
 		}
 	}
 

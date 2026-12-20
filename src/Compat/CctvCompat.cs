@@ -101,7 +101,6 @@ internal static class CctvCompat {
 
 		private RawImage _feedImage;
 		private TextMeshProUGUI _noFeedLabel;
-		private GameObject _headerScrim;
 		private TextMeshProUGUI _headerTitle;
 		private TextMeshProUGUI _statusBadge;
 
@@ -131,20 +130,20 @@ internal static class CctvCompat {
 				surface, "NO FEED", 22f, ScreenTheme.TextMuted, paddingX: 12f, paddingY: 8f, style: FontStyles.Bold);
 
 			// Translucent top overlay strip so camera name and status stay legible over any scene brightness.
-			_headerScrim = UiPrimitives.CreateChild(surface, "HeaderScrim", typeof(RectTransform), typeof(Image));
-			RectTransform scrimRt = _headerScrim.GetComponent<RectTransform>();
+			GameObject headerScrim = UiPrimitives.CreateChild(surface, "HeaderScrim", typeof(RectTransform), typeof(Image));
+			RectTransform scrimRt = headerScrim.GetComponent<RectTransform>();
 			scrimRt.anchorMin = new Vector2(0f, 1f);
 			scrimRt.anchorMax = new Vector2(1f, 1f);
 			scrimRt.pivot = new Vector2(0.5f, 1f);
 			scrimRt.anchoredPosition = Vector2.zero;
 			scrimRt.sizeDelta = new Vector2(0f, 38f);
 
-			Image scrimImg = _headerScrim.GetComponent<Image>();
+			Image scrimImg = headerScrim.GetComponent<Image>();
 			scrimImg.color = HeaderScrimColor;
 			scrimImg.raycastTarget = false;
 
 			(_headerTitle, _statusBadge) = ScreenLayoutBuilder.CreateBadgedHeader(
-				_headerScrim.transform,
+				headerScrim.transform,
 				defaultTitle: string.Empty,
 				defaultBadge: _modeTag,
 				height: 32f,
@@ -167,29 +166,37 @@ internal static class CctvCompat {
 			}
 
 			RawImage vanillaFeed = _viewingScreenField?.GetValue(_circuitboard) as RawImage;
-			Thing currentCamera = _currentCameraField?.GetValue(_circuitboard) as Thing;
-			object transmitter = _transmitterField?.GetValue(_circuitboard);
-			bool hasTransmitter = transmitter is UnityEngine.Object unityObj
-				? unityObj != null
-				: transmitter != null;
-
 			bool hasFeed = vanillaFeed != null && vanillaFeed.enabled && vanillaFeed.texture != null;
 			_feedImage.texture = hasFeed ? vanillaFeed.texture : null;
 			_feedImage.enabled = hasFeed;
 			_noFeedLabel.gameObject.SetActive(!hasFeed);
 
-			string cameraName = currentCamera != null ? currentCamera.DisplayName : null;
-			_headerTitle.text = !string.IsNullOrEmpty(cameraName)
-				? cameraName.ToUpperInvariant()
-				: (GetCustomConsoleTitle() ?? string.Empty);
+			_headerTitle.text = ResolveHeaderTitle();
+			UpdateStatusBadge(hasFeed, HasActiveTransmitter());
+		}
 
-			if (hasFeed) {
-				_statusBadge.text = hasTransmitter ? $"{_modeTag} / RF" : $"{_modeTag} / LIVE";
-				_statusBadge.color = ScreenTheme.VariantSuccess;
-			} else {
+		/// <summary>Returns whether the reflected CCTV transmitter reference is alive.</summary>
+		private bool HasActiveTransmitter() => ThingLifetime.IsAlive(_transmitterField?.GetValue(_circuitboard));
+
+		/// <summary>Resolves the camera display title, falling back to the custom console title.</summary>
+		private string ResolveHeaderTitle() {
+			Thing currentCamera = _currentCameraField?.GetValue(_circuitboard) as Thing;
+			string cameraName = currentCamera != null ? currentCamera.DisplayName : null;
+			if (!string.IsNullOrEmpty(cameraName)) {
+				return cameraName.ToUpperInvariant();
+			}
+			return GetCustomConsoleTitle() ?? string.Empty;
+		}
+
+		/// <summary>Updates the mode/feed status badge text and colour.</summary>
+		private void UpdateStatusBadge(bool hasFeed, bool hasTransmitter) {
+			if (!hasFeed) {
 				_statusBadge.text = _modeTag;
 				_statusBadge.color = ScreenTheme.TextMuted;
+				return;
 			}
+			_statusBadge.text = hasTransmitter ? $"{_modeTag} / RF" : $"{_modeTag} / LIVE";
+			_statusBadge.color = ScreenTheme.VariantSuccess;
 		}
 
 		/// <summary>Returns the camera resolution/shader badge label for <paramref name="board"/>.</summary>

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 using Assets.Scripts.Networking;
-using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Motherboards;
 using DelightfulDiegetics.Boards;
 using LaunchPadBooster.Networking;
@@ -15,10 +14,10 @@ namespace DelightfulDiegetics.Networking.Messages;
 /// </summary>
 public sealed class AirlockPresetMessage : INetworkMessage {
 	/// <summary>Reference ID of the configured Airlock circuitboard.</summary>
-	public long BoardId;
+	public long BoardId { get; set; }
 
 	/// <summary>Encoded <see cref="AirlockCrewPreset"/> value.</summary>
-	public byte Preset;
+	public byte Preset { get; set; }
 
 	/// <inheritdoc />
 	public void Serialize(RocketBinaryWriter writer) {
@@ -33,22 +32,19 @@ public sealed class AirlockPresetMessage : INetworkMessage {
 	}
 
 	/// <inheritdoc />
-	public void Process(long hostId) {
+	public void Process(long clientId) {
 		if (BoardId <= 0 || Preset > (byte)AirlockCrewPreset.Droid) {
 			return;
 		}
-		if (NetworkManager.IsServer) {
-			Thing target = Thing.Find(BoardId);
-			if (target is not AirlockControlBase board || !board.IsAlive()) {
-				return;
-			}
+		if (NetworkManager.IsServer && !ThingLifetime.TryFindAlive<AirlockControlBase>(BoardId, out _)) {
+			return;
 		}
 
 		AirlockCrewPreset parsed = (AirlockCrewPreset)Preset;
 		AirlockCrewPresets.SetLocal(BoardId, parsed);
 
 		if (NetworkManager.IsServer) {
-			this.SendAll(hostId);
+			this.SendAll(clientId);
 		}
 	}
 }

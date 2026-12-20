@@ -18,9 +18,6 @@ namespace DelightfulDiegetics.Boards;
 internal sealed class StationpediaBoardAdapter : ConsoleBoardAdapter {
 	private const float IdleReturnSeconds = 60f;
 
-	private static Sprite _officialLogoSprite;
-	private static bool _officialLogoSearched;
-
 	private ScreenKioskIdleView _idleView;
 	private GameObject _activeView;
 	private TabletStationpediaUi _browser;
@@ -42,29 +39,27 @@ internal sealed class StationpediaBoardAdapter : ConsoleBoardAdapter {
 	public override float RefreshInterval => 0.05f;
 
 	/// <summary>Releases cached logo references on prefab teardown.</summary>
-	public static void ResetAssets() {
-		// Never destroy _officialLogoSprite; it is owned by Stationeers' Base scene.
-		_officialLogoSprite = null;
-		_officialLogoSearched = false;
-	}
+	public static void ResetAssets() => StationpediaBoardAssets.Reset();
 
 	/// <inheritdoc />
 	public override void BuildLiveScreen(RectTransform content) {
-		GameObject stageGo = UiPrimitives.CreateChild(content, "StationpediaStage", typeof(RectTransform), typeof(LayoutElement));
-		LayoutElement stageLe = stageGo.GetComponent<LayoutElement>();
-		stageLe.flexibleWidth = 1f;
-		stageLe.flexibleHeight = 1f;
-		RectTransform stage = stageGo.GetComponent<RectTransform>();
+		RectTransform stage = StationpediaBoardAssets.CreateStage(content);
 
 		_idleView = ScreenKioskIdleView.Create(
 			stage,
 			title: "STATIONPEDIA",
 			onTap: OpenBrowser,
 			accentColor: ScreenTheme.VariantAccent,
-			badgeSprite: FindOfficialLogoSprite()
+			badgeSprite: StationpediaBoardAssets.FindOfficialLogoSprite()
 		);
 
-		BuildActiveView(stage, content.GetComponentInParent<ScreenViewportScaler>());
+		(_activeView, _browser, _timeoutFill) = StationpediaBoardAssets.BuildActiveView(
+			stage,
+			content.GetComponentInParent<ScreenViewportScaler>(),
+			focusValidator: IsConsoleActiveAndPowered,
+			onInteraction: MarkInteracted,
+			onReturnIdle: ReturnToIdle
+		);
 		ApplyViewState();
 	}
 
@@ -114,26 +109,10 @@ internal sealed class StationpediaBoardAdapter : ConsoleBoardAdapter {
 	}
 
 	/// <inheritdoc />
-	public override void Dispose() {
-		OnDeactivated();
-	}
-
-	/// <summary>Builds the active Stationpedia browser view mounted inside the console stage.</summary>
-	private void BuildActiveView(RectTransform stage, ScreenViewportScaler scaler) {
-		_activeView = UiPrimitives.CreateChild(stage, "ActiveView", typeof(RectTransform), typeof(VerticalLayoutGroup));
-		UiPrimitives.StretchFull(_activeView.GetComponent<RectTransform>());
-		UiPrimitives.ConfigureVerticalLayout(_activeView.GetComponent<VerticalLayoutGroup>(), spacing: 6f);
-
-		GameObject browserHost = ScreenLayoutBuilder.CreateFlexColumn(_activeView.transform, "BrowserHost", flexibleWidth: 1f, spacing: 6f);
-		_browser = new TabletStationpediaUi(
-			browserHost.GetComponent<RectTransform>(),
-			scaler,
-			focusValidator: IsConsoleActiveAndPowered,
-			onInteraction: MarkInteracted,
-			onReturnIdle: ReturnToIdle
-		);
-
-		(_timeoutFill, _) = ScreenKioskIdleView.CreateTimeoutBar(_activeView.transform, ScreenTheme.VariantAccent);
+	protected override void Dispose(bool disposing) {
+		if (disposing) {
+			OnDeactivated();
+		}
 	}
 
 	/// <summary>Wakes the console from its idle screensaver into the interactive Stationpedia browser.</summary>
@@ -173,9 +152,58 @@ internal sealed class StationpediaBoardAdapter : ConsoleBoardAdapter {
 			_activeView.SetActive(_isActive);
 		}
 	}
+}
+
+/// <summary>
+/// Asset cache and view-construction helpers for <see cref="StationpediaBoardAdapter"/>.
+/// </summary>
+internal static class StationpediaBoardAssets {
+	private static Sprite _officialLogoSprite;
+	private static bool _officialLogoSearched;
+
+	/// <summary>Releases cached logo references on prefab teardown.</summary>
+	public static void Reset() {
+		// Never destroy _officialLogoSprite; it is owned by Stationeers' Base scene.
+		_officialLogoSprite = null;
+		_officialLogoSearched = false;
+	}
+
+	/// <summary>Creates the flexible full-screen stage container inside <paramref name="content"/>.</summary>
+	public static RectTransform CreateStage(RectTransform content) {
+		GameObject stageGo = UiPrimitives.CreateChild(content, "StationpediaStage", typeof(RectTransform), typeof(LayoutElement));
+		LayoutElement stageLe = stageGo.GetComponent<LayoutElement>();
+		stageLe.flexibleWidth = 1f;
+		stageLe.flexibleHeight = 1f;
+		return stageGo.GetComponent<RectTransform>();
+	}
+
+	/// <summary>Builds the active Stationpedia browser view mounted inside the console stage.</summary>
+	public static (GameObject ActiveView, TabletStationpediaUi Browser, RectTransform TimeoutFill) BuildActiveView(
+		RectTransform stage,
+		ScreenViewportScaler scaler,
+		Func<bool> focusValidator,
+		Action onInteraction,
+		Action onReturnIdle
+	) {
+		GameObject activeView = UiPrimitives.CreateChild(stage, "ActiveView", typeof(RectTransform), typeof(VerticalLayoutGroup));
+		UiPrimitives.StretchFull(activeView.GetComponent<RectTransform>());
+		UiPrimitives.ConfigureVerticalLayout(activeView.GetComponent<VerticalLayoutGroup>(), spacing: 6f);
+
+		GameObject browserHost = ScreenLayoutBuilder.CreateFlexColumn(activeView.transform, "BrowserHost", flexibleWidth: 1f, spacing: 6f);
+		TabletStationpediaUi browser = new(
+			browserHost.GetComponent<RectTransform>(),
+			scaler,
+			focusValidator: focusValidator,
+			onInteraction: onInteraction,
+			onReturnIdle: onReturnIdle
+		);
+
+		(RectTransform timeoutFill, _) = ScreenKioskIdleView.CreateTimeoutBar(activeView.transform, ScreenTheme.VariantAccent);
+		return (activeView, browser, timeoutFill);
+	}
 
 	/// <summary>Resolves the vanilla Stationpedia logo sprite for the idle screensaver.</summary>
-	private static Sprite FindOfficialLogoSprite() {
+	public static Sprite FindOfficialLogoSprite() {
 		if (_officialLogoSprite != null || _officialLogoSearched) {
 			return _officialLogoSprite;
 		}

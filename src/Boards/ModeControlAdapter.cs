@@ -30,9 +30,23 @@ internal sealed class ModeControlAdapter : LinkedCircuitboardAdapter {
 
 	/// <inheritdoc />
 	protected override string DescribeDeviceSummary() {
+		(int total, int online, int active) = CountDevices();
+		if (total == 0) {
+			return string.Empty;
+		}
+		if (online < total) {
+			return $"{active} / {online} active ({total - online} offline)";
+		}
+		if (online == 1) {
+			return active == 1 ? "1 active" : "1 inactive";
+		}
+		return $"{active} / {online} active";
+	}
+
+	private (int Total, int Online, int Active) CountDevices() {
 		var devices = EffectiveBoard.LinkedDevices;
 		if (devices == null || devices.Count == 0) {
-			return string.Empty;
+			return (0, 0, 0);
 		}
 
 		int total = 0;
@@ -44,23 +58,15 @@ internal sealed class ModeControlAdapter : LinkedCircuitboardAdapter {
 				continue;
 			}
 			total++;
-			if (EffectiveBoard.IsDeviceConnected(d)) {
-				online++;
-				if (d.Mode != 0) {
-					active++;
-				}
+			if (!EffectiveBoard.IsDeviceConnected(d)) {
+				continue;
+			}
+			online++;
+			if (d.Mode != 0) {
+				active++;
 			}
 		}
-
-		if (total == 0) {
-			return string.Empty;
-		}
-		if (online < total) {
-			return $"{active} / {online} active ({total - online} offline)";
-		}
-		return online == 1
-			? (active == 1 ? "1 active" : "1 inactive")
-			: $"{active} / {online} active";
+		return (total, online, active);
 	}
 
 	/// <inheritdoc />

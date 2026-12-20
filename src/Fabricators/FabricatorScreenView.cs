@@ -2,14 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Generic;
-using System.Text;
 using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Electrical;
 using DelightfulDiegetics.Boards;
-using Reagents;
 using Stationeers.UiKit;
-using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -32,117 +28,96 @@ internal enum FabricatorScreenMode : byte {
 	Browse,
 
 	/// <summary>Single-pane recipe detail view showing required materials and the Print button.</summary>
-	Detail
+	Detail,
+
+	/// <summary>Scrollable view listing all reagents currently loaded inside the printer.</summary>
+	Materials
 }
 
 /// <summary>
-/// Builds and updates the single-pane <see cref="Stationeers.UiKit"/> Console terminal mounted
+/// Coordinates the single-pane <see cref="Stationeers.UiKit"/> Console terminal mounted
 /// flush onto a survival <see cref="SimpleFabricatorBase"/> printer's built-in monitor area.
 /// Uses <see cref="ScreenScaleMode.PhysicalDensity"/> so compact MkI monitors and wide MkII
 /// touchscreens share legible physical text and button sizes.
 /// </summary>
-internal sealed partial class FabricatorScreenView {
+internal sealed class FabricatorScreenView {
 	private const float ReferenceSize = 250f;
 	private const float PixelsPerMeter = 1040f;
 	private const float RoundedBezelWidthThresholdMeters = 0.34f;
 
-	/// <summary>
-	/// Pooled Console list row created via <see cref="ScreenListBuilder.CreateItem(Transform, string, Sprite, Action, bool, float, Color?)"/>.
-	/// </summary>
-	private sealed class RecipeRow {
-		public GameObject Root;
-		public Button Button;
-		public TextMeshProUGUI NameLabel;
-		public FabricatorRecipeEntry BoundEntry;
-		public bool IsBound;
-		public bool BoundIsCurrent;
-	}
-
-	/// <summary>
-	/// Pooled Console metric row created via <see cref="ScreenDisplayBuilder.CreateMetricRow"/>.
-	/// </summary>
-	private sealed class ReagentRow {
-		public GameObject Root;
-		public TextMeshProUGUI NameLabel;
-		public TextMeshProUGUI AmountLabel;
-	}
-
-	private static readonly Dictionary<SortingClass, string> SortingClassNames = new();
-
 	private readonly DeviceScreenHost _host;
-
-	// Mode pages
-	private readonly GameObject _idleRoot;
-	private readonly GameObject _printingRoot;
-	private readonly GameObject _browseRoot;
-	private readonly GameObject _detailRoot;
+	private readonly FabricatorIdlePage _idlePage;
+	private readonly FabricatorPrintingPage _printingPage;
+	private readonly FabricatorBrowsePage _browsePage;
+	private readonly FabricatorDetailPage _detailPage;
+	private readonly FabricatorMaterialsPage _materialsPage;
 	private readonly ScreenBootOverlay _bootOverlay;
-
-	// Idle controls
-	private readonly Image _idlePreviewIcon;
-	private readonly TextMeshProUGUI _idleRecipeName;
-	private readonly TextMeshProUGUI _idleCostLabel;
-	private readonly Button _idlePrintButton;
-
-	// Printing controls
-	private readonly GameObject _printWarningBanner;
-	private readonly Image _printIcon;
-	private readonly TextMeshProUGUI _printItemName;
-	private readonly TextMeshProUGUI _printStatusLabel;
-	private readonly ScreenGauge _printGauge;
-	private readonly Button _printStopButton;
-
-	// Browse controls
-	private readonly ScreenInlineInput _searchInput;
-	private readonly Button _craftableToggleBtn;
-	private readonly ScrollRect _browseScroll;
-	private readonly RectTransform _browseListContent;
-	private readonly TextMeshProUGUI _browseEmptyLabel;
-	private readonly List<RecipeRow> _recipeRowPool = new();
-
-	// Detail controls
-	private readonly TextMeshProUGUI _detailTitle;
-	private readonly Image _detailIcon;
-	private readonly TextMeshProUGUI _detailTimeLabel;
-	private readonly TextMeshProUGUI _detailStatusLabel;
-	private readonly ScrollRect _detailReagentScroll;
-	private readonly RectTransform _detailReagentContent;
-	private readonly List<ReagentRow> _reagentRowPool = new();
-	private readonly Button _printButton;
-
-	// Cached data for the active browse/detail session
-	private readonly List<FabricatorRecipeEntry> _allRecipes = new();
-	private readonly List<FabricatorRecipeEntry> _filteredRecipes = new();
-	private readonly List<FabricatorReagentLine> _reagentBuffer = new();
-	private readonly Dictionary<int, DynamicThing> _prefabByHash = new();
-	private readonly StringBuilder _costBuilder = new(64);
-
-	private readonly Action _onOpenBrowse;
-	private readonly Action _onQuickPrint;
-	private readonly Action _onStopPrint;
-	private readonly Action<DynamicThing> _onPrintRecipe;
-	private readonly Action _onCloseRequested;
+	private readonly Action<int> _onPrint;
+	private readonly Action<DynamicThing, int> _onPrintRecipe;
 
 	private FabricatorScreenMode _mode = FabricatorScreenMode.Off;
-	private bool _craftableOnly;
-	private string _searchQuery = string.Empty;
-	private int _detailPrefabHash;
-	private int _activeRecipeHash;
-	private float _smoothedProgress;
-	private int _lastIdleProductHash = int.MinValue;
-	private bool _lastIdleCanPrint;
-	private bool _lastIdleStocked;
-	private bool _idlePrintBound;
-	private int _lastPrintPercent = -1;
-	private int _lastPrintProductHash = int.MinValue;
-	private bool _lastPrintWaiting;
-	private bool _printWaitingBound;
+	private int _quantityIndex = FabricatorPrintQuantity.DefaultIndex;
 
 	/// <summary>Current display mode shown on this monitor.</summary>
 	public FabricatorScreenMode Mode => _mode;
 
 	/// <summary><c>true</c> while the WorldSpace canvas GameObject is alive.</summary>
 	public bool IsValid => _host != null && _host.IsValid;
+
+	/// <summary>
+	/// Callback invoked when the user opens a recipe's Detail page so the manager can commit
+	/// the selected recipe to the fabricator and refresh live reagent counts immediately.
+	/// </summary>
+	public Action<DynamicThing> OnDetailOpened { get; set; }
+
+	/// <summary>Constructs a new diegetic Console screen mounted under <paramref name="parent"/>.</summary>
+	public FabricatorScreenView(
+		Transform parent,
+		string name,
+		Action onOpenBrowse,
+		Action onOpenMaterials,
+		Action onPrevRecipe,
+		Action onNextRecipe,
+		Action<int> onPrint,
+		Action onStopPrint,
+		Action<DynamicThing, int> onPrintRecipe,
+		Action onCloseRequested,
+		Func<bool> searchFocusValidator
+	) {
+		_onPrint = onPrint;
+		_onPrintRecipe = onPrintRecipe;
+
+		_host = DeviceScreenHost.Create(
+			parent,
+			name,
+			ScreenStyle.Terminal,
+			referenceHeight: ReferenceSize,
+			dynamicPixelsPerUnit: 4f,
+			scaleMode: ScreenScaleMode.PhysicalDensity,
+			pixelsPerMeter: PixelsPerMeter
+		);
+		if (_host == null) {
+			return;
+		}
+
+		RectTransform content = _host.Content;
+		FabricatorStatusLayouts.ConfigureHostContentPadding(content, roundedBezel: false, initial: true);
+
+		_idlePage = new FabricatorIdlePage(content, onOpenBrowse, onPrevRecipe, onNextRecipe, OnIdlePrintClicked, CycleQuantity, onOpenMaterials);
+		_printingPage = new FabricatorPrintingPage(content, onStopPrint);
+		_browsePage = new FabricatorBrowsePage(
+			content,
+			searchFocusValidator,
+			isBrowseModeActive: () => _mode == FabricatorScreenMode.Browse,
+			onRecipeSelected: OpenDetail,
+			onCloseRequested: onCloseRequested
+		);
+		_detailPage = new FabricatorDetailPage(content, ReturnToBrowse, OnDetailPrintClicked, CycleQuantity);
+		_materialsPage = new FabricatorMaterialsPage(content, onCloseRequested);
+		_bootOverlay = ScreenBootOverlay.Attach(content, Vector2.zero);
+
+		SetMode(FabricatorScreenMode.Off);
+	}
 
 	/// <summary>
 	/// Registers this monitor's <see cref="DeviceScreenHost"/> with Interactive Screen LOD via <see cref="ScreenLodBridge"/>.
@@ -158,125 +133,32 @@ internal sealed partial class FabricatorScreenView {
 		);
 	}
 
-	/// <summary>
-	/// Raised when the user taps a recipe row to enter Detail view so the manager can populate live reagents immediately.
-	/// </summary>
-	/// <summary>
-	/// Callback invoked when the user opens a recipe's Detail page so the manager can commit
-	/// the selected recipe to the fabricator and refresh live reagent counts immediately.
-	/// </summary>
-	public Action<DynamicThing> OnDetailOpened { get; set; }
-
-	/// <summary>
-	/// Constructs a new diegetic Console screen mounted under <paramref name="parent"/>.
-	/// </summary>
-	public FabricatorScreenView(
-		Transform parent,
-		string name,
-		Action onOpenBrowse,
-		Action onQuickPrint,
-		Action onStopPrint,
-		Action<DynamicThing> onPrintRecipe,
-		Action onCloseRequested,
-		Func<bool> searchFocusValidator
-	) {
-		_onOpenBrowse = onOpenBrowse;
-		_onQuickPrint = onQuickPrint;
-		_onStopPrint = onStopPrint;
-		_onPrintRecipe = onPrintRecipe;
-		_onCloseRequested = onCloseRequested;
-
-		_host = DeviceScreenHost.Create(
-			parent,
-			name,
-			ScreenStyle.Terminal,
-			referenceHeight: ReferenceSize,
-			dynamicPixelsPerUnit: 4f,
-			scaleMode: ScreenScaleMode.PhysicalDensity,
-			pixelsPerMeter: PixelsPerMeter
-		);
-		if (_host == null) return;
-
-		RectTransform content = _host.Content;
-		VerticalLayoutGroup contentVlg = content.GetComponent<VerticalLayoutGroup>();
-		if (contentVlg != null) {
-			contentVlg.padding = new RectOffset(10, 10, 10, 10);
-			contentVlg.spacing = 6f;
-		}
-
-		_idleRoot = BuildIdleView(
-			content,
-			out _idlePreviewIcon,
-			out _idleRecipeName,
-			out _idleCostLabel,
-			out _idlePrintButton
-		);
-
-		_printingRoot = BuildPrintingView(
-			content,
-			out _printWarningBanner,
-			out _printIcon,
-			out _printItemName,
-			out _printStatusLabel,
-			out _printGauge,
-			out _printStopButton
-		);
-
-		_browseRoot = BuildBrowseView(
-			content,
-			searchFocusValidator,
-			out _searchInput,
-			out _craftableToggleBtn,
-			out _browseScroll,
-			out _browseListContent,
-			out _browseEmptyLabel
-		);
-
-		_detailRoot = BuildDetailView(
-			content,
-			out _detailTitle,
-			out _detailIcon,
-			out _detailTimeLabel,
-			out _detailStatusLabel,
-			out _detailReagentScroll,
-			out _detailReagentContent,
-			out _printButton
-		);
-
-		_bootOverlay = ScreenBootOverlay.Attach(content, Vector2.zero);
-
-		SetMode(FabricatorScreenMode.Off);
-	}
-
 	/// <summary>Plays the industrial BIOS boot overlay on this fabricator monitor.</summary>
 	public void PlayBootAnimation(string machineName) {
-		if (DiegeticsConfig.IsScreenBootAnimationEnabled) {
-			_bootOverlay?.Play(machineName, "REAGENT BUS", duration: 2.40f);
+		if (DiegeticsConfig.IsScreenBootAnimationEnabled && _bootOverlay != null) {
+			_bootOverlay.Play(machineName, "REAGENT BUS", duration: 2.40f);
 		}
 	}
 
 	/// <summary>Stops and hides any active boot overlay on this monitor.</summary>
 	public void CancelBootAnimation() {
-		_bootOverlay?.Cancel();
+		if (_bootOverlay != null) {
+			_bootOverlay.Cancel();
+		}
 	}
 
 	/// <summary>
 	/// Positions and scales the WorldSpace canvas to sit flush inside <paramref name="pose"/>.
 	/// Wide MkII / Rocket Manufactory monitors use a transparent Console backdrop so the physical
-	/// curved 3D bezel recess forms the screen surface without a double-frame seam, paired with
-	/// safe-area padding that clears the curved corners.
+	/// curved 3D bezel recess forms the screen surface without a double-frame seam.
 	/// </summary>
 	public void ApplyPose(ScreenSurfacePose pose) {
-		if (!IsValid || !pose.IsValid) return;
-
-		bool roundedBezel = pose.WidthMeters > RoundedBezelWidthThresholdMeters;
-		VerticalLayoutGroup contentVlg = _host.Content != null ? _host.Content.GetComponent<VerticalLayoutGroup>() : null;
-		if (contentVlg != null) {
-			contentVlg.padding = roundedBezel
-				? new RectOffset(24, 24, 18, 18)
-				: new RectOffset(8, 8, 8, 8);
+		if (!IsValid || !pose.IsValid) {
+			return;
 		}
 
+		bool roundedBezel = pose.WidthMeters > RoundedBezelWidthThresholdMeters;
+		FabricatorStatusLayouts.ConfigureHostContentPadding(_host.Content, roundedBezel, initial: false);
 		_host.SetBackdropColor(roundedBezel ? Color.clear : ScreenTheme.TerminalBackdrop);
 		_host.ApplyPose(pose);
 	}
@@ -286,21 +168,19 @@ internal sealed partial class FabricatorScreenView {
 	/// and resetting progress caches when entering Printing.
 	/// </summary>
 	public void SetMode(FabricatorScreenMode mode) {
-		if (!IsValid) return;
+		if (!IsValid) {
+			return;
+		}
 
 		bool modeChanged = mode != _mode;
 		bool enteringPrinting = mode == FabricatorScreenMode.Printing && _mode != FabricatorScreenMode.Printing;
 		_mode = mode;
 
-		if (mode != FabricatorScreenMode.Browse && _searchInput != null && _searchInput.IsFocused) {
-			_searchInput.Blur(submit: false, silent: true);
+		if (mode != FabricatorScreenMode.Browse) {
+			_browsePage?.BlurSearchIfFocused();
 		}
-
 		if (enteringPrinting) {
-			_smoothedProgress = 0f;
-			_lastPrintPercent = -1;
-			_lastPrintProductHash = int.MinValue;
-			_printWaitingBound = false;
+			_printingPage?.ResetProgressCache();
 		}
 
 		bool active = mode != FabricatorScreenMode.Off;
@@ -309,105 +189,121 @@ internal sealed partial class FabricatorScreenView {
 			return;
 		}
 
-		_idleRoot.SetActive(mode == FabricatorScreenMode.Idle);
-		_printingRoot.SetActive(mode == FabricatorScreenMode.Printing);
-		_browseRoot.SetActive(mode == FabricatorScreenMode.Browse);
-		_detailRoot.SetActive(mode == FabricatorScreenMode.Detail);
+		_idlePage.SetActive(mode == FabricatorScreenMode.Idle);
+		_printingPage.SetActive(mode == FabricatorScreenMode.Printing);
+		_browsePage.SetActive(mode == FabricatorScreenMode.Browse);
+		_detailPage.SetActive(mode == FabricatorScreenMode.Detail);
+		_materialsPage.SetActive(mode == FabricatorScreenMode.Materials);
 		if (modeChanged) {
 			_host.NotifyScreenLodDirty();
 		}
 	}
 
-	/// <summary>
-	/// Destroys the mounted WorldSpace canvas and clears references.
-	/// </summary>
-	public void Destroy() {
-		if (_searchInput != null && _searchInput.IsFocused) {
-			_searchInput.Blur(submit: false, silent: true);
+	/// <summary>Refreshes the Idle screen from <paramref name="fabricator"/>'s current recipe and stock.</summary>
+	public void RefreshIdle(SimpleFabricatorBase fabricator) {
+		if (IsValid) {
+			_idlePage.Refresh(fabricator, FabricatorPrintQuantity.GetLabel(_quantityIndex));
 		}
+	}
+
+	/// <summary>Refreshes the live Printing progress screen from <paramref name="fabricator"/>'s active job.</summary>
+	public void RefreshPrinting(SimpleFabricatorBase fabricator, bool waitingForMaterials) {
+		if (IsValid) {
+			_printingPage.Refresh(fabricator, waitingForMaterials);
+		}
+	}
+
+	/// <summary>Opens the searchable recipe list for <paramref name="fabricator"/>, resetting filters and scroll position.</summary>
+	public void OpenBrowse(SimpleFabricatorBase fabricator) {
+		if (!IsValid || fabricator == null) {
+			return;
+		}
+
+		_detailPage.SelectedPrefabHash = 0;
+		_browsePage.ResetFilters();
+		SetMode(FabricatorScreenMode.Browse);
+		RefreshBrowseData(fabricator, resetScroll: true);
+	}
+
+	/// <summary>Opens the scrollable loaded-materials view for <paramref name="fabricator"/>.</summary>
+	public void OpenMaterials(SimpleFabricatorBase fabricator) {
+		if (!IsValid || fabricator == null) {
+			return;
+		}
+		_materialsPage.ResetView();
+		SetMode(FabricatorScreenMode.Materials);
+		_materialsPage.Refresh(fabricator);
+	}
+
+	/// <summary>Re-snapshots available recipes and updates whichever interactive view is visible.</summary>
+	public void RefreshBrowseData(SimpleFabricatorBase fabricator, bool resetScroll = false) {
+		if (!IsValid || fabricator == null) {
+			return;
+		}
+
+		if (_mode == FabricatorScreenMode.Materials) {
+			_materialsPage.Refresh(fabricator);
+			return;
+		}
+
+		_browsePage.RefreshRecipes(fabricator);
+		if (_mode == FabricatorScreenMode.Detail) {
+			RefreshDetailView(fabricator);
+		} else {
+			_browsePage.ApplyFilter(resetScroll);
+		}
+	}
+
+	/// <summary>Populates the Detail sub-page's live material requirements and Print button state.</summary>
+	public void RefreshDetailView(SimpleFabricatorBase fabricator) {
+		if (!IsValid || fabricator == null) {
+			return;
+		}
+		if (!_browsePage.TryGetPrefab(_detailPage.SelectedPrefabHash, out DynamicThing prefab)) {
+			ReturnToBrowse();
+			return;
+		}
+		_detailPage.Refresh(fabricator, prefab, FabricatorPrintQuantity.GetLabel(_quantityIndex));
+	}
+
+	/// <summary>Destroys the mounted WorldSpace canvas and clears references.</summary>
+	public void Destroy() {
+		_browsePage?.BlurSearchIfFocused();
 		_host?.Destroy();
 	}
 
-	// --- Shared Reagent & UI Helpers ---
-
-	/// <summary>
-	/// Populates <paramref name="output"/> with all non-zero reagents loaded in <paramref name="mixture"/>,
-	/// sorted descending by mass.
-	/// </summary>
-	private static void CollectLoadedReagents(ReagentMixture mixture, List<FabricatorReagentLine> output) {
-		output.Clear();
-		if (mixture == null || Reagent.AllReagents == null) return;
-
-		for (int i = 0; i < Reagent.AllReagents.Count; i++) {
-			Reagent r = Reagent.AllReagents[i];
-			if (r == null) continue;
-			double qty = mixture.Get(r.Hash);
-			if (qty > 0.0001) {
-				output.Add(new FabricatorReagentLine(r.DisplayName, r.TypeNameShort, qty, 0.0, r.Unit));
-			}
-		}
-
-		output.Sort(static (a, b) => b.Have.CompareTo(a.Have));
+	/// <summary>Switches to the Detail sub-page for <paramref name="entry"/> and notifies the manager.</summary>
+	private void OpenDetail(FabricatorRecipeEntry entry) {
+		_detailPage.SelectedPrefabHash = entry.PrefabHash;
+		SetMode(FabricatorScreenMode.Detail);
+		_detailPage.ResetScroll();
+		_browsePage.TryGetPrefab(entry.PrefabHash, out DynamicThing selectedPrefab);
+		OnDetailOpened?.Invoke(selectedPrefab);
 	}
 
-	/// <summary>
-	/// Populates <paramref name="output"/> with each reagent required by <paramref name="recipe"/>
-	/// alongside the quantity currently loaded in <paramref name="mixture"/>.
-	/// </summary>
-	private static void CollectRecipeReagents(Recipe recipe, ReagentMixture mixture, List<FabricatorReagentLine> output) {
-		output.Clear();
-		if (recipe.IsNaN() || Reagent.AllReagents == null) return;
-
-		for (int i = 0; i < Reagent.AllReagents.Count; i++) {
-			Reagent r = Reagent.AllReagents[i];
-			if (r == null) continue;
-			double need = recipe.Get(r);
-			if (need > 0.0001) {
-				double have = mixture != null ? mixture.Get(r.Hash) : 0.0;
-				output.Add(new FabricatorReagentLine(r.DisplayName, r.TypeNameShort, have, need, r.Unit));
-			}
-		}
+	/// <summary>Returns from the Detail sub-page to the filtered Browse recipe list.</summary>
+	private void ReturnToBrowse() {
+		SetMode(FabricatorScreenMode.Browse);
+		_browsePage.ApplyFilter(resetScroll: false);
 	}
 
-	/// <summary>
-	/// Returns a cached string name for <paramref name="sortingClass"/> without per-call <c>Enum.ToString()</c> allocations.
-	/// </summary>
-	private static string GetSortingClassName(SortingClass sortingClass) {
-		if (!SortingClassNames.TryGetValue(sortingClass, out string name)) {
-			name = sortingClass.ToString();
-			SortingClassNames[sortingClass] = name;
-		}
-		return name;
+	/// <summary>Cycles the print quantity specifier and updates the Idle and Detail button labels.</summary>
+	private void CycleQuantity() {
+		_quantityIndex = FabricatorPrintQuantity.NextIndex(_quantityIndex);
+		string label = FabricatorPrintQuantity.GetLabel(_quantityIndex);
+		_idlePage?.SetQuantityLabel(label);
+		_detailPage?.SetQuantityLabel(label);
+		_host?.NotifyScreenLodDirty();
 	}
 
-	/// <summary>
-	/// Creates a centred aspect-preserving item thumbnail image (hidden until assigned a sprite).
-	/// </summary>
-	private static Image CreateThumbnailImage(Transform parent, string name, float size) {
-		GameObject go = UiPrimitives.CreateChild(parent, name, typeof(RectTransform), typeof(Image));
-		RectTransform rt = go.GetComponent<RectTransform>();
-		rt.anchorMin = new Vector2(0.5f, 0.5f);
-		rt.anchorMax = new Vector2(0.5f, 0.5f);
-		rt.pivot = new Vector2(0.5f, 0.5f);
-		rt.sizeDelta = new Vector2(size, size);
-		Image img = go.GetComponent<Image>();
-		img.preserveAspect = true;
-		img.raycastTarget = false;
-		img.enabled = false;
-		return img;
-	}
+	/// <summary>Starts printing from the Idle page using the currently selected quantity.</summary>
+	private void OnIdlePrintClicked() =>
+		_onPrint?.Invoke(FabricatorPrintQuantity.GetCount(_quantityIndex));
 
-	/// <summary>
-	/// Assigns <paramref name="sprite"/> to <paramref name="img"/> and toggles visibility when null.
-	/// </summary>
-	private static void SetThumbnail(Image img, Sprite sprite) {
-		if (img == null) return;
-		if (!ReferenceEquals(img.sprite, sprite)) {
-			img.sprite = sprite;
-		}
-		bool shouldEnable = sprite != null;
-		if (img.enabled != shouldEnable) {
-			img.enabled = shouldEnable;
+	/// <summary>Forwards the selected recipe prefab and quantity when the Detail Print button is clicked.</summary>
+	private void OnDetailPrintClicked() {
+		if (_browsePage.TryGetPrefab(_detailPage.SelectedPrefabHash, out DynamicThing prefab)) {
+			_onPrintRecipe?.Invoke(prefab, FabricatorPrintQuantity.GetCount(_quantityIndex));
 		}
 	}
 }

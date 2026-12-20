@@ -46,7 +46,7 @@ public sealed class Ic10EditorTests {
 
 	[Fact]
 	public void Compiler_MinifiesCommentsDefinesAliasesLabelsAndEmitsSourceMap() {
-		string src = string.Join("\n", new[] {
+		string src = string.Join("\n",
 			"# Solar script",
 			"define TARGET 100",
 			"alias temp r0",
@@ -56,7 +56,7 @@ public sealed class Ic10EditorTests {
 			"blt temp TARGET loop",
 			"yield",
 			"j loop"
-		});
+		);
 
 		Ic10CompileResult res = Ic10Compiler.Compile(src, "Solar", minify: true);
 		Assert.True(res.Success);
@@ -73,14 +73,14 @@ public sealed class Ic10EditorTests {
 
 	[Fact]
 	public void Compiler_LiftsRelativeBranchesAndPreservesTargets() {
-		string src = string.Join("\n", new[] {
+		string src = string.Join("\n",
 			"# start",
 			"l r0 d0 Setting",
 			"breq r0 1 3",
 			"# comment between",
 			"s d1 Setting r0",
 			"yield"
-		});
+		);
 
 		Ic10CompileResult res = Ic10Compiler.Compile(src, "RelTest", minify: true);
 		Assert.True(res.Success);
@@ -91,7 +91,7 @@ public sealed class Ic10EditorTests {
 
 	[Fact]
 	public void Compiler_KeepsReassignedAliasesSafely() {
-		string src = string.Join("\n", new[] {
+		string src = string.Join("\n",
 			"alias x r0",
 			"l x d0 Setting",
 			"s d1 Setting x",
@@ -100,7 +100,7 @@ public sealed class Ic10EditorTests {
 			"l x d0 Setting",
 			"s d2 Setting x",
 			"j target"
-		});
+		);
 
 		Ic10CompileResult res = Ic10Compiler.Compile(src, "AliasTest", minify: true);
 		Assert.True(res.Success);
@@ -167,7 +167,7 @@ public sealed class Ic10EditorTests {
 
 	[Fact]
 	public void Peephole_FusesCompareSubClampClampedLerpNorTcoAndDeadWrites() {
-		string cmpSrc = string.Join("\n", new[] {
+		string cmpSrc = string.Join("\n",
 			"main:",
 			"l r0 d0 Setting",
 			"slt r1 r0 50",
@@ -180,7 +180,7 @@ public sealed class Ic10EditorTests {
 			"s d1 Setting 1",
 			"yield",
 			"j main"
-		});
+		);
 		Ic10CompileResult cmpRes = Ic10Compiler.Compile(cmpSrc, "CmpFuse", minify: true);
 		Assert.True(cmpRes.Success);
 		Assert.Contains("blt r0 50", cmpRes.Code);
@@ -199,7 +199,7 @@ public sealed class Ic10EditorTests {
 		}
 
 		// Clamped 4-to-1 lerp megafusion + native nor synthesis.
-		string lerpSrc = string.Join("\n", new[] {
+		string lerpSrc = string.Join("\n",
 			"main:",
 			"l r0 d0 Setting",
 			"clamp r1 r0 0 1",
@@ -212,7 +212,7 @@ public sealed class Ic10EditorTests {
 			"s d2 Setting r4",
 			"yield",
 			"j main"
-		});
+		);
 		Ic10CompileResult lerpRes = Ic10Compiler.Compile(lerpSrc, "LerpNor", minify: true);
 		Assert.True(lerpRes.Success);
 		Assert.Contains("lerp", lerpRes.Code);
@@ -223,7 +223,7 @@ public sealed class Ic10EditorTests {
 	[Fact]
 	public void Peephole_TailCallOptimisationAndInsReadModifyWriteSafety() {
 		// TCO: jal inner; j ra -> j inner (preserving return address when inner returns via j ra).
-		string tcoSrc = string.Join("\n", new[] {
+		string tcoSrc = string.Join("\n",
 			"main:",
 			"l r0 d0 Setting",
 			"jal wrapper",
@@ -237,14 +237,14 @@ public sealed class Ic10EditorTests {
 			"inner:",
 			"mul r0 r0 2",
 			"j ra"
-		});
+		);
 		Ic10CompileResult tcoRes = Ic10Compiler.Compile(tcoSrc, "TcoTest", minify: true, aggressive: false);
 		Assert.True(tcoRes.Success);
 		// Wrapper tail-calls inner (`j inner` instead of `jal inner; j ra`).
 		Assert.DoesNotContain("jal", tcoRes.Code);
 
 		// ins RMW safety: initial value of r0 MUST NOT be deleted by DSE before `ins r0 ...`.
-		string insSrc = string.Join("\n", new[] {
+		string insSrc = string.Join("\n",
 			"main:",
 			"l r1 d0 Setting",
 			"move r0 16",
@@ -252,7 +252,7 @@ public sealed class Ic10EditorTests {
 			"s d1 Setting r0",
 			"yield",
 			"j main"
-		});
+		);
 		Ic10CompileResult insRes = Ic10Compiler.Compile(insSrc, "InsRmw", minify: true);
 		Assert.True(insRes.Success);
 		Assert.Contains("ins", insRes.Code);
@@ -261,7 +261,7 @@ public sealed class Ic10EditorTests {
 
 	[Fact]
 	public void Ssa_SccpUnlocksFiniteMulZeroAndDominatorGvnAndLicm() {
-		string src = string.Join("\n", new[] {
+		string src = string.Join("\n",
 			"main:",
 			"l r0 d0 Setting",
 			"slt r1 r0 50", // Proven finite {0, 1} via comparison -> never NaN/Inf!
@@ -273,7 +273,7 @@ public sealed class Ic10EditorTests {
 			"s d1 Setting r5",
 			"yield",
 			"j main"
-		});
+		);
 		Ic10CompileResult res = Ic10Compiler.Compile(src, "SsaTest", minify: true);
 		Assert.True(res.Success);
 		Assert.DoesNotContain("mul", res.Code);
@@ -282,7 +282,7 @@ public sealed class Ic10EditorTests {
 
 	[Fact]
 	public void Transforms_UnrollsSmallCountedLoopAndLowersDenseSwitchToPokeLut() {
-		string loopSrc = string.Join("\n", new[] {
+		string loopSrc = string.Join("\n",
 			"move r1 0",
 			"move r0 0",
 			"loop:",
@@ -291,14 +291,14 @@ public sealed class Ic10EditorTests {
 			"blt r0 4 loop",
 			"s d0 Setting r1",
 			"yield"
-		});
+		);
 		Ic10CompileResult loopRes = Ic10Compiler.Compile(loopSrc, "UnrollTest", minify: true);
 		Assert.True(loopRes.Success);
 		// Unrolling 0+1+2+3 = 6 folds the ENTIRE loop into `s d0 Setting 6; yield`!
 		Assert.Equal("s d0 Setting 6\nyield", loopRes.Code);
 		AssertVmEquivalent(loopSrc, loopRes.Code, ticks: 1);
 
-		string switchSrc = string.Join("\n", new[] {
+		string switchSrc = string.Join("\n",
 			"main:",
 			"l r0 d0 Setting",
 			"beq r0 0 c0",
@@ -327,7 +327,7 @@ public sealed class Ic10EditorTests {
 			"s d1 Setting r1",
 			"yield",
 			"j main"
-		});
+		);
 		Ic10CompileResult swRes = Ic10Compiler.Compile(switchSrc, "SwitchLut", minify: true);
 		Assert.True(swRes.Success);
 		Assert.Contains("poke", swRes.Code);
@@ -345,7 +345,7 @@ public sealed class Ic10EditorTests {
 
 	[Fact]
 	public void EGraphAndSuperoptimiser_CollapseRedundantDoubleNegationAndIdempotence() {
-		string src = string.Join("\n", new[] {
+		string src = string.Join("\n",
 			"main:",
 			"l r0 d0 Setting",
 			"abs r1 r0",
@@ -356,7 +356,7 @@ public sealed class Ic10EditorTests {
 			"s d2 Setting r4",
 			"yield",
 			"j main"
-		});
+		);
 		Ic10CompileResult res = Ic10Compiler.Compile(src, "EGraphTest", minify: true);
 		Assert.True(res.Success);
 		Assert.Equal(1, res.Code.Split("abs").Length - 1);
@@ -366,7 +366,7 @@ public sealed class Ic10EditorTests {
 
 	[Fact]
 	public void Backend_HoistsRepeatedHashConstantAndRespects1024LineCeiling() {
-		string hashSrc = string.Join("\n", new[] {
+		string hashSrc = string.Join("\n",
 			"main:",
 			"sb HASH(\"StructureSolarPanelDual\") Horizontal 45",
 			"sb HASH(\"StructureSolarPanelDual\") Vertical 30",
@@ -374,7 +374,7 @@ public sealed class Ic10EditorTests {
 			"sb HASH(\"StructureSolarPanelDual\") On 1",
 			"yield",
 			"j main"
-		});
+		);
 		Ic10CompileResult hashRes = Ic10Compiler.Compile(hashSrc, "HashPool", minify: true);
 		Assert.True(hashRes.Success);
 		Assert.StartsWith("move ", hashRes.Code);
@@ -391,7 +391,7 @@ public sealed class Ic10EditorTests {
 	[Fact]
 	public void Compiler_TreeShakesUnusedIncludeSubroutines() {
 		Dictionary<string, string> libs = new() {
-			["Lib/Helpers"] = string.Join("\n", new[] {
+			["Lib/Helpers"] = string.Join("\n",
 				"used_helper:",
 				"add r0 r0 5",
 				"j ra",
@@ -402,10 +402,10 @@ public sealed class Ic10EditorTests {
 				"unused_helper_2:",
 				"sub r2 r2 1",
 				"j ra"
-			})
+			)
 		};
 
-		string main = string.Join("\n", new[] {
+		string main = string.Join("\n",
 			"main:",
 			"l r0 d0 Setting",
 			"jal used_helper",
@@ -413,7 +413,7 @@ public sealed class Ic10EditorTests {
 			"yield",
 			"j main",
 			"#include \"Lib/Helpers\""
-		});
+		);
 
 		Ic10CompileResult res = Ic10Compiler.Compile(main, "Main", minify: true, path => libs.TryGetValue(path, out string c) ? c : null);
 		Assert.True(res.Success);
@@ -426,7 +426,7 @@ public sealed class Ic10EditorTests {
 
 	[Fact]
 	public void Compiler_ConstantFoldsAndEliminatesDeadStores() {
-		string src = string.Join("\n", new[] {
+		string src = string.Join("\n",
 			"define GAIN 2.5",
 			"define OFFSET 10",
 			"move r0 GAIN",
@@ -435,7 +435,7 @@ public sealed class Ic10EditorTests {
 			"move r3 999", // Dead store: never read
 			"s d0 Setting r2",
 			"yield"
-		});
+		);
 
 		Ic10CompileResult res = Ic10Compiler.Compile(src, "FoldTest", minify: true);
 		Assert.True(res.Success);
@@ -444,12 +444,12 @@ public sealed class Ic10EditorTests {
 
 	[Fact]
 	public void Compiler_RespectsNanSafetyOnAlgebraicIdentities() {
-		string src = string.Join("\n", new[] {
+		string src = string.Join("\n",
 			"l r0 d0 Setting",
 			"mul r1 r0 0", // Must NOT fold to 0 because r0 could be NaN or Infinity
 			"s d1 Setting r1",
 			"yield"
-		});
+		);
 
 		Ic10CompileResult res = Ic10Compiler.Compile(src, "NanTest", minify: true);
 		Assert.True(res.Success);
@@ -458,7 +458,7 @@ public sealed class Ic10EditorTests {
 
 	[Fact]
 	public void Compiler_LowersZeroVariantsAndConvertsDiamondsToSelect() {
-		string src = string.Join("\n", new[] {
+		string src = string.Join("\n",
 			"main:",
 			"l r0 d0 Setting",
 			"beq r0 0 is_zero",
@@ -470,7 +470,7 @@ public sealed class Ic10EditorTests {
 			"s d1 Setting r1",
 			"yield",
 			"j main"
-		});
+		);
 
 		Ic10CompileResult res = Ic10Compiler.Compile(src, "SelectTest", minify: true);
 		Assert.True(res.Success);
@@ -481,7 +481,7 @@ public sealed class Ic10EditorTests {
 
 	[Fact]
 	public void Compiler_InvertsBranchesOverJumpsAndThreadsJumps() {
-		string src = string.Join("\n", new[] {
+		string src = string.Join("\n",
 			"main:",
 			"l r0 d0 Setting",
 			"blt r0 10 skip",
@@ -496,7 +496,7 @@ public sealed class Ic10EditorTests {
 			"s d1 Setting 1",
 			"yield",
 			"j main"
-		});
+		);
 
 		Ic10CompileResult res = Ic10Compiler.Compile(src, "CfgTest", minify: true);
 		Assert.True(res.Success);
@@ -507,7 +507,7 @@ public sealed class Ic10EditorTests {
 
 	[Fact]
 	public void Compiler_MergesIdenticalTails() {
-		string src = string.Join("\n", new[] {
+		string src = string.Join("\n",
 			"main:",
 			"l r0 d0 Setting",
 			"beqz r0 branch_b",
@@ -521,7 +521,7 @@ public sealed class Ic10EditorTests {
 			"finish:",
 			"yield",
 			"j main"
-		});
+		);
 
 		Ic10CompileResult res = Ic10Compiler.Compile(src, "TailTest", minify: true);
 		Assert.True(res.Success);
@@ -534,7 +534,7 @@ public sealed class Ic10EditorTests {
 	[Fact]
 	public void Compiler_OutlinesRepeatedBlocksAndPreservesVmEquivalence() {
 		string block = "l r0 d0 Setting\nadd r0 r0 1\nmul r0 r0 2\ns d1 Setting r0\nyield";
-		string src = string.Join("\n", new[] {
+		string src = string.Join("\n",
 			"main:",
 			block,
 			"s d2 Setting 10",
@@ -542,7 +542,7 @@ public sealed class Ic10EditorTests {
 			"s d2 Setting 20",
 			block,
 			"j main"
-		});
+		);
 
 		Ic10CompileResult res = Ic10Compiler.Compile(src, "OutlineTest", minify: true);
 		Assert.True(res.Success);
@@ -554,7 +554,7 @@ public sealed class Ic10EditorTests {
 
 	[Fact]
 	public void Compiler_CoalescesMovesAndPacksHotRegistersIntoTwoByteNames() {
-		string src = string.Join("\n", new[] {
+		string src = string.Join("\n",
 			"main:",
 			"l r14 d0 Setting",
 			"move r15 r14",
@@ -563,7 +563,7 @@ public sealed class Ic10EditorTests {
 			"s d1 Setting r15",
 			"yield",
 			"j main"
-		});
+		);
 
 		Ic10CompileResult res = Ic10Compiler.Compile(src, "RegAllocTest", minify: true);
 		Assert.True(res.Success);
@@ -576,12 +576,12 @@ public sealed class Ic10EditorTests {
 
 	[Fact]
 	public void Compiler_BypassesDseAndRegAllocWhenIndirectRegistersArePresent() {
-		string src = string.Join("\n", new[] {
+		string src = string.Join("\n",
 			"move r10 42",
 			"move r11 10",
 			"s d0 Setting rr11",
 			"yield"
-		});
+		);
 
 		Ic10CompileResult res = Ic10Compiler.Compile(src, "IndirectTest", minify: true);
 		Assert.True(res.Success);
@@ -606,17 +606,17 @@ public sealed class Ic10EditorTests {
 	[Fact]
 	public void Compiler_VmEquivalence_RealisticSolarTrackerAndThermostat() {
 		Dictionary<string, string> libs = new() {
-			["Lib/Clamp"] = string.Join("\n", new[] {
+			["Lib/Clamp"] = string.Join("\n",
 				"clamp_angle:",
 				"clamp r0 r0 0 180",
 				"j ra",
 				"unused_debug_fn:",
 				"s d5 Setting 999",
 				"j ra"
-			})
+			)
 		};
 
-		string solarSrc = string.Join("\n", new[] {
+		string solarSrc = string.Join("\n",
 			"# Dual-axis solar tracker with dead code and verbose registers",
 			"define HORIZ_OFFSET 90",
 			"define SCALE 1.5",
@@ -636,7 +636,7 @@ public sealed class Ic10EditorTests {
 			"yield",
 			"j main",
 			"#include \"Lib/Clamp\""
-		});
+		);
 
 		Ic10CompileResult unmin = Ic10Compiler.Compile(solarSrc, "Solar", minify: false, path => libs.TryGetValue(path, out string c) ? c : null);
 		Ic10CompileResult opt = Ic10Compiler.Compile(solarSrc, "Solar", minify: true, path => libs.TryGetValue(path, out string c) ? c : null);
@@ -651,7 +651,7 @@ public sealed class Ic10EditorTests {
 
 	[Fact]
 	public void Optimiser_PreservesBitwiseTruncationNegativeAndSmallThresholdsAndPureCalls() {
-		string src = string.Join("\n", new[] {
+		string src = string.Join("\n",
 			"main:",
 			"l r0 d0 Setting",
 			"or r1 r0 0",
@@ -676,7 +676,7 @@ public sealed class Ic10EditorTests {
 			"double_r6:",
 			"add r6 r6 r6",
 			"j ra"
-		});
+		);
 		Ic10CompileResult unmin = Ic10Compiler.Compile(src, "ParityTest", minify: false);
 		Ic10CompileResult opt = Ic10Compiler.Compile(src, "ParityTest", minify: true);
 		Assert.True(unmin.Success);
@@ -692,7 +692,7 @@ public sealed class Ic10EditorTests {
 
 	[Fact]
 	public void Compiler_PreservesLineIndicesWhenDynamicOrRelativeJumpsArePresent() {
-		string src = string.Join("\n", new[] {
+		string src = string.Join("\n",
 			"l r2 d0 Mode",
 			"move r0 12345678",
 			"s d0 Setting 12345678",
@@ -703,7 +703,7 @@ public sealed class Ic10EditorTests {
 			"s d3 Setting 999",
 			"s d3 Setting 42",
 			"yield"
-		});
+		);
 
 		Ic10CompileResult unmin = Ic10Compiler.Compile(src, "DynJumpTest", minify: false);
 		Ic10CompileResult opt = Ic10Compiler.Compile(src, "DynJumpTest", minify: true);
@@ -716,7 +716,7 @@ public sealed class Ic10EditorTests {
 
 	[Fact]
 	public void Compiler_DoesNotPropagateOrReorderAcrossUnlabelledDynamicJumpTargets() {
-		string src = string.Join("\n", new[] {
+		string src = string.Join("\n",
 			"l r0 d0 Mode",
 			"move r1 5",
 			"jr r0",
@@ -724,7 +724,7 @@ public sealed class Ic10EditorTests {
 			"add r3 r1 1",
 			"s d0 Setting r3",
 			"yield"
-		});
+		);
 
 		Ic10CompileResult unmin = Ic10Compiler.Compile(src, "DynJumpConstPropTest", minify: false);
 		Ic10CompileResult opt = Ic10Compiler.Compile(src, "DynJumpConstPropTest", minify: true, aggressive: true);
@@ -780,7 +780,7 @@ public sealed class Ic10EditorTests {
 
 	[Fact]
 	public void LowerSwitchesToPokeLut_SupportsMultipleSwitchesOffsetBaseAndRespectsStackLimit() {
-		string src = string.Join("\n", new[] {
+		string src = string.Join("\n",
 			"main:",
 			"l r0 d0 Mode",
 			"beq r0 10 a0",
@@ -834,7 +834,7 @@ public sealed class Ic10EditorTests {
 			"s d1 Setting r3",
 			"yield",
 			"j main"
-		});
+		);
 
 		Ic10CompileResult unmin = Ic10Compiler.Compile(src, "MultiSwitchLut", minify: false);
 		Ic10CompileResult opt = Ic10Compiler.Compile(src, "MultiSwitchLut", minify: true, aggressive: true, targetMaxLines: 256, targetStackSize: 256);
@@ -890,7 +890,7 @@ public sealed class Ic10EditorTests {
 	[Fact]
 	public void OutlineRepeatedBlocks_SkipsOnHighRomBaseClockChipWithHeadroom() {
 		string block = "l r0 d0 Setting\nadd r0 r0 1\nmul r0 r0 2\ns d1 Setting r0\nyield";
-		string src = string.Join("\n", new[] {
+		string src = string.Join("\n",
 			"main:",
 			block,
 			"s d2 Setting 10",
@@ -898,7 +898,7 @@ public sealed class Ic10EditorTests {
 			"s d2 Setting 20",
 			block,
 			"j main"
-		});
+		);
 
 		// IC20 (1024L, 128 ops/tick) has huge ROM headroom -> skip `jal`/`j ra` outlining to preserve tick budget.
 		Ic10CompileResult ic20 = Ic10Compiler.Compile(src, "OutlineIc20", minify: true, aggressive: true, targetMaxLines: 1024, targetStackSize: 1024, targetOpsPerTick: 128);

@@ -115,51 +115,19 @@ internal static class FabricatorRecipeQuery {
 
 		string trimmed = string.IsNullOrWhiteSpace(searchText) ? string.Empty : searchText.Trim();
 		if (trimmed.Length == 0) {
-			for (int i = 0; i < all.Count; i++) {
-				FabricatorRecipeEntry entry = all[i];
-				if (!craftableOnly || entry.Craftable) {
-					results.Add(entry);
-				}
-			}
-			results.Sort(CompareAlphabetical);
+			FilterUnfiltered(all, craftableOnly, results);
 			return;
 		}
 
-		bool singleToken = trimmed.IndexOfAny(TokenSeparators) < 0;
-		string[] tokens = singleToken
+		string[] tokens = trimmed.IndexOfAny(TokenSeparators) < 0
 			? null
 			: trimmed.Split(TokenSeparators, StringSplitOptions.RemoveEmptyEntries);
 
-		List<(FabricatorRecipeEntry Entry, int Rank)> scored = _scoredScratch ??= new List<(FabricatorRecipeEntry, int)>(all.Count);
-		scored.Clear();
-		if (scored.Capacity < all.Count) {
-			scored.Capacity = all.Count;
-		}
-
+		List<(FabricatorRecipeEntry Entry, int Rank)> scored = AcquireScratch(all.Count);
 		try {
-			for (int i = 0; i < all.Count; i++) {
-				FabricatorRecipeEntry entry = all[i];
-				if (craftableOnly && !entry.Craftable) {
-					continue;
-				}
-
-				int rank = singleToken
-					? ScoreSingleToken(entry, trimmed)
-					: ScoreMultiToken(entry, trimmed, tokens);
-				if (rank < 0) {
-					continue;
-				}
-				scored.Add((entry, rank));
-			}
-
+			ScoreMatchingEntries(all, trimmed, tokens, craftableOnly, scored);
 			scored.Sort(CompareScored);
-
-			if (results.Capacity < scored.Count) {
-				results.Capacity = scored.Count;
-			}
-			for (int i = 0; i < scored.Count; i++) {
-				results.Add(scored[i].Entry);
-			}
+			CopyScoredResults(scored, results);
 		} finally {
 			scored.Clear();
 		}
@@ -169,22 +137,90 @@ internal static class FabricatorRecipeQuery {
 	/// Formats a reagent quantity with human-scaled metric units (switching to <c>kg</c> at 1000 g).
 	/// </summary>
 	public static string FormatAmount(double amount, string unit = "g") {
-		if (double.IsNaN(amount) || double.IsInfinity(amount) || amount <= 0.0001) {
-			return $"0{(string.IsNullOrEmpty(unit) ? "g" : unit)}";
-		}
-
 		string u = string.IsNullOrEmpty(unit) ? "g" : unit;
+		if (IsZeroOrInvalid(amount)) {
+			return $"0{u}";
+		}
 		if (string.Equals(u, "g", StringComparison.OrdinalIgnoreCase) && amount >= 1000.0) {
-			double kg = amount / 1000.0;
-			return kg >= 10.0
-				? $"{kg.ToString("0.#", CultureInfo.InvariantCulture)}kg"
-				: $"{kg.ToString("0.##", CultureInfo.InvariantCulture)}kg";
+			return FormatKilograms(amount);
 		}
 
-		if (amount >= 10.0 || Math.Abs(amount - Math.Round(amount)) < 0.05) {
-			return $"{Math.Round(amount).ToString("0", CultureInfo.InvariantCulture)}{u}";
+		bool whole = amount >= 10.0 || Math.Abs(amount - Math.Round(amount)) < 0.05;
+		return whole
+			? $"{Math.Round(amount).ToString("0", CultureInfo.InvariantCulture)}{u}"
+			: $"{amount.ToString("0.#", CultureInfo.InvariantCulture)}{u}";
+	}
+
+	/// <summary>Returns <c>true</c> when <paramref name="amount"/> is non-finite or effectively zero.</summary>
+	private static bool IsZeroOrInvalid(double amount) =>
+		double.IsNaN(amount) || double.IsInfinity(amount) || amount <= 0.0001;
+
+	/// <summary>Formats a gram quantity of at least 1 kg using human-scaled kilogram precision.</summary>
+	private static string FormatKilograms(double grams) {
+		double kg = grams / 1000.0;
+		string fmt = kg >= 10.0 ? "0.#" : "0.##";
+		return $"{kg.ToString(fmt, CultureInfo.InvariantCulture)}kg";
+	}
+
+	/// <summary>Populates <paramref name="results"/> alphabetically when no search query is active.</summary>
+	private static void FilterUnfiltered(
+		IReadOnlyList<FabricatorRecipeEntry> all,
+		bool craftableOnly,
+		List<FabricatorRecipeEntry> results
+	) {
+		for (int i = 0; i < all.Count; i++) {
+			FabricatorRecipeEntry entry = all[i];
+			if (!craftableOnly || entry.Craftable) {
+				results.Add(entry);
+			}
 		}
-		return $"{amount.ToString("0.#", CultureInfo.InvariantCulture)}{u}";
+		results.Sort(CompareAlphabetical);
+	}
+
+	/// <summary>Returns the thread-local scratch buffer sized for at least <paramref name="capacity"/> items.</summary>
+	private static List<(FabricatorRecipeEntry Entry, int Rank)> AcquireScratch(int capacity) {
+		List<(FabricatorRecipeEntry Entry, int Rank)> scored = _scoredScratch ??= new List<(FabricatorRecipeEntry, int)>(capacity);
+		scored.Clear();
+		if (scored.Capacity < capacity) {
+			scored.Capacity = capacity;
+		}
+		return scored;
+	}
+
+	/// <summary>Scores all matching entries into <paramref name="scored"/>.</summary>
+	private static void ScoreMatchingEntries(
+		IReadOnlyList<FabricatorRecipeEntry> all,
+		string trimmed,
+		string[] tokens,
+		bool craftableOnly,
+		List<(FabricatorRecipeEntry Entry, int Rank)> scored
+	) {
+		for (int i = 0; i < all.Count; i++) {
+			FabricatorRecipeEntry entry = all[i];
+			if (craftableOnly && !entry.Craftable) {
+				continue;
+			}
+
+			int rank = tokens == null
+				? ScoreSingleToken(entry, trimmed)
+				: ScoreMultiToken(entry, trimmed, tokens);
+			if (rank >= 0) {
+				scored.Add((entry, rank));
+			}
+		}
+	}
+
+	/// <summary>Copies sorted entries from <paramref name="scored"/> into <paramref name="results"/>.</summary>
+	private static void CopyScoredResults(
+		List<(FabricatorRecipeEntry Entry, int Rank)> scored,
+		List<FabricatorRecipeEntry> results
+	) {
+		if (results.Capacity < scored.Count) {
+			results.Capacity = scored.Count;
+		}
+		for (int i = 0; i < scored.Count; i++) {
+			results.Add(scored[i].Entry);
+		}
 	}
 
 	/// <summary>
@@ -301,4 +337,34 @@ internal static class FabricatorRecipeQuery {
 		}
 		return -1;
 	}
+}
+
+/// <summary>
+/// Presets and cycling helpers for the fabricator monitor's print-quantity specifier button
+/// (<c>INF</c> for continuous printing, or finite counts <c>x1..x50</c>).
+/// </summary>
+internal static class FabricatorPrintQuantity {
+	/// <summary>Default quantity index (<c>x1</c>) on newly mounted screens.</summary>
+	public const int DefaultIndex = 1;
+
+	private static readonly int[] Presets = { 0, 1, 2, 3, 4, 5, 10, 20, 50 };
+	private static readonly string[] Labels = { "INF", "x1", "x2", "x3", "x4", "x5", "x10", "x20", "x50" };
+
+	/// <summary>Total number of selectable quantity presets.</summary>
+	public static int Count => Presets.Length;
+
+	/// <summary>Advances <paramref name="index"/> to the next quantity preset, wrapping around.</summary>
+	public static int NextIndex(int index) {
+		int clamped = NormalizeIndex(index);
+		return (clamped + 1) % Presets.Length;
+	}
+
+	/// <summary>Returns the unit count for <paramref name="index"/> (<c>0</c> means continuous/infinite).</summary>
+	public static int GetCount(int index) => Presets[NormalizeIndex(index)];
+
+	/// <summary>Returns the ASCII-safe button label for <paramref name="index"/>.</summary>
+	public static string GetLabel(int index) => Labels[NormalizeIndex(index)];
+
+	private static int NormalizeIndex(int index) =>
+		(index >= 0 && index < Presets.Length) ? index : DefaultIndex;
 }

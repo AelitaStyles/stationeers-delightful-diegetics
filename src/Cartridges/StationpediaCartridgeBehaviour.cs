@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System.Collections.Concurrent;
+using System.Linq;
 using Assets.Scripts;
 using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Items;
@@ -45,12 +46,9 @@ internal sealed class StationpediaCartridgeBehaviour : MonoBehaviour {
 	/// Clears the cartridge lookup table on world teardown.
 	/// </summary>
 	public static void ClearSessionState() {
-		foreach (var kvp in _byCartridge) {
-			StationpediaCartridgeBehaviour behaviour = kvp.Value;
-			if (behaviour != null) {
-				behaviour._ui?.BlurSearch();
-				behaviour._inspect.Reset(behaviour._cartridge);
-			}
+		foreach (StationpediaCartridgeBehaviour behaviour in _byCartridge.Values.Where(b => b != null)) {
+			behaviour._ui?.BlurSearch();
+			behaviour._inspect.Reset(behaviour._cartridge);
 		}
 		_byCartridge.Clear();
 	}
@@ -138,7 +136,7 @@ internal sealed class StationpediaCartridgeBehaviour : MonoBehaviour {
 		}
 
 		Tablet tablet = _cartridge.Tablet;
-		if (tablet == null || !tablet.OnOff || !tablet.Powered || tablet.Screen == null || tablet.Cartridge != _cartridge) {
+		if (!IsTabletActiveForCartridge(tablet)) {
 			_inspect.Reset(_cartridge);
 			return;
 		}
@@ -146,6 +144,9 @@ internal sealed class StationpediaCartridgeBehaviour : MonoBehaviour {
 		bool wantLocal = HandheldInspectState.IsLocalInspectInputActive() || _ui.IsSearchFocused;
 		_inspect.ApplyHeldItemIk(tablet, tablet.Screen.transform, wantLocal, InspectTransitionSpeed);
 	}
+
+	private bool IsTabletActiveForCartridge(Tablet tablet) =>
+		tablet != null && tablet.OnOff && tablet.Powered && tablet.Screen != null && tablet.Cartridge == _cartridge;
 
 	/// <summary>
 	/// Resets transient inspect state and refreshes canvas sharpness when inserted into a Tablet.

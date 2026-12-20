@@ -13,12 +13,7 @@ namespace DelightfulDiegetics.Boards;
 /// </summary>
 internal static class HeavyMotherboardFormatting {
 	/// <summary>Formats a power reading in watts using human-scaled W / kW / MW units.</summary>
-	public static string FormatWatts(double watts) {
-		if (double.IsNaN(watts) || double.IsInfinity(watts) || watts < 0.0) {
-			watts = 0.0;
-		}
-		return UnitFormatting.FormatPowerWatts((float)watts);
-	}
+	public static string FormatWatts(double watts) => UnitFormatting.FormatPowerWatts((float)watts);
 
 	/// <summary>Formats a remaining duration in seconds as <c>mm:ss</c>, or <c>--:--</c> for NaN/Infinity.</summary>
 	public static string FormatDuration(double seconds) {
@@ -51,12 +46,8 @@ internal static class HeavyMotherboardFormatting {
 	}
 
 	/// <summary>Clamps map zoom scale to the supported range and formats it as a percentage label.</summary>
-	public static float ClampMapZoom(float zoom, float minZoom = 0.9f, float maxZoom = 3.0f) {
-		if (float.IsNaN(zoom) || float.IsInfinity(zoom)) return 1f;
-		if (zoom < minZoom) return minZoom;
-		if (zoom > maxZoom) return maxZoom;
-		return zoom;
-	}
+	public static float ClampMapZoom(float zoom, float minZoom = 0.9f, float maxZoom = 3.0f) =>
+		ThingLifetime.SanitizeFloat(zoom, 1f, minZoom, maxZoom);
 
 	/// <summary>Formats a zoom multiplier as an integer percentage (e.g. <c>150%</c>).</summary>
 	public static string FormatZoomPercent(float zoom) {
@@ -94,13 +85,7 @@ internal static class HeavyMotherboardFormatting {
 	}
 
 	/// <summary>Formats a 0..1 ratio as an integer percentage string.</summary>
-	public static string FormatPercent(double ratio01) {
-		if (double.IsNaN(ratio01) || double.IsInfinity(ratio01)) {
-			ratio01 = 0.0;
-		}
-		double clamped = Math.Max(0.0, Math.Min(1.0, ratio01));
-		return Math.Round(clamped * 100.0).ToString("0", CultureInfo.InvariantCulture) + "%";
-	}
+	public static string FormatPercent(double ratio01) => UnitFormatting.FormatPercent(ratio01);
 
 	/// <summary>
 	/// Projects a 2D orbital map coordinate into a padded viewport rectangle given the graph bounds.

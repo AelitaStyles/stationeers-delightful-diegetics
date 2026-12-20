@@ -1,15 +1,14 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
-using DelightfulDiegetics.Compat;
+using System;
 using System.Collections.Generic;
 using Assets.Scripts;
 using Assets.Scripts.GridSystem;
 using Assets.Scripts.Inventory;
+using DelightfulDiegetics.Compat;
 using Stationeers.UiKit;
-using TMPro;
 using UnityEngine;
-using UnityEngine.UI;
 
 namespace DelightfulDiegetics.HUD;
 
@@ -33,24 +32,10 @@ internal sealed class UnhelmetedCommsOverlay : MonoBehaviour {
 		public float Age;
 	}
 
-	/// <summary>
-	/// Pre-allocated UI row for rendering one subtitle line.
-	/// </summary>
-	private sealed class SubtitleSlot {
-		public GameObject Root;
-		public CanvasGroup Group;
-		public TextMeshProUGUI Text;
-	}
-
 	private static UnhelmetedCommsOverlay _instance;
 
 	private readonly List<SubtitleEntry> _entries = new(MaxSubtitleLines);
-	private readonly List<SubtitleSlot> _slots = new(MaxSubtitleLines);
-	private GameObject _canvasRoot;
-	private CanvasGroup _rootGroup;
-	private GameObject _composeRoot;
-	private TextMeshProUGUI _composeText;
-	private Material _subtitleFontMat;
+	private UnhelmetedCommsUiState _ui;
 	private string _lastComposeText;
 	private int _lastComposeCaret = -1;
 	private bool _lastComposeCaretVisible;
@@ -94,107 +79,6 @@ internal sealed class UnhelmetedCommsOverlay : MonoBehaviour {
 	}
 
 	/// <summary>
-	/// Builds the borderless bottom-centre subtitle stack once UIKit fonts are available.
-	/// </summary>
-	private void EnsureUiBuilt() {
-		if (_canvasRoot != null || GameManager.IsBatchMode) return;
-
-		_canvasRoot = new GameObject("DD_UnhelmetedSubtitlesCanvas");
-		_canvasRoot.transform.SetParent(transform, worldPositionStays: false);
-
-		Canvas canvas = _canvasRoot.AddComponent<Canvas>();
-		canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-		canvas.sortingOrder = -40;
-
-		CanvasScaler scaler = _canvasRoot.AddComponent<CanvasScaler>();
-		scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-		scaler.referenceResolution = new Vector2(1920f, 1080f);
-		scaler.matchWidthOrHeight = 0.5f;
-
-		_rootGroup = _canvasRoot.AddComponent<CanvasGroup>();
-		_rootGroup.interactable = false;
-		_rootGroup.blocksRaycasts = false;
-		_rootGroup.alpha = 0f;
-
-		GameObject stack = UiPrimitives.CreateChild(
-			_canvasRoot.transform,
-			"SubtitleStack",
-			typeof(RectTransform),
-			typeof(VerticalLayoutGroup)
-		);
-		RectTransform stackRect = stack.GetComponent<RectTransform>();
-		stackRect.anchorMin = new Vector2(0.5f, 0f);
-		stackRect.anchorMax = new Vector2(0.5f, 0f);
-		stackRect.pivot = new Vector2(0.5f, 0f);
-		stackRect.anchoredPosition = new Vector2(0f, 148f);
-		stackRect.sizeDelta = new Vector2(760f, 120f);
-
-		UiPrimitives.ConfigureVerticalLayout(
-			stack.GetComponent<VerticalLayoutGroup>(),
-			spacing: 4f,
-			alignment: TextAnchor.LowerCenter
-		);
-
-		TMP_FontAsset font = UiAssets.Font;
-		if (font != null && font.material != null) {
-			_subtitleFontMat = new Material(font.material) { name = "DD_SubtitleUnderlayMat" };
-			_subtitleFontMat.EnableKeyword("UNDERLAY_ON");
-			_subtitleFontMat.SetColor("_UnderlayColor", new Color(0f, 0f, 0f, 0.88f));
-			_subtitleFontMat.SetFloat("_UnderlayOffsetX", 0.65f);
-			_subtitleFontMat.SetFloat("_UnderlayOffsetY", -0.65f);
-			_subtitleFontMat.SetFloat("_UnderlayDilate", 0.35f);
-			_subtitleFontMat.SetFloat("_UnderlaySoftness", 0.25f);
-		}
-
-		for (int i = 0; i < MaxSubtitleLines; i++) {
-			GameObject row = UiPrimitives.CreateChild(
-				stack.transform,
-				$"Sub_{i}",
-				typeof(RectTransform),
-				typeof(CanvasGroup),
-				typeof(LayoutElement)
-			);
-			TextMeshProUGUI lbl = row.AddComponent<TextMeshProUGUI>();
-			if (font != null) lbl.font = font;
-			if (_subtitleFontMat != null) lbl.fontSharedMaterial = _subtitleFontMat;
-			lbl.fontSize = 18f;
-			lbl.color = new Color(0.95f, 0.96f, 0.98f, 0.96f);
-			lbl.alignment = TextAlignmentOptions.Center;
-			lbl.enableWordWrapping = true;
-			lbl.overflowMode = TextOverflowModes.Truncate;
-			lbl.raycastTarget = false;
-
-			row.SetActive(false);
-			_slots.Add(new SubtitleSlot {
-				Root = row,
-				Group = row.GetComponent<CanvasGroup>(),
-				Text = lbl
-			});
-		}
-
-		GameObject composeRow = UiPrimitives.CreateChild(
-			stack.transform,
-			"Sub_Compose",
-			typeof(RectTransform),
-			typeof(LayoutElement)
-		);
-		TextMeshProUGUI compLbl = composeRow.AddComponent<TextMeshProUGUI>();
-		if (font != null) compLbl.font = font;
-		if (_subtitleFontMat != null) compLbl.fontSharedMaterial = _subtitleFontMat;
-		compLbl.fontSize = 18f;
-		compLbl.color = new Color(0.95f, 0.96f, 0.98f, 0.98f);
-		compLbl.alignment = TextAlignmentOptions.Center;
-		compLbl.enableWordWrapping = true;
-		compLbl.overflowMode = TextOverflowModes.Truncate;
-		compLbl.raycastTarget = false;
-		composeRow.SetActive(false);
-		_composeRoot = composeRow;
-		_composeText = compLbl;
-
-		_canvasRoot.SetActive(false);
-	}
-
-	/// <summary>
 	/// Formats and appends a chat line into the rolling subtitle buffer.
 	/// </summary>
 	private void AddLine(string displayName, string chatText, bool isLocal) {
@@ -215,47 +99,57 @@ internal sealed class UnhelmetedCommsOverlay : MonoBehaviour {
 	private void Update() {
 		if (GameManager.IsBatchMode) return;
 
-		float dt = WorldManager.IsGamePaused ? 0f : Time.unscaledDeltaTime;
+		AgeEntries(WorldManager.IsGamePaused ? 0f : Time.unscaledDeltaTime);
+
+		bool isTyping = InlineCommsInputController.IsTyping && !HelmetVisorHudController.IsCommsHudActive;
+		if (!CanDisplaySubtitles(isTyping)) {
+			HideImmediate();
+			return;
+		}
+
+		EnsureUiBuilt();
+		if (_ui == null || _ui.CanvasRoot == null) return;
+
+		if (!_ui.CanvasRoot.activeSelf) {
+			_ui.CanvasRoot.SetActive(true);
+		}
+
+		float peakAlpha = UpdateSubtitleSlots(isTyping);
+		UpdateComposeRow(isTyping);
+		_ui.RootGroup.alpha = peakAlpha;
+	}
+
+	private void EnsureUiBuilt() {
+		if (_ui != null && _ui.CanvasRoot != null) return;
+		if (GameManager.IsBatchMode) return;
+		_ui = UnhelmetedCommsUiBuilder.Build(transform, MaxSubtitleLines);
+	}
+
+	private void AgeEntries(float dt) {
 		for (int i = _entries.Count - 1; i >= 0; i--) {
 			_entries[i].Age += dt;
 			if (_entries[i].Age >= TotalDuration) {
 				_entries.RemoveAt(i);
 			}
 		}
+	}
 
-		bool isTyping = InlineCommsInputController.IsTyping && !HelmetVisorHudController.IsCommsHudActive;
-		if (_entries.Count == 0 && !isTyping) {
-			HideImmediate();
-			return;
+	private bool CanDisplaySubtitles(bool isTyping) {
+		if (_entries.Count == 0 && !isTyping) return false;
+		if (!InventoryManager.ShowUi || GameManager.GameState != GameState.Running || WorldManager.IsGamePaused) {
+			return false;
 		}
+		return !CommsModCompat.HasBetterChatUI && !HelmetVisorHudController.IsCommsHudActive;
+	}
 
-		bool allowSubtitles = (_entries.Count > 0 || isTyping)
-			&& InventoryManager.ShowUi
-			&& GameManager.GameState == GameState.Running
-			&& !WorldManager.IsGamePaused
-			&& !CommsModCompat.HasBetterChatUI
-			&& !HelmetVisorHudController.IsCommsHudActive;
-
-		if (!allowSubtitles) {
-			HideImmediate();
-			return;
-		}
-
-		EnsureUiBuilt();
-		if (_canvasRoot == null) return;
-
-		if (!_canvasRoot.activeSelf) {
-			_canvasRoot.SetActive(true);
-		}
-
+	private float UpdateSubtitleSlots(bool isTyping) {
 		float peakAlpha = isTyping ? 1f : 0f;
-		for (int i = 0; i < _slots.Count; i++) {
-			SubtitleSlot slot = _slots[i];
+		List<UnhelmetedSubtitleSlot> slots = _ui.Slots;
+		for (int i = 0; i < slots.Count; i++) {
+			UnhelmetedSubtitleSlot slot = slots[i];
 			if (i < _entries.Count) {
 				SubtitleEntry entry = _entries[i];
-				float alpha = entry.Age <= HoldDuration
-					? 1f
-					: Mathf.Clamp01(1f - (entry.Age - HoldDuration) / FadeDuration);
+				float alpha = ComputeEntryAlpha(entry.Age);
 				peakAlpha = Mathf.Max(peakAlpha, alpha);
 
 				if (!slot.Root.activeSelf) slot.Root.SetActive(true);
@@ -265,33 +159,46 @@ internal sealed class UnhelmetedCommsOverlay : MonoBehaviour {
 				slot.Root.SetActive(false);
 			}
 		}
+		return peakAlpha;
+	}
 
-		if (_composeRoot != null) {
-			if (isTyping) {
-				if (!_composeRoot.activeSelf) {
-					_composeRoot.SetActive(true);
-					_lastComposeText = null;
-				}
-				if (_composeText != null) {
-					string rawText = InlineCommsInputController.CurrentText;
-					int caretPos = InlineCommsInputController.CaretPosition;
-					bool caretVis = InlineCommsInputController.IsCaretVisible;
-					if (!string.Equals(rawText, _lastComposeText, System.StringComparison.Ordinal)
-						|| caretPos != _lastComposeCaret
-						|| caretVis != _lastComposeCaretVisible) {
-						_lastComposeText = rawText;
-						_lastComposeCaret = caretPos;
-						_lastComposeCaretVisible = caretVis;
-						_composeText.text = CommsTextFormatter.FormatComposeLine(rawText, caretPos, caretVis, visorStyle: false);
-					}
-				}
-			} else if (_composeRoot.activeSelf) {
-				_composeRoot.SetActive(false);
+	private static float ComputeEntryAlpha(float age) {
+		if (age <= HoldDuration) return 1f;
+		return Mathf.Clamp01(1f - (age - HoldDuration) / FadeDuration);
+	}
+
+	private void UpdateComposeRow(bool isTyping) {
+		if (_ui.ComposeRoot == null) return;
+		if (!isTyping) {
+			if (_ui.ComposeRoot.activeSelf) {
+				_ui.ComposeRoot.SetActive(false);
 				_lastComposeText = null;
 			}
+			return;
 		}
 
-		_rootGroup.alpha = peakAlpha;
+		if (!_ui.ComposeRoot.activeSelf) {
+			_ui.ComposeRoot.SetActive(true);
+			_lastComposeText = null;
+		}
+		RefreshComposeText();
+	}
+
+	private void RefreshComposeText() {
+		if (_ui.ComposeText == null) return;
+		string rawText = InlineCommsInputController.CurrentText;
+		int caretPos = InlineCommsInputController.CaretPosition;
+		bool caretVis = InlineCommsInputController.IsCaretVisible;
+		if (string.Equals(rawText, _lastComposeText, StringComparison.Ordinal)
+			&& caretPos == _lastComposeCaret
+			&& caretVis == _lastComposeCaretVisible) {
+			return;
+		}
+
+		_lastComposeText = rawText;
+		_lastComposeCaret = caretPos;
+		_lastComposeCaretVisible = caretVis;
+		_ui.ComposeText.text = CommsTextFormatter.FormatComposeLine(rawText, caretPos, caretVis, visorStyle: false);
 	}
 
 	/// <summary>
@@ -299,9 +206,10 @@ internal sealed class UnhelmetedCommsOverlay : MonoBehaviour {
 	/// </summary>
 	private void HideImmediate() {
 		_lastComposeText = null;
-		if (_rootGroup != null) _rootGroup.alpha = 0f;
-		if (_canvasRoot != null && _canvasRoot.activeSelf) {
-			_canvasRoot.SetActive(false);
+		if (_ui == null) return;
+		if (_ui.RootGroup != null) _ui.RootGroup.alpha = 0f;
+		if (_ui.CanvasRoot != null && _ui.CanvasRoot.activeSelf) {
+			_ui.CanvasRoot.SetActive(false);
 		}
 	}
 
@@ -310,18 +218,8 @@ internal sealed class UnhelmetedCommsOverlay : MonoBehaviour {
 	/// </summary>
 	private void DisposeUi() {
 		_entries.Clear();
-		_slots.Clear();
-		if (_canvasRoot != null) {
-			Destroy(_canvasRoot);
-			_canvasRoot = null;
-		}
-		_rootGroup = null;
-		_composeRoot = null;
-		_composeText = null;
-		if (_subtitleFontMat != null) {
-			Destroy(_subtitleFontMat);
-			_subtitleFontMat = null;
-		}
+		_ui?.DestroyResources();
+		_ui = null;
 	}
 
 	/// <summary>
@@ -329,7 +227,11 @@ internal sealed class UnhelmetedCommsOverlay : MonoBehaviour {
 	/// </summary>
 	private void OnDestroy() {
 		DisposeUi();
-		if (ReferenceEquals(_instance, this)) {
+		ClearInstanceIfCurrent(this);
+	}
+
+	private static void ClearInstanceIfCurrent(UnhelmetedCommsOverlay candidate) {
+		if (ReferenceEquals(_instance, candidate)) {
 			_instance = null;
 		}
 	}

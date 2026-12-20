@@ -78,5 +78,5 @@ internal abstract class CartridgeScreenAdapter {
 	}
 
 	/// <summary>Releases any runtime textures or resources owned by this adapter.</summary>
-	public virtual void Dispose() { }
+	public virtual void Cleanup() { }
 }

@@ -18,7 +18,6 @@ internal sealed class HashDisplayAdapter : ConsoleBoardAdapter {
 
 	private GameObject _headerRow;
 	private TextMeshProUGUI _headerTitle;
-	private GameObject _thumbnailWell;
 	private RectTransform _iconRect;
 	private Image _iconImage;
 	private TextMeshProUGUI _emptySignalLabel;
@@ -39,9 +38,9 @@ internal sealed class HashDisplayAdapter : ConsoleBoardAdapter {
 		_headerRow = _headerTitle.transform.parent.gameObject;
 		_headerRow.SetActive(false);
 
-		_thumbnailWell = ScreenLayoutBuilder.CreateWell(content, "ThumbnailWell");
+		GameObject thumbnailWell = ScreenLayoutBuilder.CreateWell(content, "ThumbnailWell");
 
-		GameObject iconGo = UiPrimitives.CreateChild(_thumbnailWell.transform, "HashIcon", typeof(RectTransform), typeof(Image));
+		GameObject iconGo = UiPrimitives.CreateChild(thumbnailWell.transform, "HashIcon", typeof(RectTransform), typeof(Image));
 		_iconRect = iconGo.GetComponent<RectTransform>();
 		UiPrimitives.StretchFull(_iconRect, new Vector2(22f, 22f), new Vector2(-22f, -22f));
 		_iconImage = iconGo.GetComponent<Image>();
@@ -49,7 +48,7 @@ internal sealed class HashDisplayAdapter : ConsoleBoardAdapter {
 		_iconImage.raycastTarget = false;
 		_iconImage.enabled = false;
 
-		_wideNameLabel = UiPrimitives.CreateLabel(_thumbnailWell.transform, string.Empty, 32f, ScreenTheme.TextPrimary, FontStyles.Bold);
+		_wideNameLabel = UiPrimitives.CreateLabel(thumbnailWell.transform, string.Empty, 32f, ScreenTheme.TextPrimary, FontStyles.Bold);
 		RectTransform wideRt = _wideNameLabel.rectTransform;
 		wideRt.anchorMin = new Vector2(0.42f, 0f);
 		wideRt.anchorMax = new Vector2(1f, 1f);
@@ -64,7 +63,7 @@ internal sealed class HashDisplayAdapter : ConsoleBoardAdapter {
 		_wideNameLabel.gameObject.SetActive(false);
 
 		_emptySignalLabel = UiPrimitives.CreateCenteredLabel(
-			_thumbnailWell.transform, "NO SIGNAL", 20f, ScreenTheme.TextMuted, paddingX: 12f, paddingY: 8f, style: FontStyles.Bold);
+			thumbnailWell.transform, "NO SIGNAL", 20f, ScreenTheme.TextMuted, paddingX: 12f, paddingY: 8f, style: FontStyles.Bold);
 
 		// Dedicated lower title panel on tall (1x2) consoles so the icon stays framed above a bold multi-line label.
 		_tallTitleWell = ScreenLayoutBuilder.CreateWell(content, "HashTallTitleWell");
@@ -109,12 +108,7 @@ internal sealed class HashDisplayAdapter : ConsoleBoardAdapter {
 			return;
 		}
 
-		string customTitle = GetCustomConsoleTitle();
-		bool hasHeader = !string.IsNullOrEmpty(customTitle);
-		_headerRow.SetActive(hasHeader);
-		if (hasHeader) {
-			_headerTitle.text = customTitle;
-		}
+		UpdateHeader();
 
 		Sprite sprite = _hash.DisplayImage != null && _hash.DisplayImage.enabled
 			? _hash.DisplayImage.sprite
@@ -122,45 +116,62 @@ internal sealed class HashDisplayAdapter : ConsoleBoardAdapter {
 		string label = _hash.DisplayTitle != null ? _hash.DisplayTitle.text : string.Empty;
 
 		bool hasVisual = sprite != null;
-		bool isWide = CurrentLayout == ScreenAspectLayout.Wide;
-		bool isTall = CurrentLayout == ScreenAspectLayout.Tall;
-
 		_iconImage.sprite = sprite;
 		_iconImage.enabled = hasVisual;
 		_emptySignalLabel.gameObject.SetActive(!hasVisual);
 
+		bool isWide = CurrentLayout == ScreenAspectLayout.Wide;
+		bool isTall = CurrentLayout == ScreenAspectLayout.Tall;
 		if (hasVisual) {
-			string display = string.IsNullOrEmpty(label) ? $"Hash {_hash.Flag}" : label;
-			_itemNameLabel.gameObject.SetActive(!isWide && !isTall);
-			_wideNameLabel.gameObject.SetActive(isWide);
-			if (isTall) {
-				_tallTitleWell.SetActive(true);
-				_tallNameLabel.text = display;
-				_tallNameLabel.color = ScreenTheme.TextPrimary;
-			}
-			_itemNameLabel.text = display;
-			_itemNameLabel.color = ScreenTheme.TextPrimary;
-			_wideNameLabel.text = display;
-			_wideNameLabel.color = ScreenTheme.TextPrimary;
+			ApplyVisualSignal(label, isWide, isTall);
 		} else if (_hash.Flag != 0) {
-			string unknown = $"Unknown ({_hash.Flag})";
-			_itemNameLabel.gameObject.SetActive(!isTall);
-			_wideNameLabel.gameObject.SetActive(false);
-			if (isTall) {
-				_tallTitleWell.SetActive(true);
-				_tallNameLabel.text = unknown;
-				_tallNameLabel.color = ScreenTheme.TextMuted;
-			}
-			_itemNameLabel.text = unknown;
-			_itemNameLabel.color = ScreenTheme.TextMuted;
+			ApplyUnknownSignal(isTall);
 		} else {
-			_itemNameLabel.gameObject.SetActive(false);
-			_wideNameLabel.gameObject.SetActive(false);
-			if (isTall) {
-				_tallTitleWell.SetActive(true);
-				_tallNameLabel.text = "-";
-				_tallNameLabel.color = ScreenTheme.TextMuted;
-			}
+			ApplyEmptySignal(isTall);
 		}
+	}
+
+	private void UpdateHeader() {
+		string customTitle = GetCustomConsoleTitle();
+		bool hasHeader = !string.IsNullOrEmpty(customTitle);
+		_headerRow.SetActive(hasHeader);
+		if (hasHeader) {
+			_headerTitle.text = customTitle;
+		}
+	}
+
+	private void ApplyVisualSignal(string label, bool isWide, bool isTall) {
+		string display = string.IsNullOrEmpty(label) ? $"Hash {_hash.Flag}" : label;
+		_itemNameLabel.gameObject.SetActive(!isWide && !isTall);
+		_wideNameLabel.gameObject.SetActive(isWide);
+		SetTallLabel(isTall, display, ScreenTheme.TextPrimary);
+		_itemNameLabel.text = display;
+		_itemNameLabel.color = ScreenTheme.TextPrimary;
+		_wideNameLabel.text = display;
+		_wideNameLabel.color = ScreenTheme.TextPrimary;
+	}
+
+	private void ApplyUnknownSignal(bool isTall) {
+		string unknown = $"Unknown ({_hash.Flag})";
+		_itemNameLabel.gameObject.SetActive(!isTall);
+		_wideNameLabel.gameObject.SetActive(false);
+		SetTallLabel(isTall, unknown, ScreenTheme.TextMuted);
+		_itemNameLabel.text = unknown;
+		_itemNameLabel.color = ScreenTheme.TextMuted;
+	}
+
+	private void ApplyEmptySignal(bool isTall) {
+		_itemNameLabel.gameObject.SetActive(false);
+		_wideNameLabel.gameObject.SetActive(false);
+		SetTallLabel(isTall, "-", ScreenTheme.TextMuted);
+	}
+
+	private void SetTallLabel(bool isTall, string text, Color color) {
+		if (!isTall) {
+			return;
+		}
+		_tallTitleWell.SetActive(true);
+		_tallNameLabel.text = text;
+		_tallNameLabel.color = color;
 	}
 }

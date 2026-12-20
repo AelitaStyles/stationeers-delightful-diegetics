@@ -24,6 +24,9 @@ internal static class AnalyserScreenGeometry {
 	private const float SurfaceClearanceMeters = 0.0018f;
 	private const float MinDimensionMeters = 0.035f;
 	private const float MaxDimensionMeters = 0.55f;
+	private static readonly Vector3 VanillaPipeLcdCenter = new(-0.0009f, 0.1763f, 0.0337f);
+	private const float VanillaPipeLcdWidthMeters = 0.2382f;
+	private const float VanillaPipeLcdHeightMeters = 0.1901f;
 
 	private static readonly Dictionary<int, ScreenSurfacePose> PoseCache = new();
 
@@ -57,36 +60,44 @@ internal static class AnalyserScreenGeometry {
 	/// used as the default bottom edge when the analyser is mounted horizontally.
 	/// </summary>
 	private static Vector3? ResolveCablePortDirectionLocal(Device device, ScreenSurfacePose basePose) {
-		if (!basePose.IsValid || device.OpenEnds == null || device.OpenEnds.Count == 0) {
+		if (!basePose.IsValid) {
 			return null;
 		}
 
-		Transform root = device.transform;
-		Connection best = null;
-		for (int i = 0; i < device.OpenEnds.Count; i++) {
-			Connection conn = device.OpenEnds[i];
-			if (conn == null || conn.Transform == null) continue;
-			if (conn.ConnectionType is not (NetworkType.Data or NetworkType.Power or NetworkType.PowerAndData)) {
-				continue;
-			}
-			// Prefer the dedicated Data port (e.g. CableAnalyser's bottom connector cone) over pass-through power ends.
-			if (conn.ConnectionType == NetworkType.Data) {
-				best = conn;
-				break;
-			}
-			best ??= conn;
-		}
-
+		Connection best = FindPreferredCablePort(device);
 		if (best == null) {
 			return null;
 		}
 
-		Vector3 portLocal = root.InverseTransformPoint(best.Transform.position);
+		Vector3 portLocal = device.transform.InverseTransformPoint(best.Transform.position);
 		Vector3 delta = portLocal - basePose.LocalPosition;
 		Vector3 localNormal = -(basePose.LocalRotation * Vector3.forward);
 		Vector3 inPlane = Vector3.ProjectOnPlane(delta, localNormal);
 		return inPlane.sqrMagnitude > 1e-5f ? inPlane.normalized : null;
 	}
+
+	/// <summary>Finds the preferred data or power port on <paramref name="device"/>, favouring dedicated Data ports.</summary>
+	private static Connection FindPreferredCablePort(Device device) {
+		if (device.OpenEnds == null || device.OpenEnds.Count == 0) {
+			return null;
+		}
+
+		Connection best = null;
+		for (int i = 0; i < device.OpenEnds.Count; i++) {
+			Connection conn = device.OpenEnds[i];
+			if (conn == null || conn.Transform == null) continue;
+			if (!IsDataOrPowerConnection(conn.ConnectionType)) continue;
+			if (conn.ConnectionType == NetworkType.Data) {
+				return conn;
+			}
+			best ??= conn;
+		}
+		return best;
+	}
+
+	/// <summary>Returns <c>true</c> if <paramref name="type"/> is a data, power, or combined network port.</summary>
+	private static bool IsDataOrPowerConnection(NetworkType type) =>
+		type is NetworkType.Data or NetworkType.Power or NetworkType.PowerAndData;
 
 	/// <summary>Resolves the local LCD screen pose from the green material submesh, info collider, or primary box collider.</summary>
 	private static ScreenSurfacePose ResolveUncached(Device device) {
@@ -110,11 +121,18 @@ internal static class AnalyserScreenGeometry {
 			return boundsPose;
 		}
 
+		// When Unity restricts GetSubMesh on non-readable meshes (StructureLiquidPipeAnalyzer),
+		// use the verified vanilla PipeAnalysizer LCD face pose rather than an inverted box-collider guess.
+		if (TryBuildVanillaPipeAnalyserPose(device, out ScreenSurfacePose vanillaPipePose)) {
+			return vanillaPipePose;
+		}
+
 		if (device is CableAnalyser cable && cable.InfoCollider != null
 			&& DeviceScreenHost.TryResolveFromCollider(
 				root,
 				cable.InfoCollider,
 				out ScreenSurfacePose cableColliderPose,
+				bodyCenterHeight: 0f,
 				minWidthMeters: MinDimensionMeters,
 				maxWidthMeters: MaxDimensionMeters,
 				minHeightMeters: MinDimensionMeters,
@@ -123,12 +141,13 @@ internal static class AnalyserScreenGeometry {
 			return InsetPose(cableColliderPose, BezelInsetRatio);
 		}
 
-		Collider primaryCollider = device.GetComponentInChildren<BoxCollider>();
+		Collider primaryCollider = ComponentLookup.FindInSelfOrChildren<BoxCollider>(device, includeInactive: false);
 		if (primaryCollider != null
 			&& DeviceScreenHost.TryResolveFromCollider(
 				root,
 				primaryCollider,
 				out ScreenSurfacePose fallbackPose,
+				bodyCenterHeight: 0f,
 				minWidthMeters: MinDimensionMeters,
 				maxWidthMeters: MaxDimensionMeters,
 				minHeightMeters: MinDimensionMeters,
@@ -138,6 +157,23 @@ internal static class AnalyserScreenGeometry {
 		}
 
 		return default;
+	}
+
+	/// <summary>
+	/// Returns the verified vanilla top-face green LCD pose shared by <c>StructurePipeAnalysizer</c>
+	/// and <c>StructureLiquidPipeAnalyzer</c> when the mesh is non-readable.
+	/// </summary>
+	private static bool TryBuildVanillaPipeAnalyserPose(Device device, out ScreenSurfacePose pose) {
+		if (device is not PipeAnalysizer) {
+			pose = default;
+			return false;
+		}
+
+		float scale = 1f - BezelInsetRatio * 2f;
+		Vector3 center = VanillaPipeLcdCenter + Vector3.up * SurfaceClearanceMeters;
+		Quaternion rot = Quaternion.LookRotation(Vector3.down, Vector3.forward);
+		pose = new ScreenSurfacePose(center, rot, VanillaPipeLcdWidthMeters * scale, VanillaPipeLcdHeightMeters * scale);
+		return pose.IsValid;
 	}
 
 	/// <summary>
@@ -159,106 +195,152 @@ internal static class AnalyserScreenGeometry {
 		float bestArea = 0f;
 
 		for (int f = 0; f < filters.Length; f++) {
-			MeshFilter mf = filters[f];
-			if (mf == null || mf.sharedMesh == null) {
-				continue;
-			}
-			MeshRenderer mr = mf.GetComponent<MeshRenderer>();
-			if (mr == null) {
-				continue;
-			}
-
-			Mesh mesh = mf.sharedMesh;
-			Material[] mats = mr.sharedMaterials;
-			int subCount = Math.Min(mesh.subMeshCount, mats != null ? mats.Length : 0);
-			if (subCount <= 0) {
-				continue;
-			}
-
-			Bounds meshBounds = mesh.bounds;
-			Transform mfTf = mf.transform;
-
-			for (int s = 0; s < subCount; s++) {
-				if (!materialPredicate(mats[s])) {
-					continue;
-				}
-
-				SubMeshDescriptor desc = mesh.GetSubMesh(s);
-				Bounds b = desc.bounds;
-				Vector3 size = b.size;
-				if (size.sqrMagnitude <= 1e-8f) {
-					continue;
-				}
-
-				// Identify the thin (flat) face axis and the two in-plane tangent axes.
-				Vector3 localNormal;
-				Vector3 localRight;
-				Vector3 localUp;
-				float width;
-				float height;
-
-				if (size.y <= size.x && size.y <= size.z && size.y <= 0.008f) {
-					float sign = b.center.y >= meshBounds.center.y ? 1f : -1f;
-					localNormal = new Vector3(0f, sign, 0f);
-					localRight = new Vector3(sign, 0f, 0f);
-					localUp = Vector3.forward;
-					width = size.x;
-					height = size.z;
-				} else if (size.z <= size.x && size.z <= size.y && size.z <= 0.008f) {
-					float sign = b.center.z >= meshBounds.center.z ? 1f : -1f;
-					localNormal = new Vector3(0f, 0f, sign);
-					localRight = new Vector3(-sign, 0f, 0f);
-					localUp = Vector3.up;
-					width = size.x;
-					height = size.y;
-				} else if (size.x <= size.y && size.x <= size.z && size.x <= 0.008f) {
-					float sign = b.center.x >= meshBounds.center.x ? 1f : -1f;
-					localNormal = new Vector3(sign, 0f, 0f);
-					localRight = new Vector3(0f, 0f, sign);
-					localUp = Vector3.up;
-					width = size.z;
-					height = size.y;
-				} else {
-					continue;
-				}
-
-				Vector3 worldCenter = mfTf.TransformPoint(b.center);
-				Vector3 worldNormal = mfTf.TransformDirection(localNormal).normalized;
-				Vector3 worldRight = mfTf.TransformVector(localRight * width);
-				Vector3 worldUp = mfTf.TransformVector(localUp * height);
-
-				Vector3 rootRight = root.InverseTransformVector(worldRight);
-				Vector3 rootUp = root.InverseTransformVector(worldUp);
-				float rootWidth = rootRight.magnitude;
-				float rootHeight = rootUp.magnitude;
-
-				if (rootWidth < MinDimensionMeters || rootHeight < MinDimensionMeters
-					|| rootWidth > MaxDimensionMeters || rootHeight > MaxDimensionMeters) {
-					continue;
-				}
-
-				float area = rootWidth * rootHeight;
-				if (area <= bestArea) {
-					continue;
-				}
-
-				Vector3 rootNormal = root.InverseTransformDirection(worldNormal).normalized;
-				Vector3 rootUpNorm = Vector3.ProjectOnPlane(rootUp, rootNormal).normalized;
-				if (rootUpNorm.sqrMagnitude < 1e-5f) {
-					continue;
-				}
-
-				Vector3 rootCenter = root.InverseTransformPoint(worldCenter) + rootNormal * SurfaceClearanceMeters;
-				Quaternion rootRot = Quaternion.LookRotation(-rootNormal, rootUpNorm);
-				float scale = 1f - BezelInsetRatio * 2f;
-
-				bestArea = area;
-				pose = new ScreenSurfacePose(rootCenter, rootRot, rootWidth * scale, rootHeight * scale);
-			}
+			EvaluateFilterSubmeshes(root, filters[f], materialPredicate, ref bestArea, ref pose);
 		}
 
 		return bestArea > 0f && pose.IsValid;
 	}
+
+	/// <summary>Inspects matching submeshes on <paramref name="mf"/> and updates the best flat-face pose.</summary>
+	private static void EvaluateFilterSubmeshes(
+		Transform root,
+		MeshFilter mf,
+		Func<Material, bool> materialPredicate,
+		ref float bestArea,
+		ref ScreenSurfacePose bestPose
+	) {
+		if (mf == null || mf.sharedMesh == null) return;
+		MeshRenderer mr = mf.GetComponent<MeshRenderer>();
+		if (mr == null) return;
+
+		Mesh mesh = mf.sharedMesh;
+		Material[] mats = mr.sharedMaterials;
+		int subCount = Math.Min(mesh.subMeshCount, mats != null ? mats.Length : 0);
+		Bounds meshBounds = mesh.bounds;
+		Transform mfTf = mf.transform;
+
+		for (int s = 0; s < subCount; s++) {
+			if (!materialPredicate(mats[s])) continue;
+			if (!TryGetSubmeshBounds(mesh, s, out Bounds submeshBounds)) continue;
+			if (!TryBuildSubmeshPose(root, mfTf, submeshBounds, meshBounds, out ScreenSurfacePose candidate, out float area)) {
+				continue;
+			}
+			if (area > bestArea) {
+				bestArea = area;
+				bestPose = candidate;
+			}
+		}
+	}
+
+	/// <summary>Safely reads <see cref="Mesh.GetSubMesh(int)"/> bounds without throwing on non-readable meshes.</summary>
+	private static bool TryGetSubmeshBounds(Mesh mesh, int submeshIndex, out Bounds bounds) {
+		try {
+			bounds = mesh.GetSubMesh(submeshIndex).bounds;
+			return bounds.size.sqrMagnitude > 1e-8f;
+		} catch (Exception) {
+			bounds = default;
+			return false;
+		}
+	}
+
+	/// <summary>Builds a candidate <see cref="ScreenSurfacePose"/> from a flat axis-aligned submesh bounding box.</summary>
+	private static bool TryBuildSubmeshPose(
+		Transform root,
+		Transform mfTf,
+		Bounds submeshBounds,
+		Bounds meshBounds,
+		out ScreenSurfacePose pose,
+		out float area
+	) {
+		pose = default;
+		area = 0f;
+
+		if (!TryExtractFlatFaceAxes(submeshBounds, meshBounds, out Vector3 localNormal, out Vector3 localRight, out Vector3 localUp, out float width, out float height)) {
+			return false;
+		}
+
+		Vector3 rootRight = root.InverseTransformVector(mfTf.TransformVector(localRight * width));
+		Vector3 rootUp = root.InverseTransformVector(mfTf.TransformVector(localUp * height));
+		float rootWidth = rootRight.magnitude;
+		float rootHeight = rootUp.magnitude;
+		if (!IsValidDimension(rootWidth) || !IsValidDimension(rootHeight)) {
+			return false;
+		}
+
+		Vector3 worldNormal = mfTf.TransformDirection(localNormal).normalized;
+		Vector3 rootNormal = root.InverseTransformDirection(worldNormal).normalized;
+		Vector3 rootUpNorm = Vector3.ProjectOnPlane(rootUp, rootNormal).normalized;
+		if (rootUpNorm.sqrMagnitude < 1e-5f) {
+			return false;
+		}
+
+		Vector3 worldCenter = mfTf.TransformPoint(submeshBounds.center);
+		Vector3 rootCenter = root.InverseTransformPoint(worldCenter) + rootNormal * SurfaceClearanceMeters;
+		Quaternion rootRot = Quaternion.LookRotation(-rootNormal, rootUpNorm);
+		float scale = 1f - BezelInsetRatio * 2f;
+
+		area = rootWidth * rootHeight;
+		pose = new ScreenSurfacePose(rootCenter, rootRot, rootWidth * scale, rootHeight * scale);
+		return true;
+	}
+
+	/// <summary>Returns <c>true</c> if <paramref name="meters"/> lies within the allowed analyser LCD size range.</summary>
+	private static bool IsValidDimension(float meters) =>
+		meters >= MinDimensionMeters && meters <= MaxDimensionMeters;
+
+	/// <summary>Identifies the thin flat face axis and in-plane tangent axes for an axis-aligned submesh box.</summary>
+	private static bool TryExtractFlatFaceAxes(
+		Bounds b,
+		Bounds meshBounds,
+		out Vector3 localNormal,
+		out Vector3 localRight,
+		out Vector3 localUp,
+		out float width,
+		out float height
+	) {
+		Vector3 size = b.size;
+		if (size.sqrMagnitude <= 1e-8f) {
+			localNormal = localRight = localUp = Vector3.zero;
+			width = height = 0f;
+			return false;
+		}
+
+		if (IsThinAxis(size.y, size.x, size.z)) {
+			float sign = b.center.y >= meshBounds.center.y ? 1f : -1f;
+			localNormal = new Vector3(0f, sign, 0f);
+			localRight = new Vector3(sign, 0f, 0f);
+			localUp = Vector3.forward;
+			width = size.x;
+			height = size.z;
+			return true;
+		}
+		if (IsThinAxis(size.z, size.x, size.y)) {
+			float sign = b.center.z >= meshBounds.center.z ? 1f : -1f;
+			localNormal = new Vector3(0f, 0f, sign);
+			localRight = new Vector3(-sign, 0f, 0f);
+			localUp = Vector3.up;
+			width = size.x;
+			height = size.y;
+			return true;
+		}
+		if (IsThinAxis(size.x, size.y, size.z)) {
+			float sign = b.center.x >= meshBounds.center.x ? 1f : -1f;
+			localNormal = new Vector3(sign, 0f, 0f);
+			localRight = new Vector3(0f, 0f, sign);
+			localUp = Vector3.up;
+			width = size.z;
+			height = size.y;
+			return true;
+		}
+
+		localNormal = localRight = localUp = Vector3.zero;
+		width = height = 0f;
+		return false;
+	}
+
+	/// <summary>Returns <c>true</c> when <paramref name="axis"/> is the smallest extent and flat enough to be an LCD face.</summary>
+	private static bool IsThinAxis(float axis, float otherA, float otherB) =>
+		axis <= otherA && axis <= otherB && axis <= 0.008f;
 
 	/// <summary>Returns <c>true</c> if <paramref name="mat"/> looks like a green LCD face material on an analyser.</summary>
 	internal static bool IsLikelyGreenScreenMaterial(Material mat) {

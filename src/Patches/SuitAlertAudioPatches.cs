@@ -1,20 +1,21 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
-using DelightfulDiegetics.HUD;
-using Stationeers.SensoryKit;
 using System;
 using System.Collections.Generic;
 using Assets.Scripts;
+using Assets.Scripts.Atmospherics;
 using Assets.Scripts.GridSystem;
 using Assets.Scripts.Inventory;
 using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Clothing;
 using Assets.Scripts.Objects.Entities;
 using Assets.Scripts.UI;
+using DelightfulDiegetics.HUD;
 using HarmonyLib;
 using Sound;
 using Stationeers.ModKit;
+using Stationeers.SensoryKit;
 using UnityEngine;
 
 namespace DelightfulDiegetics.Patches;
@@ -42,26 +43,6 @@ internal static class SuitAlertAudioPatches {
 	private static GameObject _unwornVoiceHost;
 	private static AudioSource _unwornVoiceSource;
 	private static SuitVoiceFollower _unwornVoiceFollower;
-
-	/// <summary>
-	/// Keeps the 3D unworn-suit voice <see cref="AudioSource"/> positioned on the speaking suit while playing.
-	/// </summary>
-	private sealed class SuitVoiceFollower : MonoBehaviour {
-		public Transform Target;
-		public AudioSource Source;
-
-		/// <summary>
-		/// Tracks the speaking suit's world position while playback is active, then clears the reference.
-		/// </summary>
-		private void LateUpdate() {
-			if (Target == null) return;
-			if (Source != null && !Source.isPlaying) {
-				Target = null;
-				return;
-			}
-			transform.position = Target.position;
-		}
-	}
 
 	/// <summary>
 	/// Clears tracked live suits and stops any in-flight unworn suit voice audio on world unload.
@@ -110,39 +91,18 @@ internal static class SuitAlertAudioPatches {
 		if (!human.IsAlive()) return false;
 
 		Vector3 playerPos = human.Position;
-		var playerAtmos = human.WorldAtmosphere;
+		Atmosphere playerAtmos = human.WorldAtmosphere;
 		float bestDistSq = MaxUnwornSuitRangeSq;
 		Thing bestThing = null;
 		bool bestCarried = false;
 
 		foreach (ISuit candidate in LiveSuits) {
-			if (candidate is UnityEngine.Object unitySuit && unitySuit == null) continue;
-			if (!PlayerStateHelper.IsSuitPowered(candidate) || ReferenceEquals(candidate, human.Suit)) continue;
-			if (candidate.AsThing is not DynamicThing suitThing || !suitThing.IsAlive()) continue;
-
-			Thing rootParent = suitThing.RootParent;
-			bool onLocalPlayer = ReferenceEquals(rootParent, human);
-
-			// Ignore suits worn or carried by remote players.
-			if (!onLocalPlayer && rootParent is Human) continue;
-
-			Thing anchorThing = rootParent != null ? rootParent : suitThing;
-			Transform anchor = anchorThing.ThingTransform;
-			if (anchor == null) continue;
-
-			float distSq = (anchor.position - playerPos).sqrMagnitude;
-			if (distSq > bestDistSq) continue;
-
-			if (!onLocalPlayer) {
-				var suitAtmos = suitThing.WorldAtmosphere;
-				if (!ReferenceEquals(playerAtmos, suitAtmos)) {
-					continue;
-				}
+			if (!TryEvaluateUnwornSuitCandidate(candidate, human, playerPos, playerAtmos, bestDistSq, out Thing anchor, out float distSq, out bool carried)) {
+				continue;
 			}
-
 			bestDistSq = distSq;
-			bestThing = anchorThing;
-			bestCarried = onLocalPlayer;
+			bestThing = anchor;
+			bestCarried = carried;
 		}
 
 		if (bestThing == null) return false;
@@ -152,74 +112,73 @@ internal static class SuitAlertAudioPatches {
 	}
 
 	/// <summary>
+	/// Validates a single live suit candidate against range, power, ownership, and shared atmosphere checks.
+	/// </summary>
+	private static bool TryEvaluateUnwornSuitCandidate(
+		ISuit candidate,
+		Human human,
+		Vector3 playerPos,
+		Atmosphere playerAtmos,
+		float maxDistSq,
+		out Thing anchorThing,
+		out float distSq,
+		out bool onLocalPlayer
+	) {
+		anchorThing = null;
+		distSq = 0f;
+		onLocalPlayer = false;
+
+		if (!IsEligibleUnwornSuit(candidate, human, out DynamicThing suitThing)) return false;
+
+		Thing rootParent = suitThing.RootParent;
+		onLocalPlayer = ReferenceEquals(rootParent, human);
+		if (!onLocalPlayer && rootParent is Human) return false;
+
+		anchorThing = rootParent != null ? rootParent : suitThing;
+		Transform anchor = anchorThing.ThingTransform;
+		if (anchor == null) return false;
+
+		distSq = (anchor.position - playerPos).sqrMagnitude;
+		return distSq <= maxDistSq && (onLocalPlayer || ReferenceEquals(playerAtmos, suitThing.WorldAtmosphere));
+	}
+
+	/// <summary>Returns whether <paramref name="candidate"/> is a live, powered suit other than the one worn by <paramref name="human"/>.</summary>
+	private static bool IsEligibleUnwornSuit(ISuit candidate, Human human, out DynamicThing suitThing) {
+		suitThing = null;
+		if (candidate is UnityEngine.Object unitySuit && unitySuit == null) return false;
+		if (!PlayerStateHelper.IsSuitPowered(candidate) || ReferenceEquals(candidate, human.Suit)) return false;
+		if (candidate.AsThing is not DynamicThing dynamicSuit || !dynamicSuit.IsAlive()) return false;
+		suitThing = dynamicSuit;
+		return true;
+	}
+
+	/// <summary>
 	/// Evaluates <paramref name="predicate"/> across all environmental atmospheric <see cref="StatusUpdate"/> slots.
 	/// </summary>
 	private static bool TryMatchEnvironmentalUpdate(StatusUpdates mgr, Func<StatusUpdate, bool> predicate, bool criticalOnly = false) {
 		if (mgr == null) return false;
-		if (predicate(mgr.PressureLowCritical)
+		if (MatchesCriticalEnvironmentalUpdate(mgr, predicate)) return true;
+		return !criticalOnly && MatchesWarningEnvironmentalUpdate(mgr, predicate);
+	}
+
+	/// <summary>Checks critical atmospheric hazard <see cref="StatusUpdate"/> slots against <paramref name="predicate"/>.</summary>
+	private static bool MatchesCriticalEnvironmentalUpdate(StatusUpdates mgr, Func<StatusUpdate, bool> predicate) {
+		return predicate(mgr.PressureLowCritical)
 			|| predicate(mgr.PressureHighCritical)
 			|| predicate(mgr.TemperatureLowCritical)
 			|| predicate(mgr.TemperatureHighCritical)
 			|| predicate(mgr.ToxinsCritical)
-			|| predicate(mgr.OxygenCritical)) {
-			return true;
-		}
-		if (criticalOnly) return false;
+			|| predicate(mgr.OxygenCritical);
+	}
+
+	/// <summary>Checks warning atmospheric hazard <see cref="StatusUpdate"/> slots against <paramref name="predicate"/>.</summary>
+	private static bool MatchesWarningEnvironmentalUpdate(StatusUpdates mgr, Func<StatusUpdate, bool> predicate) {
 		return predicate(mgr.PressureLowWarning)
 			|| predicate(mgr.PressureHighWarning)
 			|| predicate(mgr.TemperatureLowWarning)
 			|| predicate(mgr.TemperatureHighWarning)
 			|| predicate(mgr.ToxinsWarning)
 			|| predicate(mgr.OxygenWarning);
-	}
-
-	/// <summary>
-	/// Returns <c>true</c> if <paramref name="update"/> is an environmental atmospheric hazard alert
-	/// rather than a player biometric or worn-gear alert.
-	/// </summary>
-	private static bool IsEnvironmentalStatusUpdate(StatusUpdate update) =>
-		update != null && TryMatchEnvironmentalUpdate(StatusUpdates.Instance, u => ReferenceEquals(update, u));
-
-	/// <summary>
-	/// Returns <c>true</c> if <paramref name="clip"/> belongs to an environmental atmospheric hazard alert.
-	/// </summary>
-	private static bool IsEnvironmentalAlertClip(AudioClip clip) =>
-		clip != null && TryMatchEnvironmentalUpdate(StatusUpdates.Instance, u => u != null && ReferenceEquals(clip, u.AudioAlert));
-
-	/// <summary>
-	/// Returns <c>true</c> if any environmental critical <see cref="StatusUpdate"/> is currently flashing.
-	/// </summary>
-	private static bool HasActiveEnvironmentalCritical() =>
-		TryMatchEnvironmentalUpdate(StatusUpdates.Instance, u => u != null && u._lastFlashState, criticalOnly: true);
-
-	/// <summary>
-	/// Returns a persistent 3D spatialised <see cref="AudioSource"/> positioned at <paramref name="suitTransform"/>
-	/// so unworn powered suits play environmental voice callouts from their physical location.
-	/// </summary>
-	private static AudioSource PrepareUnwornSuitVoiceSource(AudioSource template2DSource, Transform suitTransform, bool carriedByPlayer) {
-		if (_unwornVoiceHost == null) {
-			_unwornVoiceHost = new GameObject("DelightfulDiegetics_UnwornSuitVoice");
-			UnityEngine.Object.DontDestroyOnLoad(_unwornVoiceHost);
-			_unwornVoiceSource = _unwornVoiceHost.AddComponent<AudioSource>();
-			_unwornVoiceSource.playOnAwake = false;
-			_unwornVoiceSource.rolloffMode = AudioRolloffMode.Linear;
-			_unwornVoiceSource.minDistance = 1.6f;
-			_unwornVoiceSource.maxDistance = 22f;
-			_unwornVoiceSource.dopplerLevel = 0f;
-			_unwornVoiceFollower = _unwornVoiceHost.AddComponent<SuitVoiceFollower>();
-			_unwornVoiceFollower.Source = _unwornVoiceSource;
-		}
-
-		if (template2DSource != null) {
-			_unwornVoiceSource.outputAudioMixerGroup = template2DSource.outputAudioMixerGroup;
-			_unwornVoiceSource.volume = carriedByPlayer ? template2DSource.volume * 0.78f : template2DSource.volume;
-			_unwornVoiceSource.pitch = template2DSource.pitch;
-		}
-
-		_unwornVoiceSource.spatialBlend = carriedByPlayer ? 0.35f : 0.92f;
-		_unwornVoiceHost.transform.position = suitTransform.position;
-		_unwornVoiceFollower.Target = suitTransform;
-		return _unwornVoiceSource;
 	}
 
 	/// <summary>
@@ -245,9 +204,7 @@ internal static class SuitAlertAudioPatches {
 	/// </summary>
 	[HarmonyPatch(typeof(SuitBase), nameof(SuitBase.Awake))]
 	private static class SuitBaseAwakePatch {
-		/// <summary>
-		/// Adds the spawned suit to the live suit registry.
-		/// </summary>
+		/// <summary>Adds the spawned suit to the live suit registry.</summary>
 		[HarmonyPostfix]
 		private static void Postfix(SuitBase __instance) => RegisterLiveSuit(__instance);
 	}
@@ -257,9 +214,7 @@ internal static class SuitAlertAudioPatches {
 	/// </summary>
 	[HarmonyPatch(typeof(SuitBase), nameof(SuitBase.OnDestroy))]
 	private static class SuitBaseOnDestroyPatch {
-		/// <summary>
-		/// Removes the destroyed suit from the live suit registry.
-		/// </summary>
+		/// <summary>Removes the destroyed suit from the live suit registry.</summary>
 		[HarmonyPrefix]
 		private static void Prefix(SuitBase __instance) => UnregisterLiveSuit(__instance);
 	}
@@ -269,9 +224,7 @@ internal static class SuitAlertAudioPatches {
 	/// </summary>
 	[HarmonyPatch(typeof(Suit), nameof(Suit.Awake))]
 	private static class SuitAwakePatch {
-		/// <summary>
-		/// Adds the spawned suit to the live suit registry.
-		/// </summary>
+		/// <summary>Adds the spawned suit to the live suit registry.</summary>
 		[HarmonyPostfix]
 		private static void Postfix(Suit __instance) => RegisterLiveSuit(__instance);
 	}
@@ -281,9 +234,7 @@ internal static class SuitAlertAudioPatches {
 	/// </summary>
 	[HarmonyPatch(typeof(Suit), nameof(Suit.OnDestroy))]
 	private static class SuitOnDestroyPatch {
-		/// <summary>
-		/// Removes the destroyed suit from the live suit registry.
-		/// </summary>
+		/// <summary>Removes the destroyed suit from the live suit registry.</summary>
 		[HarmonyPrefix]
 		private static void Prefix(Suit __instance) => UnregisterLiveSuit(__instance);
 	}
@@ -292,17 +243,13 @@ internal static class SuitAlertAudioPatches {
 	/// Scopes synchronous <see cref="StatusUpdate.RunStaticState(bool, bool)"/> calls so <see cref="UiAudioNotifyPatch"/>
 	/// can distinguish environmental warnings from player-specific warnings.
 	/// </summary>
-	[HarmonyPatch(typeof(StatusUpdate), nameof(StatusUpdate.RunStaticState), new[] { typeof(bool), typeof(bool) })]
+	[HarmonyPatch(typeof(StatusUpdate), nameof(StatusUpdate.RunStaticState), typeof(bool), typeof(bool))]
 	private static class StatusUpdateRunStaticPairPatch {
-		/// <summary>
-		/// Records the active <see cref="StatusUpdate"/> for the duration of the call.
-		/// </summary>
+		/// <summary>Records the active <see cref="StatusUpdate"/> for the duration of the call.</summary>
 		[HarmonyPrefix]
 		private static void Prefix(StatusUpdate __instance) => _currentStaticStatusUpdate = __instance;
 
-		/// <summary>
-		/// Clears the scoped <see cref="StatusUpdate"/> reference.
-		/// </summary>
+		/// <summary>Clears the scoped <see cref="StatusUpdate"/> reference.</summary>
 		[HarmonyFinalizer]
 		private static void Finalizer() => _currentStaticStatusUpdate = null;
 	}
@@ -310,17 +257,13 @@ internal static class SuitAlertAudioPatches {
 	/// <summary>
 	/// Scopes synchronous <see cref="StatusUpdate.RunStaticState(bool)"/> calls for notice beeps.
 	/// </summary>
-	[HarmonyPatch(typeof(StatusUpdate), nameof(StatusUpdate.RunStaticState), new[] { typeof(bool) })]
+	[HarmonyPatch(typeof(StatusUpdate), nameof(StatusUpdate.RunStaticState), typeof(bool))]
 	private static class StatusUpdateRunStaticSinglePatch {
-		/// <summary>
-		/// Records the active <see cref="StatusUpdate"/> for the duration of the call.
-		/// </summary>
+		/// <summary>Records the active <see cref="StatusUpdate"/> for the duration of the call.</summary>
 		[HarmonyPrefix]
 		private static void Prefix(StatusUpdate __instance) => _currentStaticStatusUpdate = __instance;
 
-		/// <summary>
-		/// Clears the scoped <see cref="StatusUpdate"/> reference.
-		/// </summary>
+		/// <summary>Clears the scoped <see cref="StatusUpdate"/> reference.</summary>
 		[HarmonyFinalizer]
 		private static void Finalizer() => _currentStaticStatusUpdate = null;
 	}
@@ -332,9 +275,7 @@ internal static class SuitAlertAudioPatches {
 	/// </summary>
 	[HarmonyPatch(typeof(StatusUpdates), nameof(StatusUpdates.PlaySound))]
 	private static class StatusUpdatesPlaySoundPatch {
-		/// <summary>
-		/// Routes or suppresses suit voice callouts based on worn or nearby powered suits.
-		/// </summary>
+		/// <summary>Routes or suppresses suit voice callouts based on worn or nearby powered suits.</summary>
 		[HarmonyPrefix]
 		private static bool Prefix(ref AudioSource audioSource, AudioClip audioClip, bool force) {
 			if (GameManager.IsBatchMode) return true;
@@ -354,6 +295,40 @@ internal static class SuitAlertAudioPatches {
 
 			return false;
 		}
+
+		/// <summary>Returns <c>true</c> if <paramref name="clip"/> belongs to an environmental atmospheric hazard alert.</summary>
+		private static bool IsEnvironmentalAlertClip(AudioClip clip) =>
+			clip != null && TryMatchEnvironmentalUpdate(StatusUpdates.Instance, u => u != null && ReferenceEquals(clip, u.AudioAlert));
+
+		/// <summary>
+		/// Returns a persistent 3D spatialised <see cref="AudioSource"/> positioned at <paramref name="suitTransform"/>
+		/// so unworn powered suits play environmental voice callouts from their physical location.
+		/// </summary>
+		private static AudioSource PrepareUnwornSuitVoiceSource(AudioSource template2DSource, Transform suitTransform, bool carriedByPlayer) {
+			if (_unwornVoiceHost == null) {
+				_unwornVoiceHost = new GameObject("DelightfulDiegetics_UnwornSuitVoice");
+				UnityEngine.Object.DontDestroyOnLoad(_unwornVoiceHost);
+				_unwornVoiceSource = _unwornVoiceHost.AddComponent<AudioSource>();
+				_unwornVoiceSource.playOnAwake = false;
+				_unwornVoiceSource.rolloffMode = AudioRolloffMode.Linear;
+				_unwornVoiceSource.minDistance = 1.6f;
+				_unwornVoiceSource.maxDistance = 22f;
+				_unwornVoiceSource.dopplerLevel = 0f;
+				_unwornVoiceFollower = _unwornVoiceHost.AddComponent<SuitVoiceFollower>();
+				_unwornVoiceFollower.Source = _unwornVoiceSource;
+			}
+
+			if (template2DSource != null) {
+				_unwornVoiceSource.outputAudioMixerGroup = template2DSource.outputAudioMixerGroup;
+				_unwornVoiceSource.volume = carriedByPlayer ? template2DSource.volume * 0.78f : template2DSource.volume;
+				_unwornVoiceSource.pitch = template2DSource.pitch;
+			}
+
+			_unwornVoiceSource.spatialBlend = carriedByPlayer ? 0.35f : 0.92f;
+			_unwornVoiceHost.transform.position = suitTransform.position;
+			_unwornVoiceFollower.Target = suitTransform;
+			return _unwornVoiceSource;
+		}
 	}
 
 	/// <summary>
@@ -362,9 +337,7 @@ internal static class SuitAlertAudioPatches {
 	/// </summary>
 	[HarmonyPatch(typeof(UIAudioManager), nameof(UIAudioManager.Play))]
 	private static class UiAudioNotifyPatch {
-		/// <summary>
-		/// Suppresses robotic notification beeps when neither worn nor nearby powered suits justify them.
-		/// </summary>
+		/// <summary>Suppresses robotic notification beeps when neither worn nor nearby powered suits justify them.</summary>
 		[HarmonyPrefix]
 		private static bool Prefix(int clipNameHash, ref PooledAudioSource __result) {
 			if (GameManager.IsBatchMode) return true;
@@ -384,6 +357,21 @@ internal static class SuitAlertAudioPatches {
 			__result = null;
 			return false;
 		}
+
+		/// <summary>Returns <c>true</c> if <paramref name="update"/> is an environmental atmospheric hazard alert.</summary>
+		private static bool IsEnvironmentalStatusUpdate(StatusUpdate update) =>
+			update != null && TryMatchEnvironmentalUpdate(StatusUpdates.Instance, u => ReferenceEquals(update, u));
+
+		/// <summary>Returns <c>true</c> if any environmental critical <see cref="StatusUpdate"/> is currently flashing.</summary>
+		private static bool HasActiveEnvironmentalCritical() =>
+			TryMatchEnvironmentalUpdate(StatusUpdates.Instance, u => u != null && u._lastFlashState, criticalOnly: true);
+
+		/// <summary>Returns <c>true</c> if <paramref name="hash"/> matches one of the vanilla <c>SFX_UI_Notify_*</c> beep clips.</summary>
+		private static bool IsRoboticNotifyHash(int hash) =>
+			hash == NotifyWarningHash
+			|| hash == NotifyNoticeHash
+			|| hash == NotifyCriticalHash
+			|| hash == NotifyCriticalRepeaterHash;
 	}
 
 	/// <summary>
@@ -392,9 +380,7 @@ internal static class SuitAlertAudioPatches {
 	/// </summary>
 	[HarmonyPatch(typeof(SuitBase), nameof(SuitBase.SoundAlert), MethodType.Setter)]
 	private static class SuitBaseSoundAlertPatch {
-		/// <summary>
-		/// Forwards non-zero <see cref="SuitBase.SoundAlert"/> writes to <see cref="HelmetVisorHudController"/>.
-		/// </summary>
+		/// <summary>Forwards non-zero <see cref="SuitBase.SoundAlert"/> writes to <see cref="HelmetVisorHudController"/>.</summary>
 		[HarmonyPostfix]
 		private static void Postfix(SuitBase __instance, byte value) {
 			if (GameManager.IsBatchMode || ReferenceEquals(__instance, null) || value == 0) return;
@@ -407,22 +393,32 @@ internal static class SuitAlertAudioPatches {
 	/// </summary>
 	[HarmonyPatch(typeof(AdvancedSuit), nameof(AdvancedSuit.SoundAlert), MethodType.Setter)]
 	private static class AdvancedSuitSoundAlertPatch {
-		/// <summary>
-		/// Forwards non-zero <see cref="AdvancedSuit.SoundAlert"/> writes to <see cref="HelmetVisorHudController"/>.
-		/// </summary>
+		/// <summary>Forwards non-zero <see cref="AdvancedSuit.SoundAlert"/> writes to <see cref="HelmetVisorHudController"/>.</summary>
 		[HarmonyPostfix]
 		private static void Postfix(AdvancedSuit __instance, byte value) {
 			if (GameManager.IsBatchMode || ReferenceEquals(__instance, null) || value == 0) return;
 			HelmetVisorHudController.NotifySuitSoundAlert(__instance.ReferenceId, value);
 		}
 	}
+}
 
-	/// <summary>
-	/// Returns <c>true</c> if <paramref name="hash"/> matches one of the vanilla <c>SFX_UI_Notify_*</c> beep clips.
-	/// </summary>
-	private static bool IsRoboticNotifyHash(int hash) =>
-		hash == NotifyWarningHash
-		|| hash == NotifyNoticeHash
-		|| hash == NotifyCriticalHash
-		|| hash == NotifyCriticalRepeaterHash;
+/// <summary>
+/// Keeps the 3D unworn-suit voice <see cref="AudioSource"/> positioned on the speaking suit while playing.
+/// </summary>
+internal sealed class SuitVoiceFollower : MonoBehaviour {
+	/// <summary>Transform of the speaking unworn suit.</summary>
+	public Transform Target { get; set; }
+
+	/// <summary>Audio source playing the spatialised voice callout.</summary>
+	public AudioSource Source { get; set; }
+
+	/// <summary>Tracks the speaking suit's world position while playback is active, then clears the reference.</summary>
+	public void LateUpdate() {
+		if (Target == null) return;
+		if (Source != null && !Source.isPlaying) {
+			Target = null;
+			return;
+		}
+		transform.position = Target.position;
+	}
 }

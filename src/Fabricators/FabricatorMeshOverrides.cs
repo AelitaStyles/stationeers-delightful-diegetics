@@ -1,45 +1,22 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
-using System;
-using System.Collections.Generic;
-using System.Reflection;
 using Assets.Scripts;
 using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Electrical;
 using Stationeers.ModKit;
-using Stationeers.PrefabKit;
 using UnityEngine;
-using Object = UnityEngine.Object;
+using UnityEngine.Rendering;
 
 namespace DelightfulDiegetics.Fabricators;
 
 /// <summary>
-/// Loads custom MkI printer fascia meshes from the embedded <c>delightfuldiegetics.assets</c> AssetBundle
-/// and applies them to legacy button-box survival printers, replacing the chunky button bay with
-/// a built-in CRT monitor recess and <c>DiegeticMonitor</c> backing quad.
+/// Applies custom MkI printer fascia meshes from <see cref="FabricatorMeshAssetCache"/> to legacy
+/// button-box survival printers, replacing the chunky button bay with a built-in CRT monitor recess
+/// and <c>DiegeticMonitor</c> backing quad.
 /// </summary>
 internal static class FabricatorMeshOverrides {
-	/// <summary>Cached replacement body and CRT monitor meshes loaded for one printer prefab.</summary>
-	private sealed class OverrideAssets {
-		public Mesh BodyMesh;
-		public Mesh MonitorMesh;
-		public Vector3 MonitorPos;
-		public Quaternion MonitorRot = Quaternion.identity;
-		public Vector3 MonitorScale = Vector3.one;
-	}
-
 	internal const string MonitorChildName = "DiegeticMonitor";
-
-	private static readonly Dictionary<string, string> PrefabToAssetName = new(StringComparer.Ordinal) {
-		["StructureAutolathe"] = "Autolathe",
-		["StructureElectronicsPrinter"] = "ElectronicsPrinter",
-		["StructureHydraulicPipeBender"] = "HydraulicPipeBender",
-		["StructureToolManufactory"] = "ToolManufactory",
-		["StructureSecurityPrinter"] = "SecurityPrinter",
-		["StructureAutomatedOven"] = "AutomatedOven",
-		["StructureAdvancedPackagingMachine"] = "AdvancedPackagingMachine"
-	};
 
 	private static readonly string[] HiddenMkIButtons = {
 		"BoxColliderActivateRendererTrigger",
@@ -51,20 +28,14 @@ internal static class FabricatorMeshOverrides {
 		"BoxColliderTriggerInfo8"
 	};
 
-	private static readonly EmbeddedAssetPack AssetPack = new(
-		Assembly.GetExecutingAssembly(),
-		"DelightfulDiegetics.Assets."
-	);
-	private static bool _loadAttempted;
-	private static readonly Dictionary<string, OverrideAssets> _loadedAssets = new(StringComparer.Ordinal);
-	private static Material _unpoweredGlassMat;
-
 	/// <summary>
 	/// Applies custom MkI monitor fascia meshes to <paramref name="fabricator"/> if an override
 	/// exists for its prefab and has not yet been applied to this instance.
 	/// </summary>
 	public static void ApplyIfNeeded(SimpleFabricatorBase fabricator) {
-		if (!HasOverride(fabricator)) return;
+		if (!HasOverride(fabricator)) {
+			return;
+		}
 		if (DiegeticsConfig.DiegeticFabricatorBrowser != null && !DiegeticsConfig.DiegeticFabricatorBrowser.Value) {
 			return;
 		}
@@ -78,16 +49,29 @@ internal static class FabricatorMeshOverrides {
 	/// <c>DiegeticMonitor</c> visibility to match Tier 1 vs Tier 2 build state.
 	/// </summary>
 	public static void EnforceHiddenButtons(SimpleFabricatorBase fabricator) {
-		if (!HasOverride(fabricator)) return;
+		if (!HasOverride(fabricator)) {
+			return;
+		}
 
 		Transform state4 = fabricator.transform.Find("Tier1/State4");
-		if (state4 == null) return;
+		if (state4 == null) {
+			return;
+		}
 
 		Transform monitor = state4.Find(MonitorChildName);
-		if (monitor == null) return;
+		if (monitor == null) {
+			return;
+		}
 
 		SyncMonitorVisibility(fabricator, monitor.gameObject);
 		SuppressMkIButtons(state4);
+	}
+
+	/// <summary>
+	/// Releases cached embedded assets and runtime materials on prefab cache clear or plugin shutdown.
+	/// </summary>
+	public static void Reset() {
+		FabricatorMeshAssetCache.Reset();
 	}
 
 	/// <summary>
@@ -97,21 +81,7 @@ internal static class FabricatorMeshOverrides {
 		return !GameManager.IsBatchMode
 			&& ThingLifetime.IsAlive(fabricator)
 			&& !fabricator.IsCursor
-			&& !string.IsNullOrEmpty(fabricator.PrefabName)
-			&& PrefabToAssetName.ContainsKey(fabricator.PrefabName);
-	}
-
-	/// <summary>
-	/// Releases cached AssetBundle and runtime materials on prefab cache clear or plugin shutdown.
-	/// </summary>
-	public static void Reset() {
-		if (_unpoweredGlassMat != null) {
-			Object.Destroy(_unpoweredGlassMat);
-			_unpoweredGlassMat = null;
-		}
-		_loadedAssets.Clear();
-		AssetPack.Unload();
-		_loadAttempted = false;
+			&& FabricatorMeshAssetCache.HasOverrideForPrefab(fabricator.PrefabName);
 	}
 
 	/// <summary>
@@ -119,10 +89,7 @@ internal static class FabricatorMeshOverrides {
 	/// mesh, hides the replaced vanilla button meshes and colliders, and attaches the dark unpowered glass backing quad.
 	/// </summary>
 	private static void ApplyMkIOverride(SimpleFabricatorBase fabricator) {
-		EnsureLoaded();
-		if (!_loadedAssets.TryGetValue(fabricator.PrefabName, out OverrideAssets assets)
-			|| assets.BodyMesh == null
-			|| assets.MonitorMesh == null) {
+		if (!FabricatorMeshAssetCache.TryGetAssets(fabricator.PrefabName, out FabricatorOverrideAssets assets)) {
 			return;
 		}
 
@@ -147,7 +114,12 @@ internal static class FabricatorMeshOverrides {
 
 		SuppressMkIButtons(state4);
 
-		// Mount the unpowered dark glass quad at the exact Blender DiegeticMonitor transform.
+		GameObject monGo = CreateMonitorBackingQuad(state4, assets);
+		SyncMonitorVisibility(fabricator, monGo);
+	}
+
+	/// <summary>Mounts the unpowered dark glass quad at the exact Blender <c>DiegeticMonitor</c> transform.</summary>
+	private static GameObject CreateMonitorBackingQuad(Transform state4, FabricatorOverrideAssets assets) {
 		GameObject monGo = new(MonitorChildName, typeof(MeshFilter), typeof(MeshRenderer));
 		monGo.transform.SetParent(state4, worldPositionStays: false);
 		monGo.transform.localPosition = assets.MonitorPos;
@@ -157,9 +129,9 @@ internal static class FabricatorMeshOverrides {
 
 		monGo.GetComponent<MeshFilter>().sharedMesh = assets.MonitorMesh;
 		MeshRenderer monMr = monGo.GetComponent<MeshRenderer>();
-		monMr.sharedMaterial = GetOrCreateUnpoweredGlassMaterial();
-		monMr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-		SyncMonitorVisibility(fabricator, monGo);
+		monMr.sharedMaterial = FabricatorMeshAssetCache.GetOrCreateUnpoweredGlassMaterial();
+		monMr.shadowCastingMode = ShadowCastingMode.Off;
+		return monGo;
 	}
 
 	/// <summary>
@@ -183,7 +155,9 @@ internal static class FabricatorMeshOverrides {
 	private static void SuppressMkIButtons(Transform state4) {
 		for (int i = 0; i < HiddenMkIButtons.Length; i++) {
 			Transform child = state4.Find(HiddenMkIButtons[i]);
-			if (child == null) continue;
+			if (child == null) {
+				continue;
+			}
 			if (child.TryGetComponent(out Renderer rend)) {
 				rend.forceRenderingOff = true;
 			}
@@ -191,71 +165,5 @@ internal static class FabricatorMeshOverrides {
 				col.enabled = false;
 			}
 		}
-	}
-
-	/// <summary>
-	/// Loads embedded <c>.glb</c> fabricator models once and caches all custom printer mesh overrides.
-	/// </summary>
-	private static void EnsureLoaded() {
-		if (_loadAttempted) return;
-		_loadAttempted = true;
-
-		foreach (KeyValuePair<string, string> kvp in PrefabToAssetName) {
-			GameObject root = AssetPack.LoadModel(kvp.Value);
-			if (root == null) {
-				DelightfulDiegeticsPlugin.Log?.LogWarning($"[FabricatorMesh] {kvp.Value}.glb missing from embedded assets.");
-				continue;
-			}
-
-			OverrideAssets entry = ExtractAssets(root);
-			if (entry.BodyMesh != null && entry.MonitorMesh != null) {
-				_loadedAssets[kvp.Key] = entry;
-			}
-		}
-
-		DelightfulDiegeticsPlugin.Log?.LogInfo(
-			$"[FabricatorMesh] Loaded {_loadedAssets.Count}/{PrefabToAssetName.Count} MkI fabricator overrides from embedded .glb models."
-		);
-	}
-
-	/// <summary>
-	/// Extracts the largest hull mesh and the <c>DiegeticMonitor</c> quad (with root-relative transform)
-	/// from an imported FBX prefab.
-	/// </summary>
-	private static OverrideAssets ExtractAssets(GameObject root) {
-		OverrideAssets entry = new();
-		MeshFilter[] filters = root.GetComponentsInChildren<MeshFilter>(includeInactive: true);
-		for (int i = 0; i < filters.Length; i++) {
-			MeshFilter mf = filters[i];
-			if (mf == null || mf.sharedMesh == null) continue;
-
-			if (mf.gameObject.name == MonitorChildName) {
-				entry.MonitorMesh = mf.sharedMesh;
-				Matrix4x4 rel = root.transform.worldToLocalMatrix * mf.transform.localToWorldMatrix;
-				entry.MonitorPos = rel.GetColumn(3);
-				entry.MonitorRot = rel.rotation;
-				entry.MonitorScale = rel.lossyScale;
-			} else if (entry.BodyMesh == null || mf.sharedMesh.vertexCount > entry.BodyMesh.vertexCount) {
-				entry.BodyMesh = mf.sharedMesh;
-			}
-		}
-		return entry;
-	}
-
-	/// <summary>
-	/// Creates a shared dark low-glare glass material for unpowered printer monitors.
-	/// </summary>
-	private static Material GetOrCreateUnpoweredGlassMaterial() {
-		if (_unpoweredGlassMat != null) return _unpoweredGlassMat;
-
-		Shader shader = Shader.Find("Standard");
-		if (shader == null) return null;
-		_unpoweredGlassMat = new Material(shader) {
-			name = "DelightfulDiegetics_UnpoweredMonitorGlass",
-			color = new Color(0.04f, 0.045f, 0.055f, 1f)
-		};
-		_unpoweredGlassMat.SetFloat("_Metallic", 0.15f);
-		_unpoweredGlassMat.SetFloat("_Glossiness", 0.72f);
-		return _unpoweredGlassMat;
 	}
 }

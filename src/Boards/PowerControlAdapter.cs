@@ -31,9 +31,23 @@ internal sealed class PowerControlAdapter : LinkedCircuitboardAdapter {
 
 	/// <inheritdoc />
 	protected override string DescribeDeviceSummary() {
+		(int total, int online, int poweredOn) = CountDevices();
+		if (total == 0) {
+			return "No devices linked";
+		}
+		if (online < total) {
+			return $"{poweredOn} / {online} on ({total - online} offline)";
+		}
+		if (online == 1) {
+			return poweredOn == 1 ? "1 device on" : "1 device off";
+		}
+		return $"{poweredOn} / {online} devices on";
+	}
+
+	private (int Total, int Online, int PoweredOn) CountDevices() {
 		var devices = EffectiveBoard.LinkedDevices;
 		if (devices == null || devices.Count == 0) {
-			return "No devices linked";
+			return (0, 0, 0);
 		}
 
 		int total = 0;
@@ -45,23 +59,15 @@ internal sealed class PowerControlAdapter : LinkedCircuitboardAdapter {
 				continue;
 			}
 			total++;
-			if (EffectiveBoard.IsDeviceConnected(d)) {
-				online++;
-				if (d.OnOff) {
-					poweredOn++;
-				}
+			if (!EffectiveBoard.IsDeviceConnected(d)) {
+				continue;
+			}
+			online++;
+			if (d.OnOff) {
+				poweredOn++;
 			}
 		}
-
-		if (total == 0) {
-			return "No devices linked";
-		}
-		if (online < total) {
-			return $"{poweredOn} / {online} on ({total - online} offline)";
-		}
-		return online == 1
-			? (poweredOn == 1 ? "1 device on" : "1 device off")
-			: $"{poweredOn} / {online} devices on";
+		return (total, online, poweredOn);
 	}
 
 	/// <inheritdoc />

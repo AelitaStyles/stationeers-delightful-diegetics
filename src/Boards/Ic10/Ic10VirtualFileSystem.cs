@@ -92,66 +92,93 @@ internal static class Ic10VirtualFileSystem {
 		string currentFolder,
 		string searchQuery
 	) {
-		List<Ic10FolderEntry> folders = new();
-		List<Ic10ScriptEntry> scripts = new();
 		string query = (searchQuery ?? string.Empty).Trim();
-
 		if (query.Length > 0) {
-			if (allScripts != null) {
-				for (int i = 0; i < allScripts.Count; i++) {
-					Ic10ScriptEntry entry = allScripts[i];
-					if (entry.FullTitle.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) {
-						scripts.Add(entry);
-					}
-				}
-			}
-			scripts.Sort((a, b) => string.Compare(a.FullTitle, b.FullTitle, StringComparison.OrdinalIgnoreCase));
-			return (folders, scripts);
+			return (new List<Ic10FolderEntry>(), SearchScripts(allScripts, query));
 		}
 
 		string normCurrent = NormalizeFolderPath(currentFolder);
+		List<Ic10ScriptEntry> scripts = new();
 		Dictionary<string, (string CanonicalName, int Count)> childFolders = new(StringComparer.OrdinalIgnoreCase);
 
+		CollectScriptEntries(allScripts, normCurrent, scripts, childFolders);
+		CollectVirtualFolders(virtualFolders, normCurrent, childFolders);
+
+		List<Ic10FolderEntry> folders = BuildSortedFolderEntries(normCurrent, childFolders);
+		scripts.Sort((a, b) => string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase));
+		return (folders, scripts);
+	}
+
+	private static List<Ic10ScriptEntry> SearchScripts(IReadOnlyList<Ic10ScriptEntry> allScripts, string query) {
+		List<Ic10ScriptEntry> scripts = new();
 		if (allScripts != null) {
 			for (int i = 0; i < allScripts.Count; i++) {
 				Ic10ScriptEntry entry = allScripts[i];
-				string entryFolder = NormalizeFolderPath(entry.FolderPath);
-
-				if (string.Equals(entryFolder, normCurrent, StringComparison.OrdinalIgnoreCase)) {
+				if (entry.FullTitle.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) {
 					scripts.Add(entry);
-					continue;
-				}
-
-				if (TryGetRelativeChildSegment(normCurrent, entryFolder, out string childName)) {
-					if (childFolders.TryGetValue(childName, out var existing)) {
-						childFolders[childName] = (existing.CanonicalName, existing.Count + 1);
-					} else {
-						childFolders[childName] = (childName, 1);
-					}
 				}
 			}
 		}
+		scripts.Sort((a, b) => string.Compare(a.FullTitle, b.FullTitle, StringComparison.OrdinalIgnoreCase));
+		return scripts;
+	}
 
-		if (virtualFolders != null) {
-			foreach (string rawFolder in virtualFolders) {
-				string vFolder = NormalizeFolderPath(rawFolder);
-				if (vFolder.Length == 0) continue;
-				if (TryGetRelativeChildSegment(normCurrent, vFolder, out string childName)
-					&& !childFolders.ContainsKey(childName)) {
-					childFolders[childName] = (childName, 0);
-				}
+	private static void CollectScriptEntries(
+		IReadOnlyList<Ic10ScriptEntry> allScripts,
+		string normCurrent,
+		List<Ic10ScriptEntry> scripts,
+		Dictionary<string, (string CanonicalName, int Count)> childFolders
+	) {
+		if (allScripts == null) return;
+		for (int i = 0; i < allScripts.Count; i++) {
+			Ic10ScriptEntry entry = allScripts[i];
+			string entryFolder = NormalizeFolderPath(entry.FolderPath);
+			if (string.Equals(entryFolder, normCurrent, StringComparison.OrdinalIgnoreCase)) {
+				scripts.Add(entry);
+			} else if (TryGetRelativeChildSegment(normCurrent, entryFolder, out string childName)) {
+				IncrementChildFolderCount(childFolders, childName);
 			}
 		}
+	}
 
-		foreach (var kvp in childFolders) {
-			string name = kvp.Value.CanonicalName;
-			string fullPath = normCurrent.Length == 0 ? name : $"{normCurrent}/{name}";
-			folders.Add(new Ic10FolderEntry(name, fullPath, kvp.Value.Count));
+	private static void IncrementChildFolderCount(
+		Dictionary<string, (string CanonicalName, int Count)> childFolders,
+		string childName
+	) {
+		if (childFolders.TryGetValue(childName, out var existing)) {
+			childFolders[childName] = (existing.CanonicalName, existing.Count + 1);
+		} else {
+			childFolders[childName] = (childName, 1);
 		}
+	}
 
+	private static void CollectVirtualFolders(
+		IEnumerable<string> virtualFolders,
+		string normCurrent,
+		Dictionary<string, (string CanonicalName, int Count)> childFolders
+	) {
+		if (virtualFolders == null) return;
+		foreach (string rawFolder in virtualFolders) {
+			string vFolder = NormalizeFolderPath(rawFolder);
+			if (vFolder.Length > 0
+				&& TryGetRelativeChildSegment(normCurrent, vFolder, out string childName)
+				&& !childFolders.ContainsKey(childName)) {
+				childFolders[childName] = (childName, 0);
+			}
+		}
+	}
+
+	private static List<Ic10FolderEntry> BuildSortedFolderEntries(
+		string normCurrent,
+		Dictionary<string, (string CanonicalName, int Count)> childFolders
+	) {
+		List<Ic10FolderEntry> folders = new(childFolders.Count);
+		foreach (var info in childFolders.Values) {
+			string fullPath = normCurrent.Length == 0 ? info.CanonicalName : $"{normCurrent}/{info.CanonicalName}";
+			folders.Add(new Ic10FolderEntry(info.CanonicalName, fullPath, info.Count));
+		}
 		folders.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
-		scripts.Sort((a, b) => string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase));
-		return (folders, scripts);
+		return folders;
 	}
 
 	/// <summary>Builds ordered clickable breadcrumb segments from root to <paramref name="currentFolder"/>.</summary>

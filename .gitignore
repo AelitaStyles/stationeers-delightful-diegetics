@@ -5,9 +5,8 @@ obj/
 # Auto-generated version file
 VersionInfo.g.cs
 
-# Licensed source assets and compiled asset bundles (not redistributed in source control)
+# Licensed source assets (not redistributed in source control)
 Assets/Source/
-Assets/*.assets
 
 # NuGet
 packages/

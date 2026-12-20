@@ -352,73 +352,108 @@ internal static class Ic10Isa {
 		return token.Length == 2 && token[0] == 'd' && token[1] >= '0' && token[1] <= '5';
 	}
 
+	/// <summary>Returns <c>true</c> if two IEEE-754 numbers are equal (NaN returns <c>false</c>; <c>-0.0</c> equals <c>+0.0</c>).</summary>
+	public static bool AreNumbersEqual(double a, double b) => !double.IsNaN(a) && !double.IsNaN(b) && a.CompareTo(b) == 0;
+
+	/// <summary>Returns <c>true</c> if <paramref name="value"/> is exact zero (<c>0.0</c> or <c>-0.0</c>).</summary>
+	public static bool IsZero(double value) => AreNumbersEqual(value, 0.0);
+
+	private static double BoolToDouble(bool cond) => cond ? 1.0 : 0.0;
+	private static double? EvalSqrt(double a) => a >= 0.0 ? Math.Sqrt(a) : null;
+	private static double? EvalAsin(double a) => a >= -1.0 && a <= 1.0 ? Math.Asin(a) : null;
+	private static double? EvalAcos(double a) => a >= -1.0 && a <= 1.0 ? Math.Acos(a) : null;
+	private static double? EvalLog(double a) => a > 0.0 ? Math.Log(a) : null;
+
+	private static readonly Dictionary<string, Func<double, double?>> UnaryEvaluators = new(StringComparer.Ordinal) {
+		["abs"] = a => Math.Abs(a),
+		["ceil"] = a => Math.Ceiling(a),
+		["floor"] = a => Math.Floor(a),
+		["round"] = a => Math.Round(a),
+		["trunc"] = a => Math.Truncate(a),
+		["sqrt"] = EvalSqrt,
+		["sin"] = a => Math.Sin(a),
+		["cos"] = a => Math.Cos(a),
+		["tan"] = a => Math.Tan(a),
+		["asin"] = EvalAsin,
+		["acos"] = EvalAcos,
+		["atan"] = a => Math.Atan(a),
+		["log"] = EvalLog,
+		["exp"] = a => Math.Exp(a),
+		["sgn"] = EvalSign,
+		["not"] = a => LongToDouble(~DoubleToLong(a)),
+		["seqz"] = a => BoolToDouble(IsZero(a)),
+		["snez"] = a => BoolToDouble(!IsZero(a)),
+		["sltz"] = a => BoolToDouble(a < 0.0),
+		["sgtz"] = a => BoolToDouble(a > 0.0),
+		["slez"] = a => BoolToDouble(a <= 0.0),
+		["sgez"] = a => BoolToDouble(a >= 0.0),
+		["snan"] = a => BoolToDouble(double.IsNaN(a)),
+		["snanz"] = a => BoolToDouble(!double.IsNaN(a))
+	};
+
+	private static readonly Dictionary<string, Func<double, double, double?>> BinaryEvaluators = new(StringComparer.Ordinal) {
+		["add"] = (a, b) => a + b,
+		["sub"] = (a, b) => a - b,
+		["mul"] = (a, b) => a * b,
+		["div"] = (a, b) => !IsZero(b) ? a / b : null,
+		["mod"] = EvalMod,
+		["pow"] = (a, b) => Math.Pow(a, b),
+		["min"] = (a, b) => Math.Min(a, b),
+		["max"] = (a, b) => Math.Max(a, b),
+		["atan2"] = (a, b) => Math.Atan2(a, b),
+		["and"] = (a, b) => LongToDouble(DoubleToLong(a) & DoubleToLong(b)),
+		["or"] = (a, b) => LongToDouble(DoubleToLong(a) | DoubleToLong(b)),
+		["xor"] = (a, b) => LongToDouble(DoubleToLong(a) ^ DoubleToLong(b)),
+		["nor"] = (a, b) => LongToDouble(~(DoubleToLong(a) | DoubleToLong(b))),
+		["sll"] = (a, b) => LongToDouble(DoubleToLong(a) << (int)b),
+		["sla"] = (a, b) => LongToDouble(DoubleToLong(a) << (int)b),
+		["sra"] = (a, b) => LongToDouble(DoubleToLong(a) >> (int)b),
+		["srl"] = (a, b) => LongToDouble(DoubleToLong(a, signed: false) >> (int)b),
+		["seq"] = (a, b) => AreNumbersEqual(a, b) ? 1.0 : 0.0,
+		["sne"] = (a, b) => !AreNumbersEqual(a, b) ? 1.0 : 0.0,
+		["slt"] = (a, b) => a < b ? 1.0 : 0.0,
+		["sgt"] = (a, b) => a > b ? 1.0 : 0.0,
+		["sle"] = (a, b) => a <= b ? 1.0 : 0.0,
+		["sge"] = (a, b) => a >= b ? 1.0 : 0.0
+	};
+
+	private static double? EvalSign(double a) {
+		if (a > 0.0) return 1.0;
+		if (a < 0.0) return -1.0;
+		return 0.0;
+	}
+
+	private static double? EvalMod(double a, double b) {
+		if (IsZero(b)) return null;
+		double m = a % b;
+		return m < 0.0 ? m + Math.Abs(b) : m;
+	}
+
 	/// <summary>Evaluates a pure unary IC10 operation matching Stationeers <c>ProgrammableChip</c> semantics.</summary>
 	public static bool TryEvalUnary(string op, double a, out double result) {
 		result = 0.0;
-		switch (op) {
-			case "abs": result = Math.Abs(a); return true;
-			case "ceil": result = Math.Ceiling(a); return true;
-			case "floor": result = Math.Floor(a); return true;
-			case "round": result = Math.Round(a); return true;
-			case "trunc": result = Math.Truncate(a); return true;
-			case "sqrt": if (a >= 0.0) { result = Math.Sqrt(a); return true; } return false;
-			case "sin": result = Math.Sin(a); return true;
-			case "cos": result = Math.Cos(a); return true;
-			case "tan": result = Math.Tan(a); return true;
-			case "asin": if (a >= -1.0 && a <= 1.0) { result = Math.Asin(a); return true; } return false;
-			case "acos": if (a >= -1.0 && a <= 1.0) { result = Math.Acos(a); return true; } return false;
-			case "atan": result = Math.Atan(a); return true;
-			case "log": if (a > 0.0) { result = Math.Log(a); return true; } return false;
-			case "exp": result = Math.Exp(a); return true;
-			case "sgn": result = a > 0.0 ? 1.0 : (a < 0.0 ? -1.0 : 0.0); return true;
-			case "not": result = LongToDouble(~DoubleToLong(a)); return true;
-			case "seqz": result = a == 0.0 ? 1.0 : 0.0; return true;
-			case "snez": result = a != 0.0 ? 1.0 : 0.0; return true;
-			case "sltz": result = a < 0.0 ? 1.0 : 0.0; return true;
-			case "sgtz": result = a > 0.0 ? 1.0 : 0.0; return true;
-			case "slez": result = a <= 0.0 ? 1.0 : 0.0; return true;
-			case "sgez": result = a >= 0.0 ? 1.0 : 0.0; return true;
-			case "snan": result = double.IsNaN(a) ? 1.0 : 0.0; return true;
-			case "snanz": result = double.IsNaN(a) ? 0.0 : 1.0; return true;
-			default: return false;
-		}
+		if (!UnaryEvaluators.TryGetValue(op, out Func<double, double?> eval)) return false;
+		double? val = eval(a);
+		if (!val.HasValue) return false;
+		result = val.Value;
+		return true;
 	}
 
 	/// <summary>Evaluates a pure binary IC10 operation matching Stationeers <c>ProgrammableChip</c> semantics.</summary>
 	public static bool TryEvalBinary(string op, double a, double b, out double result) {
 		result = 0.0;
-		switch (op) {
-			case "add": result = a + b; return true;
-			case "sub": result = a - b; return true;
-			case "mul": result = a * b; return true;
-			case "div": if (b != 0.0) { result = a / b; return true; } return false;
-			case "mod": if (b != 0.0) { double m = a % b; result = m < 0.0 ? m + Math.Abs(b) : m; return true; } return false;
-			case "pow": result = Math.Pow(a, b); return true;
-			case "min": result = Math.Min(a, b); return true;
-			case "max": result = Math.Max(a, b); return true;
-			case "atan2": result = Math.Atan2(a, b); return true;
-			case "and": result = LongToDouble(DoubleToLong(a) & DoubleToLong(b)); return true;
-			case "or": result = LongToDouble(DoubleToLong(a) | DoubleToLong(b)); return true;
-			case "xor": result = LongToDouble(DoubleToLong(a) ^ DoubleToLong(b)); return true;
-			case "nor": result = LongToDouble(~(DoubleToLong(a) | DoubleToLong(b))); return true;
-			case "sll": case "sla": result = LongToDouble(DoubleToLong(a) << (int)b); return true;
-			case "sra": result = LongToDouble(DoubleToLong(a) >> (int)b); return true;
-			case "srl": result = LongToDouble(DoubleToLong(a, signed: false) >> (int)b); return true;
-			case "seq": result = a == b ? 1.0 : 0.0; return true;
-			case "sne": result = a != b ? 1.0 : 0.0; return true;
-			case "slt": result = a < b ? 1.0 : 0.0; return true;
-			case "sgt": result = a > b ? 1.0 : 0.0; return true;
-			case "sle": result = a <= b ? 1.0 : 0.0; return true;
-			case "sge": result = a >= b ? 1.0 : 0.0; return true;
-			default: return false;
-		}
+		if (!BinaryEvaluators.TryGetValue(op, out Func<double, double, double?> eval)) return false;
+		double? val = eval(a, b);
+		if (!val.HasValue) return false;
+		result = val.Value;
+		return true;
 	}
 
 	/// <summary>Evaluates a pure ternary IC10 operation matching Stationeers <c>ProgrammableChip</c> semantics.</summary>
 	public static bool TryEvalTernary(string op, double a, double b, double c, out double result) {
 		result = 0.0;
 		switch (op) {
-			case "select": result = a != 0.0 ? b : c; return true;
+			case "select": result = !IsZero(a) ? b : c; return true;
 			case "clamp": result = Math.Min(Math.Max(a, b), c); return true;
 			case "lerp": result = a + (b - a) * Math.Max(0.0, Math.Min(1.0, c)); return true;
 			default: return false;

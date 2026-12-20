@@ -23,7 +23,7 @@ internal sealed class RocketFlightProfileGraphic : MaskableGraphic {
 	/// <summary>Updates the displayed flight stage position (<c>0..1</c>), velocity direction, and status colour.</summary>
 	public void SetFlightState(float stageProgress01, float velocity, Color accentColor) {
 		float p = Mathf.Clamp01(stageProgress01);
-		float vSign = velocity > 1f ? 1f : velocity < -1f ? -1f : 0f;
+		float vSign = ComputeVelocitySign(velocity);
 		if (Mathf.Abs(p - _progress01) < 0.004f
 			&& Mathf.Abs(vSign - _velocitySign) < 0.1f
 			&& accentColor == _accentColor) {
@@ -33,6 +33,13 @@ internal sealed class RocketFlightProfileGraphic : MaskableGraphic {
 		_velocitySign = vSign;
 		_accentColor = accentColor;
 		SetVerticesDirty();
+	}
+
+	private static float ComputeVelocitySign(float velocity) {
+		if (velocity > 1f) {
+			return 1f;
+		}
+		return velocity < -1f ? -1f : 0f;
 	}
 
 	/// <inheritdoc />

@@ -28,7 +28,8 @@ internal static class CartridgePatches {
 		[HarmonyPrefix]
 		private static bool Prefix(ConfigCartridge __instance) {
 			return !StationpediaCartridgeBehaviour.TryGet(__instance, out _)
-				&& !MedicalCartridgePrefabBuilder.IsMedicalCartridge(__instance);
+				&& !MedicalCartridgePrefabBuilder.IsMedicalCartridge(__instance)
+				&& !LinkCartridgePrefabBuilder.IsLinkCartridge(__instance);
 		}
 	}
 
@@ -45,7 +46,8 @@ internal static class CartridgePatches {
 			if (StationpediaCartridgeBehaviour.TryGet(__instance, out _)) {
 				return false;
 			}
-			if (MedicalCartridgePrefabBuilder.IsMedicalCartridge(__instance)) {
+			if (MedicalCartridgePrefabBuilder.IsMedicalCartridge(__instance)
+				|| LinkCartridgePrefabBuilder.IsLinkCartridge(__instance)) {
 				if (!GameManager.IsBatchMode
 					&& GameManager.IsMainThread
 					&& __instance != null
@@ -73,6 +75,8 @@ internal static class CartridgePatches {
 				__result = "Stationpedia";
 			} else if (MedicalCartridgePrefabBuilder.IsMedicalCartridge(__instance)) {
 				__result = "Medical";
+			} else if (LinkCartridgePrefabBuilder.IsLinkCartridge(__instance)) {
+				__result = "Link";
 			}
 		}
 	}
@@ -89,6 +93,8 @@ internal static class CartridgePatches {
 		private static void Postfix(Cartridge __instance, ref float __result) {
 			if (StationpediaCartridgeBehaviour.TryGet(__instance, out _)) {
 				__result = 0.35f;
+			} else if (LinkCartridgePrefabBuilder.IsLinkCartridge(__instance)) {
+				__result = 0.25f;
 			}
 		}
 	}
@@ -105,6 +111,8 @@ internal static class CartridgePatches {
 		private static void Postfix(Cartridge __instance, ref string __result) {
 			if (StationpediaCartridgeBehaviour.TryGet(__instance, out _)) {
 				__result = "Inspect in Stationpedia";
+			} else if (LinkCartridgePrefabBuilder.IsLinkCartridge(__instance)) {
+				__result = "Pin Link";
 			}
 		}
 	}
@@ -119,11 +127,16 @@ internal static class CartridgePatches {
 		/// </summary>
 		[HarmonyPrefix]
 		private static bool Prefix(Cartridge __instance, Thing thing) {
-			if (!StationpediaCartridgeBehaviour.TryGet(__instance, out StationpediaCartridgeBehaviour behaviour)) {
-				return true;
+			if (StationpediaCartridgeBehaviour.TryGet(__instance, out StationpediaCartridgeBehaviour behaviour)) {
+				behaviour.HandleScannedThing(thing);
+				return false;
 			}
-			behaviour.HandleScannedThing(thing);
-			return false;
+			if (LinkCartridgePrefabBuilder.IsLinkCartridge(__instance)
+				&& CartridgeScreenHost.TryGet(__instance, out CartridgeScreenHost host)) {
+				host.HandleScannedThing(thing);
+				return false;
+			}
+			return true;
 		}
 	}
 
