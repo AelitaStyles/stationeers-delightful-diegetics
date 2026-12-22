@@ -69,17 +69,49 @@ internal static class AirlockSensorSampler {
 		}
 
 		ReadChamberSensorData(effective, out SensorTotals totals);
+		return BuildSnapshot(
+			effective.ReferenceId,
+			totals,
+			ResolveReferenceTargetKpa(effective),
+			string.Equals(stateCaption, "INTERIOR", StringComparison.Ordinal),
+			isTransit
+		);
+	}
+
+	/// <summary>Samples a single chamber <see cref="GasSensor"/> (used by headless logic airlock controllers).</summary>
+	public static AirlockChamberSnapshot SampleSingleSensor(
+		long controllerId,
+		GasSensor sensor,
+		double targetInteriorKpa,
+		bool checkBreathability,
+		bool isTransit
+	) {
+		if (sensor == null) {
+			return new AirlockChamberSnapshot(false, "-", 0f, ScreenVariant.Neutral, "-", null);
+		}
+		SensorTotals totals = default;
+		AccumulateSensor(sensor, ref totals);
+		double refKpa = targetInteriorKpa > 1.0 ? targetInteriorKpa : Chemistry.OneAtmosphere.ToDouble();
+		return BuildSnapshot(controllerId, totals, refKpa, checkBreathability, isTransit);
+	}
+
+	/// <summary>Builds a formatted <see cref="AirlockChamberSnapshot"/> from accumulated sensor totals.</summary>
+	private static AirlockChamberSnapshot BuildSnapshot(
+		long controllerId,
+		SensorTotals totals,
+		double targetRefKpa,
+		bool checkBreathability,
+		bool isTransit
+	) {
 		double pressureKpa = totals.PressureCount > 0 ? totals.PressureSum / totals.PressureCount : 0.0;
 		double tempKelvin = totals.TempCount > 0 ? totals.TempSum / totals.TempCount : 0.0;
-		double targetRefKpa = ResolveReferenceTargetKpa(effective);
 		double armstrong = Chemistry.ArmstrongLimit.ToDouble();
 
 		AtmosSeverity severity = ControlBoardFormatting.ClassifyAirlockPressure(pressureKpa, armstrong, targetRefKpa);
 		float gaugeFill = targetRefKpa > 0.5 ? Mathf.Clamp01((float)(pressureKpa / targetRefKpa)) : 0f;
 		ScreenVariant gaugeVariant = ResolveGaugeVariant(isTransit, severity);
 
-		AirlockCrewPreset preset = AirlockCrewPresets.Get(effective.ReferenceId);
-		bool checkBreathability = string.Equals(stateCaption, "INTERIOR", StringComparison.Ordinal);
+		AirlockCrewPreset preset = AirlockCrewPresets.Get(controllerId);
 		string hazardText = ControlBoardFormatting.EvaluateAirlockHazard(
 			preset,
 			checkBreathability,

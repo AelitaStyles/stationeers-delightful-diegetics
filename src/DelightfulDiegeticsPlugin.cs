@@ -5,6 +5,7 @@ using System;
 using System.Globalization;
 using BepInEx;
 using BepInEx.Logging;
+using DelightfulDiegetics.Airlocks;
 using DelightfulDiegetics.Compat;
 using DelightfulDiegetics.Core;
 using DelightfulDiegetics.Networking;
@@ -62,6 +63,14 @@ public sealed class DelightfulDiegeticsPlugin : BaseUnityPlugin {
 		} catch (Exception ex) {
 			Log.LogError($"Error during Awake: {ex}");
 		}
+	}
+
+	/// <summary>Drains off-thread logic airlock initialisations on the Unity main thread.</summary>
+	private void Update() {
+		if (!enabled) {
+			return;
+		}
+		LogicAirlockLinkHelper.FlushPendingInits();
 	}
 
 	/// <summary>

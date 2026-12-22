@@ -3,7 +3,6 @@
 
 using Assets.Scripts.Objects.Motherboards;
 using Assets.Scripts.Objects.Pipes;
-using DelightfulDiegetics.Patches;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
@@ -14,9 +13,6 @@ namespace DelightfulDiegetics.Boards;
 /// <summary>
 /// Shared UIKit live and config adapter base for vanilla <see cref="AirlockControl"/>
 /// and <see cref="AdvancedAirlockControl"/> circuitboards.
-/// Uses a compact horizontal bar on 1x1 consoles, a 220-degree semicircular cabin-pressure
-/// arc dial on 2x1 Wide and 1x2 Tall consoles, and an optional animated diagonal hazard stripe
-/// alert driven by per-board crew presets (Off, Human, Zillian, Droid).
 /// </summary>
 internal abstract class AirlockBoardAdapterBase : ConsoleBoardAdapter {
 	/// <summary>Underlying <see cref="AirlockControlBase"/> instance.</summary>
@@ -35,7 +31,9 @@ internal abstract class AirlockBoardAdapterBase : ConsoleBoardAdapter {
 
 	private Button _cycleButton;
 	private Button _overrideButton;
+	private AirlockPermissionsPanel _permsPanel;
 	private Button _presetConfigButton;
+	private float _deniedUntil;
 
 	/// <summary>Initialises the adapter for the given <see cref="AirlockControlBase"/>.</summary>
 	protected AirlockBoardAdapterBase(AirlockControlBase board) : base(board) {
@@ -59,16 +57,11 @@ internal abstract class AirlockBoardAdapterBase : ConsoleBoardAdapter {
 	/// <summary>Releases the procedural hazard-stripe texture on plugin shutdown.</summary>
 	public static void ResetStaticAssets() => AirlockHazardBanner.ResetStaticAssets();
 
-	/// <summary>
-	/// Describes the current cycle action button state, whether the airlock is actively cycling,
-	/// and a short chamber state caption (such as "DEPRESSURISING" or "INTERIOR").
-	/// </summary>
+	/// <summary>Describes the current cycle action button state and chamber caption.</summary>
 	protected abstract (string title, ScreenVariant variant, bool interactable, bool isTransit, string stateCaption) DescribeCycleAction(
 		AirlockControlBase effective);
 
-	/// <summary>
-	/// Optional subtype-specific config role badge for <see cref="IPoweredVent"/> devices.
-	/// </summary>
+	/// <summary>Optional subtype-specific config role badge for <see cref="IPoweredVent"/> devices.</summary>
 	protected abstract ConfigDeviceBadge DescribeVentConfigDevice(IPoweredVent vent, bool isLinked);
 
 	/// <inheritdoc />
@@ -78,6 +71,7 @@ internal abstract class AirlockBoardAdapterBase : ConsoleBoardAdapter {
 		(_headerTitle, _headerBadge) = ScreenLayoutBuilder.CreateBadgedHeader(
 			content, string.Empty, string.Empty, height: 26f, titleSize: 15f, badgeSize: 12f);
 		_headerRow = _headerTitle.transform.parent.gameObject;
+		AirlockPermissionsPanel.AttachHeaderStatusIcon(_headerRow.transform, _headerBadge.transform.GetSiblingIndex());
 		_headerRow.SetActive(false);
 
 		_pressurePanel = AirlockPressurePanel.Create(content);
@@ -124,11 +118,12 @@ internal abstract class AirlockBoardAdapterBase : ConsoleBoardAdapter {
 		}
 
 		AirlockControlBase effective = EffectiveAirlock;
-		UpdateHeader();
-
 		var (title, variant, interactable, isTransit, stateCaption) = DescribeCycleAction(effective);
-		bool expanded = CurrentLayout != ScreenAspectLayout.Square;
+		AirlockPermissionsPanel.ApplyLiveOverlay(
+			effective, _headerRow, _headerTitle, _headerBadge, GetCustomConsoleTitle(),
+			isTransit, _deniedUntil, ref title, ref variant, ref interactable, ref stateCaption);
 
+		bool expanded = CurrentLayout != ScreenAspectLayout.Square;
 		AirlockChamberSnapshot snapshot = AirlockSensorSampler.Sample(effective, isTransit, stateCaption);
 		_pressurePanel.ApplyTelemetry(snapshot, expanded, stateCaption, isTransit);
 
@@ -151,9 +146,14 @@ internal abstract class AirlockBoardAdapterBase : ConsoleBoardAdapter {
 			"Alerts: Off",
 			OnCyclePresetClicked,
 			height: 32f,
-			width: CompactPresetConfigButton ? 138f : -1f,
+			width: CompactPresetConfigButton ? 118f : -1f,
 			variant: ScreenVariant.Neutral
 		);
+		RectTransform configRoot = extrasContainer.parent as RectTransform;
+		if (configRoot != null) {
+			_permsPanel = AirlockPermissionsPanel.CreateInConfig(
+				extrasContainer, configRoot, AirlockBoard, CompactPresetConfigButton, NotifyDirty);
+		}
 	}
 
 	/// <inheritdoc />
@@ -162,21 +162,20 @@ internal abstract class AirlockBoardAdapterBase : ConsoleBoardAdapter {
 			return;
 		}
 		AirlockBoardLayoutHelper.RefreshPresetButton(_presetConfigButton, AirlockBoard, EffectiveAirlock);
+		_permsPanel?.Refresh();
+	}
+
+	/// <inheritdoc />
+	public override void OnDeactivated() {
+		_permsPanel?.Close();
+		base.OnDeactivated();
 	}
 
 	/// <inheritdoc />
 	public override ConfigDeviceBadge? DescribeConfigDevice(Device device) =>
 		AirlockSensorSampler.DescribeConfigDevice(AirlockBoard, device, DescribeVentConfigDevice);
 
-	private void UpdateHeader() {
-		string customTitle = GetCustomConsoleTitle();
-		bool showHeader = !string.IsNullOrEmpty(customTitle);
-		_headerRow.SetActive(showHeader);
-		if (showHeader) {
-			_headerTitle.text = customTitle;
-			_headerBadge.text = string.Empty;
-		}
-	}
+	private void NotifyDirty() => ConsoleBoardHost.NotifyDirty(AirlockBoard);
 
 	private void OnCyclePresetClicked() {
 		if (!AirlockBoardLayoutHelper.TryCyclePreset(AirlockBoard)) {
@@ -190,8 +189,13 @@ internal abstract class AirlockBoardAdapterBase : ConsoleBoardAdapter {
 		if (AirlockBoard == null) {
 			return;
 		}
-		var (_, _, interactable, isTransit, _) = DescribeCycleAction(EffectiveAirlock);
+		AirlockControlBase effective = EffectiveAirlock;
+		var (_, _, interactable, isTransit, _) = DescribeCycleAction(effective);
 		if (!interactable) {
+			return;
+		}
+		if (!isTransit && !AirlockPermissionsPanel.TryAuthorizeConsoleCycle(effective, ref _deniedUntil)) {
+			ConsoleBoardHost.NotifyDirty(AirlockBoard);
 			return;
 		}
 		AirlockBoardLayoutHelper.ExecuteCycleAction(AirlockBoard, isTransit);

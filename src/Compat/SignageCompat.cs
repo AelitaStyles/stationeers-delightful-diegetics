@@ -4,6 +4,7 @@
 using System;
 using System.Reflection;
 using Assets.Scripts.Objects;
+using Assets.Scripts.Objects.Structures;
 using HarmonyLib;
 using LaunchPadBooster.Utils;
 using Stationeers.ModKit;
@@ -46,6 +47,11 @@ internal static class SignageCompat {
 	private static FieldInfo _signPickerRootField;
 	private static FieldInfo _doorLabelInstanceField;
 	private static FieldInfo _doorLabelRootField;
+
+	private static MethodInfo _doorSideLabelsGetMethod;
+	private static PropertyInfo _doorStateBackProp;
+	private static PropertyInfo _doorStateFrontKindProp;
+	private static PropertyInfo _doorStateBackKindProp;
 
 	/// <summary>
 	/// Classifies <paramref name="thing"/> so the diegetic Labeller yields to Signage's custom visual
@@ -114,6 +120,45 @@ internal static class SignageCompat {
 		return null;
 	}
 
+	/// <summary>
+	/// Queries Signage's per-side <c>DoorSideLabels</c> state for <paramref name="door"/>.
+	/// Returns <c>true</c> when Signage is loaded and supplied a side state; sets <paramref name="isBlank"/>
+	/// when that side is explicitly configured as blank.
+	/// </summary>
+	public static bool TryGetDoorSideLabel(Door door, bool isBackSide, out string label, out bool isBlank) {
+		label = null;
+		isBlank = false;
+		if (door == null) {
+			return false;
+		}
+
+		EnsureResolved();
+		if (_doorSideLabelsGetMethod == null) {
+			return false;
+		}
+
+		try {
+			object state = _doorSideLabelsGetMethod.Invoke(null, new object[] { door });
+			if (state == null) {
+				return false;
+			}
+			int kind = ReadEnumByte(isBackSide ? _doorStateBackKindProp : _doorStateFrontKindProp, state);
+			if (kind == 2) {
+				isBlank = true;
+				label = string.Empty;
+				return true;
+			}
+			if (isBackSide && _doorStateBackProp?.GetValue(state) is string backText && !string.IsNullOrEmpty(backText)) {
+				label = backText;
+				return true;
+			}
+			label = door.DisplayName;
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
 	/// <summary>Clears cached reflection handles on prefab reload or plugin shutdown.</summary>
 	public static void Reset() {
 		_assemblyProbe.Reset();
@@ -130,6 +175,10 @@ internal static class SignageCompat {
 		_signPickerRootField = null;
 		_doorLabelInstanceField = null;
 		_doorLabelRootField = null;
+		_doorSideLabelsGetMethod = null;
+		_doorStateBackProp = null;
+		_doorStateFrontKindProp = null;
+		_doorStateBackKindProp = null;
 	}
 
 	/// <summary>Lazily resolves Signage reflection handles once the Signage assembly is loaded.</summary>
@@ -154,6 +203,29 @@ internal static class SignageCompat {
 		ResolveModalFields("Signage.UI.PicturePickerUI", out _picturePickerInstanceField, out _picturePickerRootField);
 		ResolveModalFields("Signage.UI.SignPickerUI", out _signPickerInstanceField, out _signPickerRootField);
 		ResolveModalFields("Signage.UI.DoorLabelUI", out _doorLabelInstanceField, out _doorLabelRootField);
+		ResolveDoorSideLabels();
+	}
+
+	/// <summary>Resolves Signage's <c>DoorSideLabels.Get(Door)</c> method and <c>DoorLabelState</c> properties.</summary>
+	private static void ResolveDoorSideLabels() {
+		if (!SoftModCompat.TryFindType("Signage.Doors.DoorSideLabels", out Type sideLabelsType)) {
+			return;
+		}
+		_doorSideLabelsGetMethod = AccessTools.Method(sideLabelsType, "Get", new[] { typeof(Door) });
+		if (SoftModCompat.TryFindType("Signage.Doors.DoorLabelState", out Type stateType)) {
+			_doorStateBackProp = AccessTools.Property(stateType, "Back");
+			_doorStateFrontKindProp = AccessTools.Property(stateType, "FrontKind");
+			_doorStateBackKindProp = AccessTools.Property(stateType, "BackKind");
+		}
+	}
+
+	/// <summary>Reads an enum property as an integer code, returning <c>0</c> on failure.</summary>
+	private static int ReadEnumByte(PropertyInfo prop, object instance) {
+		if (prop == null || instance == null) {
+			return 0;
+		}
+		object val = prop.GetValue(instance);
+		return val != null ? Convert.ToInt32(val) : 0;
 	}
 
 	/// <summary>Resolves <c>_instance</c> and <c>_modalRoot</c> fields on a Signage picker modal type.</summary>

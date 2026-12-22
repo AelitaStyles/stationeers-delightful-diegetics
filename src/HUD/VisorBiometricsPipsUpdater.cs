@@ -82,7 +82,7 @@ internal static class VisorBiometricsPipsUpdater {
 
 	private static void UpdateRobotPips(VisorHudBuilder.HudElements ui, Human human) {
 		float damageRatio = PlayerStateHelper.GetPeakOrganDamageRatio(human);
-		float robotBat = human.RobotBattery.IsAlive() ? Mathf.Clamp01(human.RobotBattery.PowerRatio) : 0f;
+		float robotBat = PlayerStateHelper.GetBatteryChargeRatio(human.RobotBattery);
 		bool usingAux = PlayerStateHelper.IsUsingHandheldAuxBattery(human);
 		Color batCol = ResolveRobotBatteryColor(robotBat, usingAux);
 		Color chCol = VisorFormatting.HighThresholdColor(damageRatio, 0.50f, 0.05f, VisorHudBuilder.AmberPrimary);

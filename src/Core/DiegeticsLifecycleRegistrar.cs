@@ -1,10 +1,13 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
+using DelightfulDiegetics.Airlocks;
 using DelightfulDiegetics.Analysers;
+using DelightfulDiegetics.Api;
 using DelightfulDiegetics.Boards;
 using DelightfulDiegetics.Cartridges;
 using DelightfulDiegetics.Compat;
+using DelightfulDiegetics.Doors;
 using DelightfulDiegetics.Fabricators;
 using DelightfulDiegetics.HUD;
 using DelightfulDiegetics.Modals;
@@ -94,6 +97,8 @@ internal static class HudLifecycleRegistrar {
 		lifecycle.OnShutdown(UnhelmetedCommsOverlay.Shutdown);
 		lifecycle.OnShutdown(InlineCommsInputController.Shutdown);
 		lifecycle.OnShutdown(FabricatorScreenManager.Shutdown);
+		lifecycle.OnShutdown(DoorScreenManager.Shutdown);
+		lifecycle.OnShutdown(AirlockAutoReturnManager.Shutdown);
 		lifecycle.OnShutdown(AnalyserScreenManager.Shutdown);
 		lifecycle.OnShutdown(DiegeticWelcomeModal.Shutdown);
 	}
@@ -106,6 +111,8 @@ internal static class DeviceLifecycleRegistrar {
 	/// <summary>Initialises world-space device screen managers.</summary>
 	public static void EnsureInitialised() {
 		FabricatorScreenManager.EnsureInitialized();
+		DoorScreenManager.EnsureInitialized();
+		AirlockAutoReturnManager.EnsureInitialized();
 		AnalyserScreenManager.EnsureInitialized();
 	}
 
@@ -117,6 +124,11 @@ internal static class DeviceLifecycleRegistrar {
 		lifecycle.OnClearWorld(LaptopInspectController.ClearSessionState);
 		lifecycle.OnClearWorld(StationpediaDataAdapter.ClearCaches);
 		lifecycle.OnClearWorld(FabricatorScreenManager.ClearSessionState);
+		lifecycle.OnClearWorld(DoorScreenManager.ClearSessionState);
+		lifecycle.OnClearWorld(AirlockAutoReturnManager.ClearSessionState);
+		lifecycle.OnClearWorld(DoorPermissionsStore.Clear);
+		lifecycle.OnClearWorld(DiegeticAirlockLookup.Clear);
+		lifecycle.OnClearWorld(LogicAirlockCoordinator.ClearSessionState);
 		lifecycle.OnClearWorld(AnalyserScreenManager.ClearSessionState);
 		lifecycle.OnClearWorld(ConsoleBoardHost.ClearSessionState);
 		lifecycle.OnClearWorld(ConsoleBoardPatches.ClearSessionState);
@@ -136,6 +148,10 @@ internal static class DeviceLifecycleRegistrar {
 		lifecycle.OnShutdown(ConsoleBoardPatches.ClearSessionState);
 		lifecycle.OnShutdown(AirlockControlPatches.ClearSessionState);
 		lifecycle.OnShutdown(AirlockCrewPresets.Clear);
+		lifecycle.OnShutdown(DoorPermissionsStore.Clear);
+		lifecycle.OnShutdown(DiegeticAirlockLookup.Clear);
+		lifecycle.OnShutdown(LogicAirlockCoordinator.ClearSessionState);
+		lifecycle.OnShutdown(DiegeticAccessApi.ClearCallbacks);
 		lifecycle.OnShutdown(AirlockBoardAdapterBase.ResetStaticAssets);
 		lifecycle.OnShutdown(StationpediaDataAdapter.ClearCaches);
 		lifecycle.OnShutdown(StationpediaCartridgeBehaviour.ClearSessionState);
@@ -149,14 +165,17 @@ internal static class PrefabAndCompatLifecycleRegistrar {
 	/// <summary>Registers prefab-clear hooks for prefab builders, icons, meshes, and compat bridges.</summary>
 	public static void RegisterClearPrefabs(ModLifecycle lifecycle) {
 		lifecycle.OnClearPrefabs(PrefabCloneHelper.Reset);
+		lifecycle.OnClearPrefabs(LogicUnitPrefabBuilder.Reset);
 		lifecycle.OnClearPrefabs(CartridgePrefabBuilder.Reset);
 		lifecycle.OnClearPrefabs(MedicalCartridgePrefabBuilder.Reset);
 		lifecycle.OnClearPrefabs(LinkCartridgePrefabBuilder.Reset);
 		lifecycle.OnClearPrefabs(AnalyserScreenGeometry.Reset);
 		lifecycle.OnClearPrefabs(StationpediaCircuitboardPrefabBuilder.Reset);
 		lifecycle.OnClearPrefabs(BiometricsSensorPrefabBuilder.Reset);
+		lifecycle.OnClearPrefabs(AirlockControllerKitPrefabBuilder.Reset);
 		lifecycle.OnClearPrefabs(VisorIconSprites.Reset);
 		lifecycle.OnClearPrefabs(FabricatorMeshOverrides.Reset);
+		lifecycle.OnClearPrefabs(DoorMeshOverrides.Reset);
 		lifecycle.OnClearPrefabs(StationpediaAscendedCompat.Reset);
 		lifecycle.OnClearPrefabs(CctvCompat.Reset);
 		lifecycle.OnClearPrefabs(SignageCompat.Reset);
@@ -177,17 +196,20 @@ internal static class PrefabAndCompatLifecycleRegistrar {
 		lifecycle.OnShutdown(CommsModCompat.Reset);
 		lifecycle.OnShutdown(MaydayMedicalCompat.Reset);
 		lifecycle.OnShutdown(BiometricsSensorPrefabBuilder.Reset);
+		lifecycle.OnShutdown(AirlockControllerKitPrefabBuilder.Reset);
 		lifecycle.OnShutdown(CartridgePrefabBuilder.Reset);
 		lifecycle.OnShutdown(MedicalCartridgePrefabBuilder.Reset);
 		lifecycle.OnShutdown(LinkCartridgePrefabBuilder.Reset);
 		lifecycle.OnShutdown(AnalyserScreenGeometry.Reset);
 		lifecycle.OnShutdown(StationpediaCircuitboardPrefabBuilder.Reset);
 		lifecycle.OnShutdown(PrefabCloneHelper.Reset);
+		lifecycle.OnShutdown(LogicUnitPrefabBuilder.Reset);
 		lifecycle.OnShutdown(PrefabLocalization.Reset);
 		lifecycle.OnShutdown(VisorIconSprites.Reset);
 		lifecycle.OnShutdown(OreElementIcons.Clear);
 		lifecycle.OnShutdown(MedicalMonitorIcons.Clear);
 		lifecycle.OnShutdown(FabricatorMeshOverrides.Reset);
+		lifecycle.OnShutdown(DoorMeshOverrides.Reset);
 	}
 }
 

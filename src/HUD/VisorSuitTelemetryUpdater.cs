@@ -182,7 +182,7 @@ internal static class VisorSuitTelemetryUpdater {
 	}
 
 	private static void UpdateSuitHardwareStrip(VisorHudBuilder.HudElements ui, ISuit suit, Color nominalPrimary) {
-		float batRatio = suit.Battery.IsAlive() ? Mathf.Clamp01(suit.Battery.PowerRatio) : 0f;
+		float batRatio = PlayerStateHelper.GetBatteryChargeRatio(suit.Battery);
 		Color batCol = VisorFormatting.LowThresholdColor(batRatio, 0.10f, 0.25f, nominalPrimary);
 		ui.BatteryItem.SetPips(batRatio, batCol);
 

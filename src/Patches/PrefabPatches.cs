@@ -13,8 +13,8 @@ namespace DelightfulDiegetics.Patches;
 
 /// <summary>
 /// Registers craftable prefabs (<c>CartridgeStationpedia</c>, <c>CartridgeMedical</c>,
-/// <c>CircuitboardStationpedia</c>, and <c>ItemSensorProcessingUnitBiometrics</c>),
-/// syncs their thumbnails, and injects Electronics Printer recipes.
+/// <c>CartridgeLink</c>, <c>CircuitboardStationpedia</c>, <c>ItemSensorProcessingUnitBiometrics</c>,
+/// and <c>ItemKitAirlockController</c>), syncs their thumbnails, and injects Electronics Printer recipes.
 /// </summary>
 internal static class PrefabPatches {
 	/// <summary>Registers all custom prefabs added by Delightful Diegetics if not yet registered.</summary>
@@ -24,6 +24,7 @@ internal static class PrefabPatches {
 		LinkCartridgePrefabBuilder.EnsureRegistered();
 		StationpediaCircuitboardPrefabBuilder.EnsureRegistered();
 		BiometricsSensorPrefabBuilder.EnsureRegistered();
+		AirlockControllerKitPrefabBuilder.EnsureRegistered();
 	}
 
 	/// <summary>
@@ -36,12 +37,11 @@ internal static class PrefabPatches {
 		LinkCartridgePrefabBuilder.SyncThumbnail();
 		StationpediaCircuitboardPrefabBuilder.SyncThumbnail();
 		BiometricsSensorPrefabBuilder.SyncThumbnail();
+		AirlockControllerKitPrefabBuilder.SyncThumbnail();
 	}
 
 	/// <summary>
-	/// Injects Tier 1 Electronics Printer recipes for <c>CartridgeStationpedia</c>,
-	/// <c>CartridgeMedical</c>, <c>CircuitboardStationpedia</c>, and
-	/// <c>ItemSensorProcessingUnitBiometrics</c>.
+	/// Injects Tier 1 Electronics Printer recipes for all Delightful Diegetics craftable prefabs.
 	/// </summary>
 	[HarmonyPatch(typeof(DynamicThingRecipeComparable), nameof(DynamicThingRecipeComparable.GenerateRecipieList))]
 	private static class RecipeInjectionPatch {
@@ -92,6 +92,14 @@ internal static class PrefabPatches {
 				Gold = 1,
 				Time = 5f,
 				Energy = 500f
+			});
+
+			PrefabRecipeHelper.InjectRecipe(__instance, AirlockControllerKitPrefabBuilder.KitPrefabName, new Recipe {
+				Iron = 2,
+				Copper = 2,
+				Gold = 1,
+				Time = 5f,
+				Energy = 250f
 			});
 		}
 	}

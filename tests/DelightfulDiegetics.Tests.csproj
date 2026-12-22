@@ -51,5 +51,6 @@
 		<Compile Include="../src/Analysers/AnalyserFormatting.cs" Link="Source/AnalyserFormatting.cs" />
 		<Compile Include="../src/Cartridges/MedicalFormatting.cs" Link="Source/MedicalFormatting.cs" />
 		<Compile Include="../src/Cartridges/LinkCartridgeFormatting.cs" Link="Source/LinkCartridgeFormatting.cs" />
+		<Compile Include="../src/Doors/DoorPermissions.cs" Link="Source/DoorPermissions.cs" />
 	</ItemGroup>
 </Project>

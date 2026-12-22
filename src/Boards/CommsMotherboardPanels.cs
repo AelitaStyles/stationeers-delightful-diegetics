@@ -78,10 +78,16 @@ internal static class CommsUiHelpers {
 		UiPrimitives.SetFixedHeight(lbl.gameObject.AddComponent<LayoutElement>(), height, flexibleWidth: 1f);
 	}
 
-	/// <summary>Formats a trader contact's required pad size, runway length, and atmosphere flags.</summary>
+	/// <summary>Returns <c>true</c> for non-trading broadcast relay contacts (no <see cref="TraderDataInstance"/>).</summary>
+	public static bool IsNonTradingRelay(TraderContact contact) => contact != null && contact.DataInstance == null;
+
+	/// <summary>Formats a trader contact's required pad size, runway length, and atmosphere flags (or <c>RELAY</c> for non-trading relays).</summary>
 	public static string FormatContactSpecs(TraderContact contact) {
 		if (contact == null) {
 			return string.Empty;
+		}
+		if (IsNonTradingRelay(contact)) {
+			return "RELAY";
 		}
 		Vector2 pad = contact.RequiredPadSize();
 		string size = $"PAD {Mathf.CeilToInt(pad.x)}x{Mathf.CeilToInt(pad.y)}";
@@ -115,7 +121,7 @@ internal static class CommsUiHelpers {
 			ContactState.Unknown => "Resolving...",
 			ContactState.Resolved => $"{data.DishAlignment}° off-axis",
 			ContactState.Interrogating => FormatInterrogatingStatus(data),
-			ContactState.Contacted => "Ready to land",
+			ContactState.Contacted => IsNonTradingRelay(data.TraderContact) ? "Connected" : "Ready to land",
 			_ => string.Empty
 		};
 	}
@@ -130,7 +136,7 @@ internal static class CommsUiHelpers {
 
 	private static string FormatInterrogatingStatus(ScannedContactUIData data) {
 		int pct = (int)Mathf.Clamp(data.NormalizedSecondsConnected / Mathf.Max(0.1f, data.SecondsRequiredToContact) * 100f, 0f, 100f);
-		return $"Interrogating: {pct}%";
+		return IsNonTradingRelay(data.TraderContact) ? $"Linking: {pct}%" : $"Interrogating: {pct}%";
 	}
 
 	private static string FormatHumanSeconds(int seconds) {
@@ -746,11 +752,12 @@ internal sealed class CommsContactListView {
 		if (widget.NameLabel.text != name) {
 			widget.NameLabel.text = name;
 		}
-		string eta = CommsUiHelpers.FormatCompactMinutes(data.TimeRemainingSeconds);
+		bool isRelay = CommsUiHelpers.IsNonTradingRelay(data.TraderContact);
+		string eta = isRelay ? "GEO" : CommsUiHelpers.FormatCompactMinutes(data.TimeRemainingSeconds);
 		if (widget.TimeLabel.text != eta) {
 			widget.TimeLabel.text = eta;
 		}
-		Color etaCol = data.TimeRemainingSeconds > 0 && data.TimeRemainingSeconds < 120
+		Color etaCol = !isRelay && data.TimeRemainingSeconds > 0 && data.TimeRemainingSeconds < 120
 			? ScreenTheme.VariantWarning
 			: ScreenTheme.TextMuted;
 		if (widget.TimeLabel.color != etaCol) {
@@ -779,6 +786,9 @@ internal sealed class CommsContactListView {
 	}
 
 	private static string ResolveCardButtonLabel(ScannedContactUIData data) {
+		if (CommsUiHelpers.IsNonTradingRelay(data.TraderContact)) {
+			return data.ContactState == ContactState.Contacted ? "LINKED" : "LINK";
+		}
 		if (data.CurrentlyTrading) {
 			return "LANDED";
 		}
@@ -1130,7 +1140,9 @@ internal readonly struct CommsDetailSnapshot {
 internal static class CommsDetailEvaluator {
 	/// <summary>Evaluates signal strength, message lines, and primary action readiness for a trader contact.</summary>
 	public static CommsDetailSnapshot Evaluate(CommsMotherboard board, TraderContact contact, SatelliteDish dish) {
-		List<string> lines = contact.GetMessageText(board) ?? new List<string>();
+		List<string> lines = CommsUiHelpers.IsNonTradingRelay(contact)
+			? new List<string>()
+			: (contact.GetMessageText(board) ?? new List<string>());
 		float wattageOnContact = dish.GetWattageOnContact(contact);
 		float ratio = contact.InterrogationWattageRatio(dish);
 
@@ -1169,12 +1181,19 @@ internal static class CommsDetailEvaluator {
 		}
 		if (contact.InterrogatingDish != null && !contact.Contacted) {
 			float remSec = contact.InterrogationTimeRemainingAtWattage(wattageOnContact);
-			lines.Add(GameStrings.CommsTerminalInterrogationInProgress);
+			bool isRelay = CommsUiHelpers.IsNonTradingRelay(contact);
+			lines.Add(isRelay ? "Establishing relay link..." : GameStrings.CommsTerminalInterrogationInProgress);
 			lines.Add($"Signal: {HeavyMotherboardFormatting.FormatWatts(wattageOnContact)} / {HeavyMotherboardFormatting.FormatWatts(dish.Setting)}");
 			lines.Add($"ETA: {HeavyMotherboardFormatting.FormatDuration(remSec)}");
-			return ("INTERROGATION IN PROGRESS", "INTERROGATING...", false);
+			return isRelay ? ("LINKING RELAY", "LINKING...", false) : ("INTERROGATION IN PROGRESS", "INTERROGATING...", false);
 		}
 		if (contact.Contacted) {
+			if (CommsUiHelpers.IsNonTradingRelay(contact)) {
+				lines.Add("Unregistered geostationary carrier locked.");
+				lines.Add("Transponder ID: [REDACTED] (no corporate registry match).");
+				lines.Add("Downlink active for networked Radio and TV consoles.");
+				return ("RELAY LINKED", "LINKED", false);
+			}
 			return EvaluateContactedState(board, contact, lines);
 		}
 		return EvaluateReadyToInterrogate(contact, dish, lines, wattageOnContact, ratio);
@@ -1216,12 +1235,14 @@ internal static class CommsDetailEvaluator {
 		}
 		float totalSec = contact.TotalInterrogationTimeAtWattage(wattageOnContact);
 		lines.Add($"Est. time: {HeavyMotherboardFormatting.FormatDuration(totalSec)}");
-		return ("SIGNAL LOCKED", "INTERROGATE", true);
+		return ("SIGNAL LOCKED", CommsUiHelpers.IsNonTradingRelay(contact) ? "LINK" : "INTERROGATE", true);
 	}
 
 	private static Color ResolveStatusColor(TraderContact contact, float ratio, bool buttonEnabled) {
 		if (contact.Contacted) {
-			return buttonEnabled ? ScreenTheme.VariantSuccess : ScreenTheme.VariantDanger;
+			return (buttonEnabled || CommsUiHelpers.IsNonTradingRelay(contact))
+				? ScreenTheme.VariantSuccess
+				: ScreenTheme.VariantDanger;
 		}
 		if (contact.InterrogatingDish != null) {
 			return ScreenTheme.VariantWarning;

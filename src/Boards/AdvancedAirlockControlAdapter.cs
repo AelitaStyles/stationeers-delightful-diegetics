@@ -82,7 +82,10 @@ internal sealed class AdvancedAirlockControlAdapter : AirlockBoardAdapterBase {
 	}
 
 	/// <inheritdoc />
-	public override void OnDeactivated() => _pressureConfig.BlurInputs();
+	public override void OnDeactivated() {
+		_pressureConfig.BlurInputs();
+		base.OnDeactivated();
+	}
 
 	/// <inheritdoc />
 	protected override void Dispose(bool disposing) {

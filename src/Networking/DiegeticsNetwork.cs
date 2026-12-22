@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 using Assets.Scripts.Networking;
+using DelightfulDiegetics.Airlocks;
 using DelightfulDiegetics.Boards;
+using DelightfulDiegetics.Doors;
 using DelightfulDiegetics.Networking.Messages;
 using LaunchPadBooster;
 using LaunchPadBooster.Networking;
@@ -24,6 +26,9 @@ internal static class DiegeticsNetwork {
 		mod.Networking.JoinPrefixSerializer = new DiegeticsJoinPrefixSerializer();
 		mod.Networking.RegisterMessage<CartridgeInspectMessage>();
 		mod.Networking.RegisterMessage<AirlockPresetMessage>();
+		mod.Networking.RegisterMessage<DoorPermissionsMessage>();
+		mod.Networking.RegisterMessage<AirlockPermissionsMessage>();
+		mod.Networking.RegisterMessage<LogicAirlockCommandMessage>();
 	}
 
 	/// <summary>
@@ -35,6 +40,7 @@ internal static class DiegeticsNetwork {
 		public void SerializeJoinPrefix(RocketBinaryWriter writer) {
 			writer.WriteBoolean(DiegeticsConfig.SafeAirlockCancel?.Value ?? true);
 			AirlockCrewPresets.SerializeJoinSnapshot(writer);
+			DoorPermissionsStore.SerializeJoinSnapshot(writer);
 		}
 
 		/// <inheritdoc />
@@ -44,6 +50,7 @@ internal static class DiegeticsNetwork {
 				DiegeticsConfig.SetServerSafeAirlockCancelOverride(safeAirlockCancel);
 			}
 			AirlockCrewPresets.DeserializeJoinSnapshot(reader);
+			DoorPermissionsStore.DeserializeJoinSnapshot(reader);
 		}
 	}
 
@@ -72,6 +79,60 @@ internal static class DiegeticsNetwork {
 		AirlockPresetMessage msg = new() {
 			BoardId = boardId,
 			Preset = (byte)preset
+		};
+		msg.SendToPeers();
+	}
+
+	/// <summary>
+	/// Broadcasts a door's <see cref="DoorPermissionSettings"/> to multiplayer peers.
+	/// </summary>
+	public static void SendDoorPermissions(long doorId, DoorPermissionSettings settings) {
+		if (doorId <= 0) return;
+		if (!NetworkManager.IsClient && !NetworkManager.IsServer) return;
+
+		DoorPermissionsMessage msg = new() {
+			DoorId = doorId,
+			PackedSettings = settings.PackByte()
+		};
+		msg.SendToPeers();
+	}
+
+	/// <summary>
+	/// Broadcasts an airlock controller's <see cref="AirlockPermissionSettings"/> to multiplayer peers.
+	/// </summary>
+	public static void SendAirlockPermissions(long controllerId, AirlockPermissionSettings settings) {
+		if (controllerId <= 0) return;
+		if (!NetworkManager.IsClient && !NetworkManager.IsServer) return;
+
+		AirlockPermissionsMessage msg = new() {
+			ControllerId = controllerId,
+			PackedSettings = settings.PackByte()
+		};
+		msg.SendToPeers();
+	}
+
+	/// <summary>Sends a Cycle, SafeCancel, or EmergencyOverride command to a headless logic airlock controller.</summary>
+	public static void SendLogicAirlockCommand(long controllerId, LogicAirlockCommand command, bool fromExterior = false) {
+		if (controllerId <= 0 || (!NetworkManager.IsClient && !NetworkManager.IsServer)) {
+			return;
+		}
+		LogicAirlockCommandMessage msg = new() {
+			ControllerId = controllerId,
+			Command = (byte)command,
+			FromExterior = fromExterior
+		};
+		msg.SendToPeers();
+	}
+
+	/// <summary>Broadcasts a headless logic airlock controller's authoritative state to clients.</summary>
+	public static void BroadcastLogicAirlockState(long controllerId, LogicAirlockState state) {
+		if (controllerId <= 0 || !NetworkManager.IsServer) {
+			return;
+		}
+		LogicAirlockCommandMessage msg = new() {
+			ControllerId = controllerId,
+			Command = (byte)LogicAirlockCommand.StateSync,
+			State = (byte)state
 		};
 		msg.SendToPeers();
 	}

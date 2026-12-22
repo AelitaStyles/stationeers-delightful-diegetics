@@ -147,6 +147,12 @@ internal sealed class FabricatorScreenView {
 		}
 	}
 
+	/// <summary>Returns the content root transform for companion screen overlays when mounted.</summary>
+	public bool TryGetContentRoot(out RectTransform content) {
+		content = _host?.Content;
+		return content != null;
+	}
+
 	/// <summary>
 	/// Positions and scales the WorldSpace canvas to sit flush inside <paramref name="pose"/>.
 	/// Wide MkII / Rocket Manufactory monitors use a transparent Console backdrop so the physical

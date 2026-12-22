@@ -51,7 +51,6 @@ internal static class FabricatorMeshAssetCache {
 
 	private static readonly Dictionary<string, FabricatorOverrideAssets> LoadedAssets = new(StringComparer.Ordinal);
 	private static bool _loadAttempted;
-	private static Material _unpoweredGlassMat;
 
 	/// <summary>Returns <c>true</c> when <paramref name="prefabName"/> has a registered MkI fascia override.</summary>
 	public static bool HasOverrideForPrefab(string prefabName) =>
@@ -68,34 +67,15 @@ internal static class FabricatorMeshAssetCache {
 	}
 
 	/// <summary>
-	/// Creates or returns the shared dark low-glare glass material for unpowered printer monitors.
+	/// Returns the shared dark low-glare glass material for unpowered printer monitors.
 	/// </summary>
-	public static Material GetOrCreateUnpoweredGlassMaterial() {
-		if (_unpoweredGlassMat != null) {
-			return _unpoweredGlassMat;
-		}
-
-		Shader shader = Shader.Find("Standard");
-		if (shader == null) {
-			return null;
-		}
-		_unpoweredGlassMat = new Material(shader) {
-			name = "DelightfulDiegetics_UnpoweredMonitorGlass",
-			color = new Color(0.04f, 0.045f, 0.055f, 1f)
-		};
-		_unpoweredGlassMat.SetFloat("_Metallic", 0.15f);
-		_unpoweredGlassMat.SetFloat("_Glossiness", 0.72f);
-		return _unpoweredGlassMat;
-	}
+	public static Material GetOrCreateUnpoweredGlassMaterial() =>
+		PrefabMaterialHelper.GetOrCreateDarkGlassMaterial();
 
 	/// <summary>
-	/// Releases cached embedded assets and runtime materials on prefab cache clear or plugin shutdown.
+	/// Releases cached embedded assets on prefab cache clear or plugin shutdown.
 	/// </summary>
 	public static void Reset() {
-		if (_unpoweredGlassMat != null) {
-			Object.Destroy(_unpoweredGlassMat);
-			_unpoweredGlassMat = null;
-		}
 		LoadedAssets.Clear();
 		AssetPack.Unload();
 		_loadAttempted = false;

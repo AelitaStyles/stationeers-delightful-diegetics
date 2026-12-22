@@ -5,6 +5,8 @@ using System;
 using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Items;
 using DelightfulDiegetics.Networking;
+using Stationeers.ModKit;
+using Stationeers.SensoryKit;
 using Stationeers.UiKit;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -184,7 +186,7 @@ internal sealed class LabellerHardwareHost {
 
 	/// <summary>Updates the header battery percentage and 4-segment LCD battery glyph.</summary>
 	public void RefreshBatteryReadout(Labeller labeller) {
-		float? powerRatio = labeller.Battery != null ? labeller.Battery.PowerRatio : null;
+		float? powerRatio = labeller.Battery.IsAlive() ? PlayerStateHelper.GetBatteryChargeRatio(labeller.Battery) : null;
 		_lcdView.RefreshBatteryReadout(powerRatio);
 	}
 

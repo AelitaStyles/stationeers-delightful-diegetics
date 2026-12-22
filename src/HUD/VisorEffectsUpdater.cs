@@ -518,8 +518,8 @@ internal sealed class VisorEffectsUpdater {
 
 	private static float GetMinimumBatteryRatio(BatteryCell suitBat, BatteryCell lensesBat) {
 		float minRatio = 1f;
-		if (suitBat != null && suitBat.PowerStored > 0f) minRatio = Mathf.Min(minRatio, suitBat.PowerRatio);
-		if (lensesBat != null && lensesBat.PowerStored > 0f) minRatio = Mathf.Min(minRatio, lensesBat.PowerRatio);
+		if (PlayerStateHelper.HasBatteryCharge(suitBat)) minRatio = Mathf.Min(minRatio, PlayerStateHelper.GetBatteryChargeRatio(suitBat));
+		if (PlayerStateHelper.HasBatteryCharge(lensesBat)) minRatio = Mathf.Min(minRatio, PlayerStateHelper.GetBatteryChargeRatio(lensesBat));
 		return minRatio;
 	}
 

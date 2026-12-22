@@ -6,6 +6,7 @@ using Assets.Scripts.Objects.Clothing;
 using Assets.Scripts.Objects.Entities;
 using Assets.Scripts.Objects.Items;
 using Stationeers.ModKit;
+using Stationeers.SensoryKit;
 using UnityEngine;
 
 namespace DelightfulDiegetics.HUD;
@@ -40,7 +41,7 @@ internal static class VisorJetpackPropellantUpdater {
 			return !TryGetGasCanisterPressure(jetpack, out float kPa) || kPa < 50f;
 		}
 		if (jetpack is JetpackElectric elecJet) {
-			return !elecJet.Battery.IsAlive() || elecJet.Battery.PowerStored <= 0f;
+			return !PlayerStateHelper.HasBatteryCharge(elecJet.Battery);
 		}
 		return !jetpack.HasPropellent;
 	}
@@ -81,7 +82,7 @@ internal static class VisorJetpackPropellantUpdater {
 	}
 
 	private static (string Label, Color Color) ResolveElectricPropellant(JetpackElectric elecJet) {
-		float batRatio = Mathf.Clamp01(elecJet.Battery.PowerRatio);
+		float batRatio = PlayerStateHelper.GetBatteryChargeRatio(elecJet.Battery);
 		Color propCol = VisorFormatting.LowThresholdColor(batRatio, 0.10f, 0.25f, VisorHudBuilder.AmberPrimary);
 		return ($"{Mathf.RoundToInt(batRatio * 100f)}%", propCol);
 	}

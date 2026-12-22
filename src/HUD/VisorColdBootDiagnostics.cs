@@ -39,7 +39,7 @@ internal static class VisorColdBootDiagnostics {
 	}
 
 	private static bool HasSuitSupplyWarning(ISuit suit) {
-		if (!suit.Battery.IsAlive() || suit.Battery.PowerRatio < 0.20f) return true;
+		if (!PlayerStateHelper.HasBatteryCharge(suit.Battery) || PlayerStateHelper.GetBatteryChargeRatio(suit.Battery) < 0.20f) return true;
 		if (VisorSuitTelemetryUpdater.EvaluateAirTankSeverity(suit) > 0) return true;
 		return suit.EmptyFilter || suit.LowFilter;
 	}
