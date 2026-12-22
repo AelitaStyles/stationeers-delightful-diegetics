@@ -344,8 +344,8 @@ internal static class FabricatorRecipeQuery {
 /// (<c>INF</c> for continuous printing, or finite counts <c>x1..x50</c>).
 /// </summary>
 internal static class FabricatorPrintQuantity {
-	/// <summary>Default quantity index (<c>x1</c>) on newly mounted screens.</summary>
-	public const int DefaultIndex = 1;
+	/// <summary>Default quantity index (<c>INF</c>) on newly mounted screens.</summary>
+	public const int DefaultIndex = 0;
 
 	private static readonly int[] Presets = { 0, 1, 2, 3, 4, 5, 10, 20, 50 };
 	private static readonly string[] Labels = { "INF", "x1", "x2", "x3", "x4", "x5", "x10", "x20", "x50" };

@@ -339,7 +339,7 @@ internal sealed class FabricatorPrinterSlot {
 	/// Applies <paramref name="prefab"/> via <see cref="SimpleFabricatorBase.InputFinished"/> and starts
 	/// printing <paramref name="count"/> units (<c>0</c> for continuous, arming waiting mode if materials are missing).
 	/// </summary>
-	public void ApplyAndStartRecipe(DynamicThing prefab, int count = 1) {
+	public void ApplyAndStartRecipe(DynamicThing prefab, int count = 0) {
 		DisarmWaiting();
 		DynamicThing currentSelected = Fabricator.GetProduct(Fabricator.CurrentIndex);
 		if (currentSelected == null || currentSelected.PrefabHash != prefab.PrefabHash) {
@@ -353,7 +353,7 @@ internal sealed class FabricatorPrinterSlot {
 	/// Arms finite-count or continuous print mode for <paramref name="prefab"/> and immediately triggers
 	/// activation when required reagents are already stocked.
 	/// </summary>
-	public void ArmOrStartPrint(DynamicThing prefab, bool allowGraceWindow, int count = 1) {
+	public void ArmOrStartPrint(DynamicThing prefab, bool allowGraceWindow, int count = 0) {
 		if (!CanArmPrint(Fabricator, prefab)) {
 			return;
 		}

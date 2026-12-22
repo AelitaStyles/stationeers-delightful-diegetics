@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using Assets.Scripts.Objects.Items;
 using Assets.Scripts.Objects.Motherboards;
+using DelightfulDiegetics.Api;
 using DelightfulDiegetics.Compat;
 using DelightfulDiegetics.Prefabs;
 
@@ -32,7 +33,8 @@ internal static class ConsoleBoardRegistry {
 				?? MotherboardFactories.TryCreate(boardType, board.PrefabName, board);
 		}
 
-		return CctvCompat.TryCreateAdapter(board);
+		return DiegeticEmbedApi.TryCreateBoardAdapter(board)
+			?? CctvCompat.TryCreateAdapter(board);
 	}
 }
 

@@ -11,7 +11,7 @@ namespace DelightfulDiegetics.Cartridges;
 /// <summary>
 /// Base class for non-destructive UIKit screens attached to vanilla utility <see cref="Cartridge"/> instances.
 /// </summary>
-internal abstract class CartridgeScreenAdapter {
+public abstract class CartridgeScreenAdapter {
 	/// <summary>Underlying Stationeers cartridge instance.</summary>
 	public Cartridge Cartridge { get; }
 

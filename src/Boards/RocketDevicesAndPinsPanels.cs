@@ -338,6 +338,7 @@ internal sealed class RocketDevicesPanel {
 	private readonly RocketMotherboard _rocketBoard;
 	private readonly Action _onPinsChanged;
 	private readonly StringBuilder _sigBuilder = new(256);
+	private readonly List<Device> _sortedDevices = new();
 	private readonly RocketLogicInspectorPanel _inspector;
 
 	private GameObject _root;
@@ -393,20 +394,40 @@ internal sealed class RocketDevicesPanel {
 	public void Refresh(ConnectedRocketInfo info) {
 		if (_inspector.IsAnyInputFocused()) return;
 
-		List<IReceiveDataNetworkDevices> devices = info.DownLink?.ConnectedDataNetReceivers;
+		CollectSortedDevices(info.DownLink?.DataCableNetwork?.DeviceList);
 		ILogicable selected = _rocketBoard.SelectedLogicable();
 		long selectedId = selected is Thing selThing ? selThing.ReferenceId : -1L;
 
-		string devSig = BuildDevicesSignature(devices, selectedId);
+		string devSig = BuildDevicesSignature(_sortedDevices, selectedId);
 		if (devSig != _lastDevicesSig) {
 			_lastDevicesSig = devSig;
-			RebuildDeviceList(devices, selectedId);
+			RebuildDeviceList(_sortedDevices, selectedId);
 		}
 
 		SyncPageVisibility();
 		if (_inspectingDevice) {
 			_inspector.Refresh(selected);
 		}
+	}
+
+	private void CollectSortedDevices(List<Device> rawDevices) {
+		_sortedDevices.Clear();
+		if (rawDevices == null) return;
+		for (int i = 0; i < rawDevices.Count; i++) {
+			Device d = rawDevices[i];
+			if (d != null) {
+				_sortedDevices.Add(d);
+			}
+		}
+		_sortedDevices.Sort(CompareRocketDevices);
+	}
+
+	private int CompareRocketDevices(Device a, Device b) {
+		bool aPinned = _rocketBoard.IsDevicePinned(a);
+		bool bPinned = _rocketBoard.IsDevicePinned(b);
+		if (aPinned != bPinned) return aPinned ? -1 : 1;
+		if (a.PrefabHash != b.PrefabHash) return a.PrefabHash.CompareTo(b.PrefabHash);
+		return string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
 	}
 
 	private void ExitInspector() {
@@ -424,31 +445,30 @@ internal sealed class RocketDevicesPanel {
 		}
 	}
 
-	private string BuildDevicesSignature(List<IReceiveDataNetworkDevices> devices, long selectedId) {
+	private string BuildDevicesSignature(List<Device> devices, long selectedId) {
 		_sigBuilder.Clear();
 		_sigBuilder.Append(selectedId).Append('|');
-		if (devices != null) {
-			for (int i = 0; i < devices.Count; i++) {
-				if (devices[i] is not Device d || d == null) continue;
-				_sigBuilder.Append(d.ReferenceId).Append(':').Append(d.DisplayName).Append(':')
-					.Append(_rocketBoard.IsDevicePinned(d) ? '1' : '0').Append(';');
-			}
+		for (int i = 0; i < devices.Count; i++) {
+			Device d = devices[i];
+			_sigBuilder.Append(d.ReferenceId).Append(':').Append(d.DisplayName).Append(':')
+				.Append(_rocketBoard.IsDevicePinned(d) ? '1' : '0')
+				.Append(d.CanLogicWrite(LogicType.On) ? 'W' : 'R')
+				.Append(d.OnOff ? '1' : '0')
+				.Append(d.Powered ? '1' : '0')
+				.Append(d.Error != 0 ? 'E' : '0').Append(';');
 		}
 		return _sigBuilder.ToString();
 	}
 
-	private void RebuildDeviceList(List<IReceiveDataNetworkDevices> devices, long selectedId) {
+	private void RebuildDeviceList(List<Device> devices, long selectedId) {
 		UiPrimitives.ClearChildren(_listContent);
-		int added = 0;
-		if (devices != null) {
-			for (int i = 0; i < devices.Count; i++) {
-				if (devices[i] is not Device d || d == null) continue;
-				added++;
-				CreateDeviceRow(d, d.ReferenceId == selectedId);
-			}
-		}
-		if (added == 0) {
+		if (devices.Count == 0) {
 			RocketUiHelpers.CreateMutedHint(_listContent, "No rocket devices");
+			return;
+		}
+		for (int i = 0; i < devices.Count; i++) {
+			Device d = devices[i];
+			CreateDeviceRow(d, d.ReferenceId == selectedId);
 		}
 	}
 
@@ -471,6 +491,10 @@ internal sealed class RocketDevicesPanel {
 		selLe.preferredWidth = 0f;
 		selLe.flexibleWidth = 1f;
 
+		if (device.CanLogicWrite(LogicType.On)) {
+			CreatePowerToggleButton(row.transform, device, refId);
+		}
+
 		Button pinBtn = ScreenButtonBuilder.CreateCompactButton(
 			row.transform,
 			pinned ? "UNPIN" : "PIN",
@@ -480,12 +504,40 @@ internal sealed class RocketDevicesPanel {
 				_onPinsChanged();
 				ConsoleBoardHost.NotifyDirty(_rocketBoard);
 			},
-			width: 58f,
+			width: 52f,
 			height: 26f
 		);
 		if (pinned) {
 			ScreenButtonBuilder.SetVariant(pinBtn, ScreenVariant.Light);
 		}
+	}
+
+	private void CreatePowerToggleButton(Transform parent, Device device, long refId) {
+		bool isOn = device.OnOff;
+		string label = ResolvePowerLabel(device);
+		Button powerBtn = ScreenButtonBuilder.CreateCompactButton(
+			parent,
+			label,
+			() => {
+				_rocketBoard.LogicValueChanged(isOn ? 0f : 1f, LogicType.On, refId);
+				_lastDevicesSig = string.Empty;
+				ConsoleBoardHost.NotifyDirty(_rocketBoard);
+			},
+			width: 42f,
+			height: 26f
+		);
+		ScreenButtonBuilder.SetVariant(powerBtn, ResolvePowerVariant(device));
+	}
+
+	private static string ResolvePowerLabel(Device device) {
+		if (!device.OnOff) return "OFF";
+		return device.Error != 0 ? "ERR" : "ON";
+	}
+
+	private static ScreenVariant ResolvePowerVariant(Device device) {
+		if (!device.OnOff) return ScreenVariant.Neutral;
+		if (device.HasPowerState && !device.Powered) return ScreenVariant.Warning;
+		return device.Error != 0 ? ScreenVariant.Danger : ScreenVariant.Success;
 	}
 }
 

@@ -9,6 +9,7 @@ using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Entities;
 using Assets.Scripts.Objects.Items;
 using CharacterCustomisation;
+using DelightfulDiegetics.Compat;
 using Stationeers.ModKit;
 using Stationeers.SensoryKit;
 using Stationeers.UiKit;
@@ -213,7 +214,7 @@ internal static class MedicalTelemetrySampler {
 			CaptureOrganicVitals(human, target, isSelf, isDead, isZrilian, snap);
 		}
 
-		CaptureInjuries(target, human, isDroid, snap);
+		MedicalInjurySampler.Capture(target, human, isDroid, snap);
 	}
 
 	/// <summary>Maps clinical <paramref name="severity"/> to danger, warning, or <paramref name="nominalColor"/>.</summary>
@@ -374,7 +375,46 @@ internal static class MedicalTelemetrySampler {
 			GetBarColor(MedicalFormatting.ClassifyVitalRatio(moodRatio))));
 	}
 
-	private static void CaptureInjuries(Entity target, Human human, bool isDroid, MedicalTelemetrySnapshot snap) {
+	private static float ResolveTraumaRatio(Entity target, Human human) {
+		if (human != null) {
+			return PlayerStateHelper.GetPeakOrganDamageRatio(human);
+		}
+		float bodyDamage = target.DamageState is EntityDamageState dmg ? Mathf.Clamp01(dmg.TotalRatio) : 0f;
+		float brainDamage = target.OrganBrain.IsAlive() && target.OrganBrain.DamageState != null
+			? Mathf.Clamp01(target.OrganBrain.DamageState.TotalRatio)
+			: 0f;
+		return Mathf.Max(bodyDamage, brainDamage);
+	}
+
+	private static string ResolveEntityStateText(bool isDead, bool isUnconscious) {
+		if (isDead) return "DEAD";
+		return isUnconscious ? "UNCONSCIOUS" : string.Empty;
+	}
+
+	private static MedicalSeverity ResolveEntityStateSeverity(bool isDead, bool isUnconscious) {
+		if (isDead) return MedicalSeverity.Critical;
+		return isUnconscious ? MedicalSeverity.Severe : MedicalSeverity.Nominal;
+	}
+
+	private static MedicalSeverity ClassifyHeartRateSeverity(bool flatline, float bpm) {
+		if (flatline) return MedicalSeverity.Critical;
+		if (bpm > 135f) return MedicalSeverity.Severe;
+		if (bpm > 105f) return MedicalSeverity.Moderate;
+		return MedicalSeverity.Nominal;
+	}
+}
+
+/// <summary>Populates the Medical Cartridge Injuries tab from Mayday Medical or vanilla damage channels.</summary>
+internal static class MedicalInjurySampler {
+	public static void Capture(Entity target, Human human, bool isDroid, MedicalTelemetrySnapshot snap) {
+		if (human != null && MaydayMedicalCompat.TryPopulateInjuries(human, snap.Injuries, out bool maydayAny)) {
+			snap.AnyInjuries = maydayAny;
+			return;
+		}
+		CaptureVanillaInjuries(target, human, isDroid, snap);
+	}
+
+	private static void CaptureVanillaInjuries(Entity target, Human human, bool isDroid, MedicalTelemetrySnapshot snap) {
 		EntityDamageState dmg = target.DamageState as EntityDamageState;
 		float brute = dmg != null ? dmg.Brute : 0f;
 		float burn = dmg != null ? dmg.Burn : 0f;
@@ -405,33 +445,5 @@ internal static class MedicalTelemetrySampler {
 			organLabel = "Lungs";
 			organDamage = Mathf.Clamp01(human.OrganLungs.DamageState.TotalRatio) * 100f;
 		}
-	}
-
-	private static float ResolveTraumaRatio(Entity target, Human human) {
-		if (human != null) {
-			return PlayerStateHelper.GetPeakOrganDamageRatio(human);
-		}
-		float bodyDamage = target.DamageState is EntityDamageState dmg ? Mathf.Clamp01(dmg.TotalRatio) : 0f;
-		float brainDamage = target.OrganBrain.IsAlive() && target.OrganBrain.DamageState != null
-			? Mathf.Clamp01(target.OrganBrain.DamageState.TotalRatio)
-			: 0f;
-		return Mathf.Max(bodyDamage, brainDamage);
-	}
-
-	private static string ResolveEntityStateText(bool isDead, bool isUnconscious) {
-		if (isDead) return "DEAD";
-		return isUnconscious ? "UNCONSCIOUS" : string.Empty;
-	}
-
-	private static MedicalSeverity ResolveEntityStateSeverity(bool isDead, bool isUnconscious) {
-		if (isDead) return MedicalSeverity.Critical;
-		return isUnconscious ? MedicalSeverity.Severe : MedicalSeverity.Nominal;
-	}
-
-	private static MedicalSeverity ClassifyHeartRateSeverity(bool flatline, float bpm) {
-		if (flatline) return MedicalSeverity.Critical;
-		if (bpm > 135f) return MedicalSeverity.Severe;
-		if (bpm > 105f) return MedicalSeverity.Moderate;
-		return MedicalSeverity.Nominal;
 	}
 }

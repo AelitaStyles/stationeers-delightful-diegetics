@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using Assets.Scripts.Objects.Items;
+using DelightfulDiegetics.Api;
 using DelightfulDiegetics.Prefabs;
 
 namespace DelightfulDiegetics.Cartridges;
@@ -40,7 +41,7 @@ internal static class CartridgeScreenRegistry {
 		}
 		Type cartridgeType = cartridge.GetType();
 		if (cartridgeType.Assembly != typeof(Cartridge).Assembly) {
-			return null;
+			return DiegeticEmbedApi.TryCreateCartridgeAdapter(cartridge);
 		}
 		return VanillaFactories.TryGetValue(cartridgeType, out var factory) ? factory(cartridge) : null;
 	}

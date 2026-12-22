@@ -103,7 +103,7 @@ internal sealed class FabricatorLinkMirror : ILinkMirrorView {
 	private readonly FabricatorMaterialsPage _materialsPage;
 
 	private FabricatorScreenMode _mode = FabricatorScreenMode.Idle;
-	private int _quantityIndex;
+	private int _quantityIndex = FabricatorPrintQuantity.DefaultIndex;
 	private bool _interactiveOpen;
 
 	/// <inheritdoc />

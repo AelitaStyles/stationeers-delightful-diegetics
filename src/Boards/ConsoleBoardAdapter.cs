@@ -15,7 +15,7 @@ namespace DelightfulDiegetics.Boards;
 /// Optional board-specific role annotation and interactability override for a row in
 /// <see cref="CircuitboardConfigView"/> (for example exterior/interior airlock doors or vent directions).
 /// </summary>
-internal readonly struct ConfigDeviceBadge {
+public readonly struct ConfigDeviceBadge {
 	/// <summary>Short uppercase role label displayed on the right side of the device row.</summary>
 	public readonly string RoleText;
 
@@ -37,7 +37,7 @@ internal readonly struct ConfigDeviceBadge {
 /// Base class for UIKit live and configuration screens attached non-destructively
 /// to vanilla (or opted-in compat) <see cref="Motherboard"/> and <see cref="Circuitboard"/> instances.
 /// </summary>
-internal abstract class ConsoleBoardAdapter : IDisposable {
+public abstract class ConsoleBoardAdapter : IDisposable {
 	/// <summary>Underlying Stationeers motherboard or circuitboard being adapted.</summary>
 	public Motherboard Board { get; }
 

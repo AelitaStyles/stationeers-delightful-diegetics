@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using Assets.Scripts.Objects.Electrical;
+using Assets.Scripts.Objects.Items;
 using Assets.Scripts.Objects.Motherboards;
 using Assets.Scripts.Objects.Pipes;
 using DelightfulDiegetics.Boards.Ic10;
@@ -44,7 +45,7 @@ internal sealed class EditorViewCallbacks {
 /// </summary>
 internal sealed class ProgrammableChipEditorView {
 	/// <summary>The motherboard that owns this editor, used as the modal owner and dirty-notification target.</summary>
-	private readonly ProgrammableChipMotherboard _pcmBoard;
+	private readonly Motherboard _pcmBoard;
 	/// <summary>Callbacks into the parent adapter.</summary>
 	private readonly EditorViewCallbacks _callbacks;
 	/// <summary>Handles budget, error, preview, legend and status display.</summary>
@@ -81,7 +82,7 @@ internal sealed class ProgrammableChipEditorView {
 
 	/// <summary>Builds the editor UI under the given content root.</summary>
 	public ProgrammableChipEditorView(
-		ProgrammableChipMotherboard pcmBoard,
+		Motherboard pcmBoard,
 		RectTransform contentRoot,
 		EditorViewCallbacks callbacks
 	) {

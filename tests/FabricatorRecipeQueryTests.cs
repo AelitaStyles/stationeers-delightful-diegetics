@@ -212,11 +212,11 @@ public sealed class FabricatorRecipeQueryTests {
 	[Fact]
 	public void PrintQuantity_CyclesExpectedPresetsWithAsciiLabels() {
 		int index = FabricatorPrintQuantity.DefaultIndex;
-		Assert.Equal(1, FabricatorPrintQuantity.GetCount(index));
-		Assert.Equal("x1", FabricatorPrintQuantity.GetLabel(index));
+		Assert.Equal(0, FabricatorPrintQuantity.GetCount(index));
+		Assert.Equal("INF", FabricatorPrintQuantity.GetLabel(index));
 
-		string[] expectedLabels = { "x2", "x3", "x4", "x5", "x10", "x20", "x50", "INF", "x1" };
-		int[] expectedCounts = { 2, 3, 4, 5, 10, 20, 50, 0, 1 };
+		string[] expectedLabels = { "x1", "x2", "x3", "x4", "x5", "x10", "x20", "x50", "INF" };
+		int[] expectedCounts = { 1, 2, 3, 4, 5, 10, 20, 50, 0 };
 
 		for (int i = 0; i < expectedLabels.Length; i++) {
 			index = FabricatorPrintQuantity.NextIndex(index);

@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using Assets.Scripts.Objects.Items;
 using Assets.Scripts.Objects.Motherboards;
 using DelightfulDiegetics.Boards.Ic10;
 using Stationeers.UiKit;
@@ -38,7 +39,7 @@ internal sealed class ProgrammableChipFilesDialog {
 	private const float BrowserDoubleClickWindow = 0.35f;
 	private const float FolderTransitionGuardWindow = 0.30f;
 
-	private readonly ProgrammableChipMotherboard _pcmBoard;
+	private readonly Motherboard _pcmBoard;
 	private readonly FilesDialogCallbacks _callbacks;
 
 	private readonly GameObject _root;
@@ -77,7 +78,7 @@ internal sealed class ProgrammableChipFilesDialog {
 	private string _lastBreadcrumbSig = string.Empty;
 
 	public ProgrammableChipFilesDialog(
-		ProgrammableChipMotherboard pcmBoard,
+		Motherboard pcmBoard,
 		RectTransform parent,
 		FilesDialogCallbacks callbacks
 	) {
@@ -844,7 +845,7 @@ internal static class ProgrammableChipFilesRowBuilder {
 
 /// <summary>Modal prompt and confirmation helpers for <see cref="ProgrammableChipFilesDialog"/>.</summary>
 internal static class ProgrammableChipFileModals {
-	public static void PromptNewFolder(ProgrammableChipMotherboard owner, Action<string> onSubmit) {
+	public static void PromptNewFolder(Motherboard owner, Action<string> onSubmit) {
 		TextPromptModal.Show(
 			"New Folder",
 			string.Empty,
@@ -855,7 +856,7 @@ internal static class ProgrammableChipFileModals {
 		);
 	}
 
-	public static void PromptRename(ProgrammableChipMotherboard owner, string currentTitle, Action<string> onSubmit) {
+	public static void PromptRename(Motherboard owner, string currentTitle, Action<string> onSubmit) {
 		TextPromptModal.Show(
 			"Rename Script",
 			currentTitle,
