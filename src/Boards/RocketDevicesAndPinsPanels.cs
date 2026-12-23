@@ -38,7 +38,7 @@ internal readonly struct RocketDeviceLogicEntry {
 /// Pure query and mutation helpers for reading and updating onboard rocket device logic properties.
 /// </summary>
 internal static class RocketDeviceLogicQuery {
-	/// <summary>Collects all readable/writable logic properties of <paramref name="selected"/> and appends their structure signature.</summary>
+	/// <summary>Collects all readable/writable logic properties of <paramref name="selected"/>, sorted with pinned entries first, and appends their structure signature.</summary>
 	public static void CollectEntries(
 		RocketMotherboard board,
 		ILogicable selected,
@@ -56,8 +56,21 @@ internal static class RocketDeviceLogicQuery {
 			double val = ResolveLogicValue(board, selected, lt, readable);
 			bool pinned = board.IsLogicValuePinned(selected, lt);
 			entries.Add(new RocketDeviceLogicEntry(lt, val, writable, pinned));
-			sigBuilder.Append((int)lt).Append(writable ? 'W' : 'R').Append(';');
 		}
+
+		entries.Sort(CompareEntries);
+		for (int i = 0; i < entries.Count; i++) {
+			RocketDeviceLogicEntry entry = entries[i];
+			sigBuilder.Append((int)entry.Type)
+				.Append(entry.Writable ? 'W' : 'R')
+				.Append(entry.Pinned ? 'P' : 'U')
+				.Append(';');
+		}
+	}
+
+	private static int CompareEntries(RocketDeviceLogicEntry a, RocketDeviceLogicEntry b) {
+		if (a.Pinned != b.Pinned) return a.Pinned ? -1 : 1;
+		return ((int)a.Type).CompareTo((int)b.Type);
 	}
 
 	/// <summary>Parses a numeric text input and writes it to the target rocket device logic property.</summary>
@@ -110,7 +123,6 @@ internal static class RocketLogicInspectorBuilder {
 		RocketMotherboard board,
 		long devId,
 		RocketDeviceLogicEntry entry,
-		Action onPinsChanged,
 		List<ScreenInlineInput> logicInputs
 	) {
 		GameObject row = ScreenBuilder.CreateRow(valuesContent, $"LV_{entry.Type}", height: 26f, spacing: 4f);
@@ -126,7 +138,7 @@ internal static class RocketLogicInspectorBuilder {
 				row.transform, HeavyMotherboardFormatting.FormatCompactLogicValue(entry.Value), 11.5f, ScreenTheme.TextMuted, 60f);
 		}
 
-		Button pinBtn = CreatePinButton(row.transform, board, devId, entry.Type, entry.Pinned, onPinsChanged);
+		Button pinBtn = CreatePinButton(row.transform, board, devId, entry.Type, entry.Pinned);
 		return new RocketLogicValueRow {
 			Input = rowInput,
 			ValueLabel = rowValLbl,
@@ -168,8 +180,7 @@ internal static class RocketLogicInspectorBuilder {
 		RocketMotherboard board,
 		long devId,
 		LogicType type,
-		bool pinned,
-		Action onPinsChanged
+		bool pinned
 	) {
 		LogicType pinType = type;
 		Button pinBtn = ScreenButtonBuilder.CreateCompactButton(
@@ -177,7 +188,6 @@ internal static class RocketLogicInspectorBuilder {
 			pinned ? "UNPIN" : "PIN",
 			() => {
 				board.ToggleLogicValuePinState(devId, pinType);
-				onPinsChanged();
 				ConsoleBoardHost.NotifyDirty(board);
 			},
 			width: 56f,
@@ -196,7 +206,6 @@ internal static class RocketLogicInspectorBuilder {
 internal sealed class RocketLogicInspectorPanel {
 	private readonly RocketMotherboard _rocketBoard;
 	private readonly Action _onBackClicked;
-	private readonly Action _onPinsChanged;
 	private readonly StringBuilder _sigBuilder = new(256);
 	private readonly List<ScreenInlineInput> _logicInputs = new();
 	private readonly List<RocketLogicValueRow> _logicRows = new();
@@ -210,10 +219,9 @@ internal sealed class RocketLogicInspectorPanel {
 	public GameObject PageRoot => _pageRoot;
 
 	/// <summary>Creates a device logic inspector bound to <paramref name="board"/>.</summary>
-	public RocketLogicInspectorPanel(RocketMotherboard board, Action onBackClicked, Action onPinsChanged) {
+	public RocketLogicInspectorPanel(RocketMotherboard board, Action onBackClicked) {
 		_rocketBoard = board;
 		_onBackClicked = onBackClicked;
-		_onPinsChanged = onPinsChanged;
 	}
 
 	/// <summary>Builds the logic inspector page inside <paramref name="parent"/>.</summary>
@@ -325,18 +333,17 @@ internal sealed class RocketLogicInspectorPanel {
 
 		for (int i = 0; i < entries.Count; i++) {
 			_logicRows.Add(RocketLogicInspectorBuilder.CreateRow(
-				_valuesContent, _rocketBoard, devId, entries[i], _onPinsChanged, _logicInputs));
+				_valuesContent, _rocketBoard, devId, entries[i], _logicInputs));
 		}
 	}
 }
 
 /// <summary>
-/// Master-detail <c>DEVICES</c> sub-tab listing onboard rocket devices and opening
-/// <see cref="RocketLogicInspectorPanel"/> on selection.
+/// Master-detail <c>DEVICES</c> sub-tab listing onboard rocket devices (with pinned devices sorted first)
+/// and opening <see cref="RocketLogicInspectorPanel"/> on selection.
 /// </summary>
 internal sealed class RocketDevicesPanel {
 	private readonly RocketMotherboard _rocketBoard;
-	private readonly Action _onPinsChanged;
 	private readonly StringBuilder _sigBuilder = new(256);
 	private readonly List<Device> _sortedDevices = new();
 	private readonly RocketLogicInspectorPanel _inspector;
@@ -351,10 +358,9 @@ internal sealed class RocketDevicesPanel {
 	public GameObject Root => _root;
 
 	/// <summary>Creates a devices sub-tab panel bound to <paramref name="board"/>.</summary>
-	public RocketDevicesPanel(RocketMotherboard board, Action onPinsChanged) {
+	public RocketDevicesPanel(RocketMotherboard board) {
 		_rocketBoard = board;
-		_onPinsChanged = onPinsChanged;
-		_inspector = new RocketLogicInspectorPanel(board, ExitInspector, onPinsChanged);
+		_inspector = new RocketLogicInspectorPanel(board, ExitInspector);
 	}
 
 	/// <summary>Builds the Devices sub-tab master-detail pages inside <paramref name="parent"/>.</summary>
@@ -501,7 +507,6 @@ internal sealed class RocketDevicesPanel {
 			() => {
 				_rocketBoard.ToggleDevicePinState(refId);
 				_lastDevicesSig = string.Empty;
-				_onPinsChanged();
 				ConsoleBoardHost.NotifyDirty(_rocketBoard);
 			},
 			width: 52f,
@@ -538,144 +543,6 @@ internal sealed class RocketDevicesPanel {
 		if (!device.OnOff) return ScreenVariant.Neutral;
 		if (device.HasPowerState && !device.Powered) return ScreenVariant.Warning;
 		return device.Error != 0 ? ScreenVariant.Danger : ScreenVariant.Success;
-	}
-}
-
-/// <summary>
-/// Curated <c>PINS</c> sub-tab listing pinned rocket devices and pinned live logic values.
-/// </summary>
-internal sealed class RocketPinsPanel {
-	private readonly RocketMotherboard _rocketBoard;
-	private readonly Action<long> _onOpenDevice;
-	private readonly Action _onDevicesChanged;
-	private readonly StringBuilder _sigBuilder = new(256);
-
-	private GameObject _root;
-	private RectTransform _listContent;
-	private string _lastPinsSig = string.Empty;
-
-	/// <summary>Root GameObject for the Pins sub-tab.</summary>
-	public GameObject Root => _root;
-
-	/// <summary>Creates a pins sub-tab panel bound to <paramref name="board"/>.</summary>
-	public RocketPinsPanel(RocketMotherboard board, Action<long> onOpenDevice, Action onDevicesChanged) {
-		_rocketBoard = board;
-		_onOpenDevice = onOpenDevice;
-		_onDevicesChanged = onDevicesChanged;
-	}
-
-	/// <summary>Builds the Pins sub-tab page inside <paramref name="parent"/>.</summary>
-	public void Build(Transform parent) {
-		_root = ScreenBuilder.CreatePage(parent, "PinsSubTab", spacing: 4f);
-		_root.GetComponent<LayoutElement>().flexibleHeight = 1f;
-		var (_, pinContent, _, _) = ScreenListBuilder.Create(
-			_root.transform, height: -1f, showFrame: true, autoHideStepButtons: true);
-		_listContent = pinContent;
-	}
-
-	/// <summary>Invalidates the cached pins signature so the next refresh rebuilds rows.</summary>
-	public void Invalidate() {
-		_lastPinsSig = string.Empty;
-	}
-
-	/// <summary>Rebuilds the pinned devices and logic values list for the selected rocket.</summary>
-	public void Refresh() {
-		if (_listContent == null) return;
-		List<long> pinnedDevs = _rocketBoard._pinnedDevices;
-		List<(long, LogicType)> pins = _rocketBoard._pinnedLogicValues;
-
-		string sig = BuildPinsSignature(pinnedDevs, pins);
-		if (sig == _lastPinsSig) return;
-		_lastPinsSig = sig;
-
-		UiPrimitives.ClearChildren(_listContent);
-		int total = (pinnedDevs?.Count ?? 0) + (pins?.Count ?? 0);
-		if (total == 0) {
-			RocketUiHelpers.CreateMutedHint(_listContent, "Pin devices or values from DEVICES");
-			return;
-		}
-
-		PopulatePinnedDevices(pinnedDevs);
-		PopulatePinnedValues(pins);
-	}
-
-	private string BuildPinsSignature(List<long> pinnedDevs, List<(long, LogicType)> pins) {
-		_sigBuilder.Clear();
-		if (pinnedDevs != null) {
-			for (int i = 0; i < pinnedDevs.Count; i++) {
-				_sigBuilder.Append('D').Append(pinnedDevs[i]).Append(';');
-			}
-		}
-		if (pins != null) {
-			for (int i = 0; i < pins.Count; i++) {
-				var (devId, lt) = pins[i];
-				double val = ReadPinnedValue(devId, lt);
-				_sigBuilder.Append('L').Append(devId).Append(':').Append((int)lt).Append(':')
-					.Append(UnitFormatting.FormatLogicValue(val)).Append(';');
-			}
-		}
-		return _sigBuilder.ToString();
-	}
-
-	private double ReadPinnedValue(long devId, LogicType type) {
-		if (_rocketBoard.GetConnectedDeviceFromCurrentRocket(devId, out Device dev) && dev.CanLogicRead(type)) {
-			return dev.GetLogicValue(type);
-		}
-		return 0.0;
-	}
-
-	private void PopulatePinnedDevices(List<long> pinnedDevs) {
-		if (pinnedDevs == null) return;
-		for (int i = 0; i < pinnedDevs.Count; i++) {
-			long devId = pinnedDevs[i];
-			string devName = ResolveDeviceName(devId, out _);
-
-			GameObject row = ScreenBuilder.CreateRow(_listContent, $"PinDev_{devId}", height: 26f, spacing: 4f);
-			long capturedId = devId;
-			Button selectBtn = ScreenListBuilder.CreateItem(
-				row.transform, devName, () => _onOpenDevice(capturedId), selected: false, height: 24f);
-			selectBtn.GetComponent<LayoutElement>().flexibleWidth = 1f;
-
-			ScreenButtonBuilder.CreateCompactButton(
-				row.transform, "X", () => {
-					_rocketBoard.ToggleDevicePinState(capturedId);
-					_lastPinsSig = string.Empty;
-					_onDevicesChanged();
-					ConsoleBoardHost.NotifyDirty(_rocketBoard);
-				}, width: 24f, height: 24f);
-		}
-	}
-
-	private void PopulatePinnedValues(List<(long, LogicType)> pins) {
-		if (pins == null) return;
-		for (int i = 0; i < pins.Count; i++) {
-			var (devId, lt) = pins[i];
-			string devName = ResolveDeviceName(devId, out Device dev);
-			string valStr = dev != null && dev.CanLogicRead(lt)
-				? HeavyMotherboardFormatting.FormatCompactLogicValue(dev.GetLogicValue(lt))
-				: "-";
-
-			GameObject row = ScreenBuilder.CreateRow(_listContent, $"Pin_{devId}_{lt}", height: 26f, spacing: 4f);
-			RocketUiHelpers.CreateFlexEllipsisLabel(
-				row.transform, $"{devName} / {HeavyMotherboardFormatting.HumaniseEnumName(lt.ToString())}", 11.5f, ScreenTheme.TextPrimary);
-			RocketUiHelpers.CreateRightValueLabel(row.transform, valStr, 11.5f, ScreenTheme.TextPrimary, 56f);
-
-			long cDev = devId;
-			LogicType cType = lt;
-			ScreenButtonBuilder.CreateCompactButton(
-				row.transform, "X", () => {
-					_rocketBoard.ToggleLogicValuePinState(cDev, cType);
-					_lastPinsSig = string.Empty;
-					ConsoleBoardHost.NotifyDirty(_rocketBoard);
-				}, width: 24f, height: 24f);
-		}
-	}
-
-	private string ResolveDeviceName(long devId, out Device device) {
-		if (_rocketBoard.GetConnectedDeviceFromCurrentRocket(devId, out device)) {
-			return device.DisplayName;
-		}
-		return $"Device #{devId}";
 	}
 }
 

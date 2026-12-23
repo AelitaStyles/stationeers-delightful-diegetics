@@ -183,7 +183,7 @@ internal static class LogicAirlockCoordinator {
 	/// and operational state on the Unity main thread.
 	/// </summary>
 	public static void SyncOperationalStateOnMainThread(LogicAirlockControllerBase ctrl) {
-		if (!GameManager.RunSimulation || !ThingLifetime.IsAlive(ctrl)) {
+		if (!GameManager.RunSimulation || !LogicAirlockLinkHelper.IsWorldRunning || !ThingLifetime.IsAlive(ctrl)) {
 			return;
 		}
 
@@ -195,19 +195,32 @@ internal static class LogicAirlockCoordinator {
 		}
 
 		if (operable) {
-			InitializeIfDisabled(ctrl);
+			SyncOperableController(ctrl);
 		} else {
 			ResetInoperableController(ctrl);
 		}
 	}
 
-	private static void InitializeIfDisabled(LogicAirlockControllerBase ctrl) {
-		if (ctrl.AirlockState != LogicAirlockState.Disabled) {
-			return;
-		}
-		SetStateServer(ctrl, LogicAirlockState.PressurizedInterior);
+	/// <summary>Infers the settled idle state from current interior/exterior door open states.</summary>
+	internal static LogicAirlockState ResolveInitialStateFromDoors(bool interiorOpen, bool exteriorOpen) =>
+		!interiorOpen && exteriorOpen
+			? LogicAirlockState.PressurizedExterior
+			: LogicAirlockState.PressurizedInterior;
+
+	private static void SyncOperableController(LogicAirlockControllerBase ctrl) {
 		LockDoor(ctrl.InteriorDoor);
 		LockDoor(ctrl.ExteriorDoor);
+		bool stuckInTransit = ctrl.IsInTransit && !ActiveCycles.ContainsKey(ctrl.ReferenceId);
+		if (ctrl.AirlockState != LogicAirlockState.Disabled && !stuckInTransit) {
+			return;
+		}
+		if (stuckInTransit) {
+			StopAllVents(ctrl);
+			SetWarningsServer(ctrl, false);
+		}
+		bool intOpen = ThingLifetime.IsAlive(ctrl.InteriorDoor) && ctrl.InteriorDoor.IsOpen;
+		bool extOpen = ThingLifetime.IsAlive(ctrl.ExteriorDoor) && ctrl.ExteriorDoor.IsOpen;
+		SetStateServer(ctrl, ResolveInitialStateFromDoors(intOpen, extOpen));
 	}
 
 	private static void ResetInoperableController(LogicAirlockControllerBase ctrl) {

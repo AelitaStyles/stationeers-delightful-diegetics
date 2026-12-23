@@ -70,7 +70,7 @@ internal static class RocketFlightTabBuilder {
 		GameObject subHeader = ScreenBuilder.CreateRow(rightPanel, "SubTabHeader", height: 26f, spacing: 4f);
 		return ScreenTabBar.Create(
 			subHeader.transform,
-			new[] { "PINS", "DEVICES", "LOG" },
+			new[] { "DEVICES", "LOG" },
 			onSelected: onSubTabSelected,
 			height: 24f,
 			tabWidth: 72f
@@ -365,7 +365,7 @@ internal sealed class RocketTelemetryPanel {
 }
 
 /// <summary>
-/// Rocket telemetry, flight control, and right-hand Pins/Devices/Log sub-tabs for
+/// Rocket telemetry, flight control, and right-hand Devices/Log sub-tabs for
 /// <see cref="RocketMotherboardAdapter"/>.
 /// </summary>
 internal sealed class RocketFlightTabView {
@@ -373,7 +373,6 @@ internal sealed class RocketFlightTabView {
 	private readonly RocketTelemetryPanel _telemetry = new();
 	private readonly RocketAutopilotPanel _autopilot;
 	private readonly RocketDevicesPanel _devicesPanel;
-	private readonly RocketPinsPanel _pinsPanel;
 	private readonly RocketLogSubTab _logSubTab = new();
 
 	private GameObject _root;
@@ -386,8 +385,7 @@ internal sealed class RocketFlightTabView {
 	public RocketFlightTabView(RocketMotherboard board) {
 		_rocketBoard = board;
 		_autopilot = new RocketAutopilotPanel(board);
-		_devicesPanel = new RocketDevicesPanel(board, () => _pinsPanel.Invalidate());
-		_pinsPanel = new RocketPinsPanel(board, OpenPinnedDevice, () => _devicesPanel.Invalidate());
+		_devicesPanel = new RocketDevicesPanel(board);
 	}
 
 	/// <summary>Builds the Rocket tab with left-hand telemetry/controls and right-hand sub-tabs.</summary>
@@ -411,10 +409,9 @@ internal sealed class RocketFlightTabView {
 		_devicesPanel.BlurInputs();
 	}
 
-	/// <summary>Invalidates Devices and Pins sub-tab caches.</summary>
+	/// <summary>Invalidates Devices sub-tab caches.</summary>
 	public void InvalidateSubTabs() {
 		_devicesPanel.Invalidate();
-		_pinsPanel.Invalidate();
 	}
 
 	/// <summary>Refreshes rocket flight telemetry, autopilot controls, and the active right-hand sub-tab.</summary>
@@ -430,32 +427,22 @@ internal sealed class RocketFlightTabView {
 
 	private void BuildRightColumn(Transform rightPanel) {
 		_rightSubTabBar = RocketFlightTabBuilder.BuildSubTabBar(rightPanel, OnRightSubTabSelected);
-		_pinsPanel.Build(rightPanel);
 		_devicesPanel.Build(rightPanel);
 		_logSubTab.Build(rightPanel);
-		_rightSubTabBar.BindPanels(_pinsPanel.Root, _devicesPanel.Root, _logSubTab.Root);
+		_rightSubTabBar.BindPanels(_devicesPanel.Root, _logSubTab.Root);
 	}
 
 	private void RefreshActiveSubTab(ConnectedRocketInfo info) {
 		int subTab = _rightSubTabBar != null ? _rightSubTabBar.SelectedIndex : 0;
 		if (subTab == 0) {
-			_pinsPanel.Refresh();
-		} else if (subTab == 1) {
 			_devicesPanel.Refresh(info);
 		} else {
 			_logSubTab.Refresh();
 		}
 	}
 
-	private void OpenPinnedDevice(long deviceId) {
-		_devicesPanel.OpenDeviceInspector(deviceId);
-		_rightSubTabBar?.Select(1);
-		ConsoleBoardHost.NotifyDirty(_rocketBoard);
-	}
-
 	private void OnRightSubTabSelected(int index) {
-		if (index == 0) _pinsPanel.Invalidate();
-		else if (index == 1) _devicesPanel.Invalidate();
+		if (index == 0) _devicesPanel.Invalidate();
 		else _logSubTab.Invalidate();
 		ConsoleBoardHost.NotifyDirty(_rocketBoard);
 	}

@@ -8,6 +8,7 @@ using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Electrical;
 using Assets.Scripts.Objects.Items;
 using Assets.Scripts.Objects.Motherboards;
+using Assets.Scripts.Objects.Pipes;
 using DelightfulDiegetics.Boards;
 using HarmonyLib;
 
@@ -166,6 +167,27 @@ internal static class ConsoleBoardPatches {
 	[HarmonyPostfix]
 	private static void ProgrammableChipMotherboardUpdatedPostfix(ProgrammableChipMotherboard __instance) {
 		ConsoleBoardHost.NotifyDirty(__instance);
+	}
+
+	/// <summary>
+	/// Prevents unmounted or disconnected <see cref="LinkedCircuitboard"/> boards (e.g. a shelved
+	/// Door Control board) from remotely unlocking or opening linked devices on load due to
+	/// vanilla's inverted <c>IsDeviceConnected</c> guard.
+	/// </summary>
+	[HarmonyPatch(typeof(LinkedCircuitboard), nameof(LinkedCircuitboard.OnDeviceListChanged), typeof(Device))]
+	[HarmonyPrefix]
+	private static bool LinkedCircuitboardOnDeviceListChangedPrefix(LinkedCircuitboard __instance, Device device) {
+		if (__instance == null) {
+			return true;
+		}
+		bool unmountedOrDisconnected = __instance.ParentComputer == null
+			|| (device != null && __instance.LinkedDevices.Contains(device) && !__instance.IsDeviceConnected(device));
+		if (unmountedOrDisconnected) {
+			__instance.ParentComputer?.CheckStatus();
+			ConsoleBoardHost.NotifyDirty(__instance);
+			return false;
+		}
+		return true;
 	}
 
 	/// <summary>

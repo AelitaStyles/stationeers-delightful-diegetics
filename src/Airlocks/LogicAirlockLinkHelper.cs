@@ -15,6 +15,9 @@ namespace DelightfulDiegetics.Airlocks;
 internal static class LogicAirlockLinkHelper {
 	private static readonly MainThreadFlushQueue<long> PendingInits = new();
 
+	/// <summary>Returns <c>true</c> once the world has finished loading and is actively running.</summary>
+	public static bool IsWorldRunning => Assets.Scripts.GameManager.GameState == Assets.Scripts.GridSystem.GameState.Running;
+
 	/// <summary>Enqueues <paramref name="controllerId"/> for main-thread sync when running on the simulation host.</summary>
 	public static void EnqueueInitIfSimulation(long controllerId) {
 		if (Assets.Scripts.GameManager.RunSimulation && controllerId > 0) {
@@ -25,13 +28,17 @@ internal static class LogicAirlockLinkHelper {
 	/// <summary>Immediately synchronises error LED and operational state when power or switch state changes on the host.</summary>
 	public static void OnInteractableUpdated(LogicAirlockControllerBase ctrl, Interactable interactable) {
 		if (Assets.Scripts.GameManager.RunSimulation
+			&& IsWorldRunning
 			&& interactable?.Action is InteractableType.OnOff or InteractableType.Powered) {
 			LogicAirlockCoordinator.SyncOperationalStateOnMainThread(ctrl);
 		}
 	}
 
-	/// <summary>Drains queued logic airlock operational state syncs on the Unity main thread.</summary>
+	/// <summary>Drains queued logic airlock operational state syncs on the Unity main thread once the world is running.</summary>
 	public static void FlushPendingInits() {
+		if (!IsWorldRunning) {
+			return;
+		}
 		PendingInits.FlushAll(id => {
 			if (ThingLifetime.TryFindAlive(id, out LogicAirlockControllerBase ctrl)) {
 				LogicAirlockCoordinator.SyncOperationalStateOnMainThread(ctrl);
