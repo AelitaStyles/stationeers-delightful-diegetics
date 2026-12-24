@@ -18,32 +18,6 @@ using UnityEngine;
 namespace DelightfulDiegetics.Airlocks;
 
 /// <summary>
-/// Operational state for a headless <see cref="LogicAirlockControllerBase"/>.
-/// </summary>
-public enum LogicAirlockState : byte {
-	/// <summary>Unconfigured, unpowered, or missing required linked devices.</summary>
-	Disabled = 0,
-
-	/// <summary>Chamber is pressurised for the interior side.</summary>
-	PressurizedInterior = 1,
-
-	/// <summary>Chamber is pressurised (or evacuated) for the exterior side.</summary>
-	PressurizedExterior = 2,
-
-	/// <summary>Evacuating chamber gas before cycling to the exterior.</summary>
-	DepressurizingToExterior = 3,
-
-	/// <summary>Pressurising chamber to the exterior target pressure.</summary>
-	PressurizingToExterior = 4,
-
-	/// <summary>Evacuating chamber gas before cycling to the interior.</summary>
-	DepressurizingToInterior = 5,
-
-	/// <summary>Pressurising chamber to the interior target pressure.</summary>
-	PressurizingToInterior = 6
-}
-
-/// <summary>
 /// Shared base class for headless screw-terminal Airlock Controllers (<see cref="LogicAirlockController"/>
 /// and <see cref="LogicAdvancedAirlockController"/>) built from <c>ItemKitAirlockController</c>.
 /// </summary>
@@ -117,10 +91,7 @@ public abstract class LogicAirlockControllerBase : LogicUnitBase, IDiegeticAirlo
 	public override bool IsOperable => LogicAirlockCoordinator.IsOperable(this);
 
 	/// <inheritdoc />
-	public bool IsInTransit => _airlockState is LogicAirlockState.DepressurizingToExterior
-		or LogicAirlockState.PressurizingToExterior
-		or LogicAirlockState.DepressurizingToInterior
-		or LogicAirlockState.PressurizingToInterior;
+	public bool IsInTransit => LogicAirlockCoordinator.IsInTransit(_airlockState);
 
 	/// <inheritdoc />
 	public bool CanStartCycle => IsOperable && !IsInTransit;
@@ -226,6 +197,9 @@ public abstract class LogicAirlockControllerBase : LogicUnitBase, IDiegeticAirlo
 		base.DeserializeOnJoin(reader);
 		LogicAirlockPersistence.ReadNetwork(reader, _saved);
 		ApplySavedSnapshot();
+		if (LogicAirlockPersistence.HasUnresolvedLinks(this, _saved)) {
+			LogicAirlockLinkHelper.EnqueueClientLinkResolve(ReferenceId);
+		}
 	}
 
 	/// <inheritdoc />
@@ -259,8 +233,8 @@ public abstract class LogicAirlockControllerBase : LogicUnitBase, IDiegeticAirlo
 	internal AirlockChamberSnapshot SampleChamber() => LogicAirlockCoordinator.SampleChamber(this);
 
 	/// <inheritdoc />
-	public void TriggerCycle(bool fromExterior) =>
-		LogicAirlockCoordinator.DispatchCommand(this, LogicAirlockCommand.Cycle, fromExterior);
+	public void TriggerCycle(bool fromExterior, bool fromInsideChamber = false) =>
+		LogicAirlockCoordinator.DispatchCommand(this, LogicAirlockCommand.Cycle, fromExterior, fromInsideChamber);
 
 	/// <inheritdoc />
 	public void TriggerSafeCancel() => LogicAirlockCoordinator.DispatchCommand(this, LogicAirlockCommand.SafeCancel);
@@ -358,6 +332,11 @@ public abstract class LogicAirlockControllerBase : LogicUnitBase, IDiegeticAirlo
 		_warningLight = light;
 		_speaker = speaker;
 		NotifyDoorDisplays();
+	}
+
+	/// <summary>Re-resolves saved linked devices on multiplayer clients once all joined things exist.</summary>
+	internal void ResolveSavedLinksFromJoin() {
+		LogicAirlockPersistence.ApplyLinks(this, _saved);
 	}
 
 	/// <summary>Applies deserialised state, target pressures, and linked device references from <see cref="_saved"/>.</summary>

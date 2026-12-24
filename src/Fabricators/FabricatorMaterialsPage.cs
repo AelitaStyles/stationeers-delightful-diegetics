@@ -100,7 +100,7 @@ internal static class FabricatorMaterialsIconButton {
 		rt.sizeDelta = new Vector2(20f, 20f);
 
 		Image img = iconGo.GetComponent<Image>();
-		img.sprite = HUD.VisorIconSprites.ShippingPallet;
+		img.sprite = Hud.VisorIconSprites.ShippingPallet;
 		img.color = ScreenTheme.TextPrimary;
 		img.preserveAspect = true;
 		img.raycastTarget = false;

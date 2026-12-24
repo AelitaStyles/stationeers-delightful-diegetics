@@ -104,9 +104,13 @@ internal static class CctvCompat {
 		private TextMeshProUGUI _headerTitle;
 		private TextMeshProUGUI _statusBadge;
 
+		/// <inheritdoc />
 		public override ScreenStyle LiveScreenStyle => ScreenStyle.Terminal;
+
+		/// <inheritdoc />
 		public override float RefreshInterval => 0.2f;
 
+		/// <summary>Creates a UIKit live adapter for a CCTV camera display <paramref name="board"/>.</summary>
 		public CctvCameraDisplayAdapter(Circuitboard board) : base(board) {
 			_circuitboard = board;
 			_modeTag = ResolveModeTag(board);

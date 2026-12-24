@@ -22,7 +22,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<Compile Include="../src/HUD/CommsTextFormatter.cs" Link="Source/CommsTextFormatter.cs" />
+		<Compile Include="../src/Hud/CommsTextFormatter.cs" Link="Source/CommsTextFormatter.cs" />
 		<Compile Include="../src/Fabricators/FabricatorDisplayNameHelper.cs" Link="Source/FabricatorDisplayNameHelper.cs" />
 		<Compile Include="../src/Fabricators/FabricatorRecipeQuery.cs" Link="Source/FabricatorRecipeQuery.cs" />
 		<Compile Include="../src/Boards/ControlBoardFormatting.cs" Link="Source/ControlBoardFormatting.cs" />
@@ -35,7 +35,7 @@
 		<Compile Include="../src/Boards/Ic10/Ic10Cfg.cs" Link="Source/Ic10Cfg.cs" />
 		<Compile Include="../src/Boards/Ic10/Ic10DataflowPasses.cs" Link="Source/Ic10DataflowPasses.cs" />
 		<Compile Include="../src/Boards/Ic10/Ic10PeepholePasses.cs" Link="Source/Ic10PeepholePasses.cs" />
-		<Compile Include="../src/Boards/Ic10/Ic10Ssa.cs" Link="Source/Ic10Ssa.cs" />
+		<Compile Include="../src/Boards/Ic10/Ic10SsaGraph.cs" Link="Source/Ic10SsaGraph.cs" />
 		<Compile Include="../src/Boards/Ic10/Ic10SsaPasses.cs" Link="Source/Ic10SsaPasses.cs" />
 		<Compile Include="../src/Boards/Ic10/Ic10CfgPasses.cs" Link="Source/Ic10CfgPasses.cs" />
 		<Compile Include="../src/Boards/Ic10/Ic10TransformPasses.cs" Link="Source/Ic10TransformPasses.cs" />
@@ -46,11 +46,13 @@
 		<Compile Include="../../stationeers-modkit/src/Core/ThingLifetime.Pure.cs" Link="Source/ThingLifetime.Pure.cs" />
 		<Compile Include="../../stationeers-modkit/src/Core/UnitFormatting.cs" Link="Source/UnitFormatting.cs" />
 		<Compile Include="../../stationeers-uikit/src/Core/UiTextFormatter.NoParse.cs" Link="Source/UiTextFormatter.NoParse.cs" />
-		<Compile Include="../../stationeers-uikit/src/Screens/ScreenAspectLayout.cs" Link="Source/ScreenAspectLayout.cs" />
+		<Compile Include="../../stationeers-uikit/src/Screens/Core/ScreenAspectLayout.cs" Link="Source/ScreenAspectLayout.cs" />
 		<Compile Include="../src/Cartridges/CartridgeFormatting.cs" Link="Source/CartridgeFormatting.cs" />
 		<Compile Include="../src/Analysers/AnalyserFormatting.cs" Link="Source/AnalyserFormatting.cs" />
 		<Compile Include="../src/Cartridges/MedicalFormatting.cs" Link="Source/MedicalFormatting.cs" />
 		<Compile Include="../src/Cartridges/LinkCartridgeFormatting.cs" Link="Source/LinkCartridgeFormatting.cs" />
 		<Compile Include="../src/Doors/DoorPermissions.cs" Link="Source/DoorPermissions.cs" />
+		<Compile Include="../src/Airlocks/LogicAirlockPolicy.cs" Link="Source/LogicAirlockPolicy.cs" />
+		<Compile Include="../src/Boards/Rocket/CrewModuleScreenMaths.cs" Link="Source/CrewModuleScreenMaths.cs" />
 	</ItemGroup>
 </Project>

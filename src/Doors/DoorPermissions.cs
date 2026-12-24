@@ -122,10 +122,6 @@ public readonly struct DoorPermissionSettings : IEquatable<DoorPermissionSetting
 	public DoorPermissionSettings WithAirlockChamberSideToggled() =>
 		new(AllowLockSideA, AllowLockSideB, LockClearance, !AirlockChamberIsSideB, AccessMode);
 
-	/// <summary>Returns a copy with <see cref="AccessMode"/> explicitly set.</summary>
-	public DoorPermissionSettings WithAccessMode(DoorAccessMode mode) =>
-		new(AllowLockSideA, AllowLockSideB, LockClearance, AirlockChamberIsSideB, mode);
-
 	/// <summary>Returns a copy with <see cref="AccessMode"/> stepped by <paramref name="delta"/>.</summary>
 	public DoorPermissionSettings WithAccessModeStep(int delta) {
 		int next = (((int)AccessMode + delta) % 2 + 2) % 2;
@@ -258,9 +254,6 @@ public readonly struct AirlockPermissionSettings : IEquatable<AirlockPermissionS
 		int next = ((index + delta) % len + len) % len;
 		return new AirlockPermissionSettings(ModeStepOrder[next], LockClearance);
 	}
-
-	/// <summary>Returns a copy with <see cref="LockMode"/> advanced to the next mode.</summary>
-	public AirlockPermissionSettings WithNextLockMode() => WithLockModeStep(1);
 
 	/// <summary>Returns a copy with <see cref="LockMode"/> explicitly set.</summary>
 	public AirlockPermissionSettings WithLockMode(AirlockLockMode mode) => new(mode, LockClearance);

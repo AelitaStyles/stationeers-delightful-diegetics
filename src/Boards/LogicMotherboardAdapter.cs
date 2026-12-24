@@ -212,8 +212,10 @@ internal sealed class LogicStateListPanel {
 		(_listContent, _noStatesLabel) = LogicStateListUi.Build(leftPanel, onNewState);
 	}
 
+	/// <summary>Forces the state list to rebuild on the next refresh.</summary>
 	public void Invalidate() => _lastSig = string.Empty;
 
+	/// <summary>Rebuilds the state list whenever states, counts, selection, or active status change.</summary>
 	public void Refresh(List<LogicState> states, LogicState selected, LogicState current) {
 		if (_listContent == null) {
 			return;
@@ -276,6 +278,7 @@ internal sealed class LogicStateListPanel {
 
 /// <summary>UI construction helpers for <see cref="LogicStateListPanel"/>.</summary>
 internal static class LogicStateListUi {
+	/// <summary>Builds the left-hand States header, scroll list, empty label, and Add State button.</summary>
 	public static (RectTransform ListContent, TextMeshProUGUI NoStatesLabel) Build(RectTransform leftPanel, Action onNewState) {
 		ScreenBuilder.CreateSectionHeader(leftPanel, "STATES");
 
@@ -299,6 +302,7 @@ internal static class LogicStateListUi {
 		return (listContent, noStatesLabel);
 	}
 
+	/// <summary>Creates a single selectable state row with rule count tag and active-state indicator dot.</summary>
 	public static void CreateStateRow(
 		RectTransform parent,
 		string displayName,

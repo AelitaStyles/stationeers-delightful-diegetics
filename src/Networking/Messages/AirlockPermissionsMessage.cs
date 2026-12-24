@@ -5,6 +5,7 @@ using Assets.Scripts;
 using Assets.Scripts.Networking;
 using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Entities;
+using Assets.Scripts.Objects.Motherboards;
 using DelightfulDiegetics.Airlocks;
 using DelightfulDiegetics.Api;
 using DelightfulDiegetics.Doors;
@@ -41,7 +42,8 @@ public sealed class AirlockPermissionsMessage : INetworkMessage {
 			return;
 		}
 		if (NetworkManager.IsServer) {
-			if (!ThingLifetime.TryFindAlive(ControllerId, out Thing controller)) {
+			if (!ThingLifetime.TryFindAlive(ControllerId, out Thing controller)
+				|| controller is not (AirlockControlBase { MasterMotherboard: null } or LogicAirlockControllerBase)) {
 				return;
 			}
 			Human sender = Client.Find(clientId)?.RegisteredHuman;

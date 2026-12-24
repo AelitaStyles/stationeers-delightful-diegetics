@@ -82,20 +82,6 @@ internal static class DoorButtonFactory {
 		}
 	}
 
-	/// <summary>Creates a two-line auto-sizing option button for the permissions sub-view.</summary>
-	public static Button CreateOptionButton(Transform parent, string initialText, Action onClick, float height = 58f) {
-		Button btn = ScreenButtonBuilder.Create(parent, initialText, onClick, height: height, variant: ScreenVariant.Neutral);
-		Transform labelTf = btn.transform.Find("TitleLabel");
-		if (labelTf != null && labelTf.TryGetComponent(out TextMeshProUGUI label)) {
-			label.enableWordWrapping = true;
-			label.enableAutoSizing = true;
-			label.fontSizeMin = 9f;
-			label.fontSizeMax = 13.5f;
-			label.overflowMode = TextOverflowModes.Ellipsis;
-		}
-		return btn;
-	}
-
 	/// <summary>Applies label, visual variant, and interactable state to a compact portrait button.</summary>
 	public static void SetCompactButton(Button btn, string label, ScreenVariant variant, bool interactable) {
 		btn.interactable = interactable;

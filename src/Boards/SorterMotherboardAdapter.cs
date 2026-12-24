@@ -274,12 +274,16 @@ internal sealed class SorterDetailPanel {
 			SorterUiBuilder.BuildDetailPanel(parent, CommitRename, () => _onOpenPicker(null));
 	}
 
+	/// <summary>Shows or hides the selected sorter detail panel.</summary>
 	public void SetActive(bool active) => _root?.SetActive(active);
 
+	/// <summary>Cancels any active inline sorter rename.</summary>
 	public void CancelRename() => _renameControl?.Cancel();
 
+	/// <summary>Forces the filter list to rebuild on the next refresh.</summary>
 	public void Invalidate() => _lastDetailSig = string.Empty;
 
+	/// <summary>Updates header, mode subtitle, and filter rows for <paramref name="sorter"/>.</summary>
 	public void Refresh(Sorter sorter) {
 		_currentSorter = sorter;
 		_renameControl?.SetText(sorter.DisplayName);
@@ -351,6 +355,7 @@ internal sealed class SorterDetailPanel {
 
 /// <summary>Filter lookup and network-safe mutation helpers for <see cref="SorterMotherboardAdapter"/>.</summary>
 internal static class SorterBoardHelpers {
+	/// <summary>Resolves the display label, thumbnail sprite, and category flag for <paramref name="filterRef"/>.</summary>
 	public static (string Label, Sprite Thumb, bool IsCategory) ResolveFilterDisplay(FilterReference filterRef) {
 		bool isCategory = string.IsNullOrEmpty(filterRef.PrefabName);
 		bool found = isCategory
@@ -370,6 +375,7 @@ internal static class SorterBoardHelpers {
 		return (MotherboardFormatting.FormatFilterLabel(rawLabel, isCategory), thumb, isCategory);
 	}
 
+	/// <summary>Commits a sorter rename on host or multiplayer client when the trimmed name changed.</summary>
 	public static bool TryCommitRename(SorterMotherboard board, Sorter target, string value) {
 		if (target == null || !ThingLifetime.IsAlive(target) || string.IsNullOrWhiteSpace(value)) {
 			return false;
@@ -387,6 +393,7 @@ internal static class SorterBoardHelpers {
 		return true;
 	}
 
+	/// <summary>Triggers a deferred device-list refresh if sorters on the data network were missed during cold start.</summary>
 	public static void TryRecoverColdStartSorters(SorterMotherboard board, ref float nextCheckTime) {
 		float now = Time.unscaledTime;
 		if (now < nextCheckTime || board._devicesChanged) {
@@ -406,6 +413,7 @@ internal static class SorterBoardHelpers {
 		}
 	}
 
+	/// <summary>Deletes <paramref name="filterRef"/> from <paramref name="sorter"/> via the motherboard.</summary>
 	public static bool TryDeleteFilter(SorterMotherboard board, Sorter sorter, FilterReference filterRef) {
 		if (sorter == null || !ThingLifetime.IsAlive(sorter) || filterRef == null || sorter.FilterReferences == null || filterRef.Index < 0) {
 			return false;
@@ -416,204 +424,11 @@ internal static class SorterBoardHelpers {
 }
 
 /// <summary>
-/// Inline searchable filter picker with category/item scope tabs for <see cref="SorterMotherboardAdapter"/>.
-/// </summary>
-internal sealed class SorterFilterPickerView {
-	private const int MaxPickerResults = 80;
-
-	private readonly SorterMotherboard _sorterBoard;
-	private readonly Action _onClosed;
-	private readonly Action _onApplied;
-	private readonly List<SorterOptionEntry> _optionEntries = new();
-	private readonly List<int> _pickerMatches = new(MaxPickerResults);
-
-	private readonly GameObject _root;
-	private readonly TextMeshProUGUI _heading;
-	private readonly ScreenInlineInput _searchInput;
-	private readonly Button _scopeAllBtn;
-	private readonly Button _scopeCatBtn;
-	private readonly Button _scopeItemBtn;
-	private readonly RectTransform _listContent;
-	private readonly ScrollRect _scroll;
-	private readonly TextMeshProUGUI _emptyLabel;
-
-	private int _cachedOptionCount = -1;
-	private Sorter _targetSorter;
-	private FilterReference _editingFilter;
-	private SorterFilterScope _scope = SorterFilterScope.All;
-	private string _query = string.Empty;
-
-	public bool IsOpen { get; private set; }
-
-	public SorterFilterPickerView(
-		SorterMotherboard sorterBoard,
-		Transform parent,
-		Action onClosed,
-		Action onApplied
-	) {
-		_sorterBoard = sorterBoard;
-		_onClosed = onClosed;
-		_onApplied = onApplied;
-
-		(_root, _heading, _searchInput, _scopeAllBtn, _scopeCatBtn, _scopeItemBtn, _scroll, _listContent, _emptyLabel) =
-			SorterPickerUiBuilder.BuildPickerView(parent, Close, OnSearchChanged, OnSearchSubmitted, SetScope);
-
-		UpdateScopeButtons();
-	}
-
-	public void SetActive(bool active) => _root?.SetActive(active);
-
-	public void Open(Sorter sorter, FilterReference editingFilter) {
-		_targetSorter = sorter;
-		_editingFilter = editingFilter;
-		IsOpen = true;
-		_query = string.Empty;
-		_scope = SorterFilterScope.All;
-
-		if (_heading != null) {
-			_heading.text = editingFilter != null ? "REPLACE FILTER" : "ADD FILTER";
-		}
-		_searchInput?.SetValue(string.Empty, notify: false);
-		UpdateScopeButtons();
-		EnsureOptionCache();
-		RebuildResults();
-
-		_root?.SetActive(true);
-		_searchInput?.Focus(selectAllOnFocus: false);
-	}
-
-	public void Close() {
-		bool wasOpen = IsOpen;
-		IsOpen = false;
-		_editingFilter = null;
-		_searchInput?.Blur();
-		_root?.SetActive(false);
-		if (wasOpen) {
-			_onClosed();
-		}
-	}
-
-	private void SetScope(SorterFilterScope scope) {
-		if (_scope == scope) {
-			return;
-		}
-		_scope = scope;
-		UpdateScopeButtons();
-		RebuildResults();
-	}
-
-	private void UpdateScopeButtons() {
-		if (_scopeAllBtn != null) ScreenButtonBuilder.SetSegmentedActive(_scopeAllBtn, _scope == SorterFilterScope.All);
-		if (_scopeCatBtn != null) ScreenButtonBuilder.SetSegmentedActive(_scopeCatBtn, _scope == SorterFilterScope.Categories);
-		if (_scopeItemBtn != null) ScreenButtonBuilder.SetSegmentedActive(_scopeItemBtn, _scope == SorterFilterScope.Items);
-	}
-
-	private void OnSearchChanged(string text) {
-		_query = text ?? string.Empty;
-		RebuildResults();
-	}
-
-	private void OnSearchSubmitted() {
-		if (_pickerMatches.Count > 0) {
-			ApplyPickedOption(_pickerMatches[0]);
-		}
-	}
-
-	private void EnsureOptionCache() {
-		SorterPickerHelper.EnsureOptionCache(_optionEntries, ref _cachedOptionCount);
-	}
-
-	private void RebuildResults() {
-		if (_listContent == null) {
-			return;
-		}
-
-		EnsureOptionCache();
-		MotherboardFormatting.FilterSorterOptions(_optionEntries, _query, _scope, _pickerMatches, MaxPickerResults);
-
-		UiPrimitives.ClearChildren(_listContent);
-		if (_emptyLabel != null) _emptyLabel.gameObject.SetActive(_pickerMatches.Count == 0);
-
-		for (int i = 0; i < _pickerMatches.Count; i++) {
-			SorterPickerHelper.AddPickerOptionRow(_listContent, _pickerMatches[i], ApplyPickedOption);
-		}
-
-		if (_scroll != null) {
-			_scroll.verticalNormalizedPosition = 1f;
-		}
-	}
-
-	private void ApplyPickedOption(int optionIndex) {
-		bool applied = SorterPickerHelper.TryApplyPickedOption(_sorterBoard, _targetSorter, _editingFilter, optionIndex);
-		Close();
-		if (applied) {
-			_onApplied();
-		}
-	}
-}
-
-/// <summary>Option cache and filter application helpers for <see cref="SorterFilterPickerView"/>.</summary>
-internal static class SorterPickerHelper {
-	public static void EnsureOptionCache(List<SorterOptionEntry> entries, ref int cachedOptionCount) {
-		int count = ScreenFilter.OptionData.Count;
-		if (count == cachedOptionCount && entries.Count == count) {
-			return;
-		}
-		cachedOptionCount = count;
-		entries.Clear();
-		for (int i = 0; i < count; i++) {
-			Dropdown.OptionData opt = ScreenFilter.OptionData[i];
-			FilterReference fr = ScreenFilter.GetFilterReference(i);
-			bool isCategory = fr != null && string.IsNullOrEmpty(fr.PrefabName);
-			entries.Add(new SorterOptionEntry(i, opt?.text ?? string.Empty, isCategory));
-		}
-	}
-
-	public static void AddPickerOptionRow(RectTransform listContent, int optIndex, Action<int> onPicked) {
-		if (optIndex < 0 || optIndex >= ScreenFilter.OptionData.Count) {
-			return;
-		}
-
-		Dropdown.OptionData opt = ScreenFilter.OptionData[optIndex];
-		FilterReference fr = ScreenFilter.GetFilterReference(optIndex);
-		bool isCategory = fr != null && string.IsNullOrEmpty(fr.PrefabName);
-		string label = MotherboardFormatting.FormatFilterLabel(opt?.text ?? string.Empty, isCategory);
-
-		Button optBtn = ScreenListBuilder.CreateItem(
-			listContent, label, opt?.image, () => onPicked(optIndex), selected: false, height: 32f);
-		if (isCategory) {
-			ScreenListBuilder.AttachRightTag(optBtn, "CATEGORY", selected: false, tagWidth: 70f);
-		}
-	}
-
-	public static bool TryApplyPickedOption(
-		SorterMotherboard board,
-		Sorter sorter,
-		FilterReference editingFilter,
-		int optionIndex
-	) {
-		FilterReference template = ScreenFilter.GetFilterReference(optionIndex);
-		if (sorter == null || !ThingLifetime.IsAlive(sorter) || sorter.FilterReferences == null || template == null) {
-			return false;
-		}
-
-		FilterReference target = editingFilter;
-		if (target == null || !sorter.FilterReferences.Contains(target)) {
-			target = sorter.CreateFilter();
-		}
-		target.SlotType = template.SlotType;
-		target.PrefabName = template.PrefabName ?? string.Empty;
-		target.SendUpdate();
-		board.RefreshSorterFilters(sorter);
-		return true;
-	}
-}
-
-/// <summary>
 /// UI construction helpers for <see cref="SorterMotherboardAdapter"/>, <see cref="SorterDetailPanel"/>,
 /// and <see cref="SorterFilterPickerView"/>.
 /// </summary>
 internal static class SorterUiBuilder {
+	/// <summary>Builds the main split-pane header, sorter list, empty state, and detail panel host.</summary>
 	public static (TextMeshProUGUI Title, RectTransform SorterListContent, TextMeshProUGUI NoSortersLabel, GameObject EmptyDetailRoot, RectTransform RightPanel)
 		BuildMainLayout(RectTransform content) {
 		var (_, titleLbl) = ScreenBuilder.CreateHeader(content, "SORTER");
@@ -637,6 +452,7 @@ internal static class SorterUiBuilder {
 		return (titleLbl, listContent, noSortersLabel, emptyDetailRoot, rightPanel);
 	}
 
+	/// <summary>Builds the right-hand sorter detail header, mode readout, filter list, and Add Filter button.</summary>
 	public static (GameObject Root, ScreenInlineRename Rename, TextMeshProUGUI MetaLabel, RectTransform FilterListContent, TextMeshProUGUI NoFiltersLabel)
 		BuildDetailPanel(Transform parent, Action<string> onCommitRename, Action onAddFilter) {
 		GameObject root = ScreenBuilder.CreatePage(parent, "SorterDetail", spacing: 6f);
@@ -677,6 +493,7 @@ internal static class SorterUiBuilder {
 		return (root, renameControl, metaLabel, filterContent, noFiltersLabel);
 	}
 
+	/// <summary>Creates a filter entry row with edit click action, optional category badge, and delete button.</summary>
 	public static void CreateFilterRow(
 		RectTransform parent,
 		string displayLabel,
@@ -700,6 +517,7 @@ internal static class SorterUiBuilder {
 		ScreenButtonBuilder.CreateCompactButton(row.transform, "X", onDelete, width: 32f, height: 34f);
 	}
 
+	/// <summary>Creates a hidden centred empty-state placeholder label inside <paramref name="parent"/>.</summary>
 	internal static TextMeshProUGUI CreateCenteredEmptyLabel(Transform parent, string text, float height) {
 		TextMeshProUGUI label = UiPrimitives.CreateLabel(parent, text, 13f, ScreenTheme.TextMuted, FontStyles.Normal);
 		label.alignment = TextAlignmentOptions.Center;
@@ -709,56 +527,5 @@ internal static class SorterUiBuilder {
 		le.preferredHeight = height;
 		label.gameObject.SetActive(false);
 		return label;
-	}
-}
-
-/// <summary>UI construction helper for <see cref="SorterFilterPickerView"/>.</summary>
-internal static class SorterPickerUiBuilder {
-	public static (GameObject Root, TextMeshProUGUI Heading, ScreenInlineInput SearchInput, Button ScopeAll, Button ScopeCat, Button ScopeItem, ScrollRect Scroll, RectTransform ListContent, TextMeshProUGUI EmptyLabel)
-		BuildPickerView(
-			Transform parent,
-			Action onClose,
-			Action<string> onSearchChanged,
-			Action onSearchSubmitted,
-			Action<SorterFilterScope> onSetScope
-		) {
-		GameObject root = ScreenBuilder.CreatePage(parent, "FilterPicker", spacing: 6f);
-		root.GetComponent<LayoutElement>().flexibleHeight = 1f;
-
-		GameObject headerRow = ScreenBuilder.CreateRow(root.transform, "PickerHeader", height: 28f, spacing: 6f);
-		TextMeshProUGUI heading = UiPrimitives.CreateLabel(headerRow.transform, "ADD FILTER", 14f, ScreenTheme.TextPrimary, FontStyles.Bold);
-		heading.enableWordWrapping = false;
-		heading.raycastTarget = false;
-		LayoutElement headLe = heading.gameObject.AddComponent<LayoutElement>();
-		headLe.preferredWidth = 0f;
-		headLe.flexibleWidth = 1f;
-
-		ScreenButtonBuilder.CreateCompactButton(headerRow.transform, "CANCEL", onClose, width: 68f, height: 26f);
-
-		ScreenInlineInput searchInput = ScreenInputBuilder.CreateInlineInput(
-			root.transform,
-			placeholder: "Search...",
-			initialValue: string.Empty,
-			onValueChanged: onSearchChanged,
-			onSubmitted: _ => onSearchSubmitted(),
-			height: 30f,
-			fontSize: 13f,
-			unlockCursorWhenFocused: false
-		);
-		searchInput.MaxLength = 48;
-
-		GameObject scopeRow = ScreenBuilder.CreateRow(root.transform, "ScopeRow", height: 26f, spacing: 4f);
-		Button scopeAllBtn = ScreenButtonBuilder.CreateCompactButton(
-			scopeRow.transform, "ALL", () => onSetScope(SorterFilterScope.All), width: 64f, height: 24f);
-		Button scopeCatBtn = ScreenButtonBuilder.CreateCompactButton(
-			scopeRow.transform, "CATEGORIES", () => onSetScope(SorterFilterScope.Categories), width: 96f, height: 24f);
-		Button scopeItemBtn = ScreenButtonBuilder.CreateCompactButton(
-			scopeRow.transform, "ITEMS", () => onSetScope(SorterFilterScope.Items), width: 70f, height: 24f);
-
-		var (scroll, listContent, _, _) = ScreenListBuilder.Create(
-			root.transform, height: -1f, showFrame: true, autoHideStepButtons: true);
-		TextMeshProUGUI emptyLabel = SorterUiBuilder.CreateCenteredEmptyLabel(root.transform, "No matches", 24f);
-
-		return (root, heading, searchInput, scopeAllBtn, scopeCatBtn, scopeItemBtn, scroll, listContent, emptyLabel);
 	}
 }

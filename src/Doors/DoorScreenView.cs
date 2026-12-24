@@ -8,12 +8,13 @@ using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using DelightfulDiegetics.Airlocks;
 
 namespace DelightfulDiegetics.Doors;
 
 /// <summary>
 /// Portrait WorldSpace door display switching cleanly between standalone controls,
-/// <see cref="DoorAirlockSubView"/>, and <see cref="DoorPermsSubView"/>.
+/// <see cref="DoorAirlockSubView"/>, and <see cref="DoorPermissionsSubView"/>.
 /// </summary>
 internal sealed class DoorScreenView {
 	private readonly Door _door;
@@ -30,7 +31,7 @@ internal sealed class DoorScreenView {
 	private readonly DoorIconGraphic _normalPermsIcon;
 
 	private readonly DoorAirlockSubView _airlockSubView;
-	private readonly DoorPermsSubView _permsSubView;
+	private readonly DoorPermissionsSubView _permsSubView;
 
 	private bool _showingPerms;
 	private float _feedbackUntil;
@@ -63,7 +64,7 @@ internal sealed class DoorScreenView {
 		_normalPage.SetActive(false);
 
 		_airlockSubView = new DoorAirlockSubView(content, door, sideIndex, isBackLabelSide, OnOpenPermsClicked, onStateChanged, ShowFeedback);
-		_permsSubView = new DoorPermsSubView(content, door, sideIndex, OnClosePermsClicked, onStateChanged);
+		_permsSubView = new DoorPermissionsSubView(content, door, sideIndex, OnClosePermsClicked, onStateChanged);
 	}
 
 	/// <summary>Returns <c>true</c> while the in-world permissions sub-view is open.</summary>

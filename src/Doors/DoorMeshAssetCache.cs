@@ -54,9 +54,10 @@ internal sealed class DoorOverrideAssets {
 /// Loads and caches embedded replacement door <c>.glb.gz</c> models and extracts both WorldSpace display poses.
 /// </summary>
 internal static class DoorMeshAssetCache {
-	private const float ScreenSurfaceOffsetMeters = 0.0025f;
-	private const float ScreenMarginMeters = 0.004f;
+	private const float ScreenSurfaceOffsetMetres = 0.0025f;
+	private const float ScreenMarginMetres = 0.004f;
 
+	/// <summary>Embedded GLB asset and child mesh paths for a supported door prefab.</summary>
 	private readonly struct DoorModelSpec {
 		public readonly string AssetName;
 		public readonly string FrameNodeName;
@@ -64,6 +65,7 @@ internal static class DoorMeshAssetCache {
 		public readonly string BrokenNodeName;
 		public readonly string BrokenChildPath;
 
+		/// <summary>Creates a model specification for a door prefab.</summary>
 		public DoorModelSpec(
 			string assetName,
 			string frameNodeName,
@@ -79,10 +81,12 @@ internal static class DoorMeshAssetCache {
 		}
 	}
 
+	/// <summary>External companion-mod door model loader paired with its <see cref="DoorModelSpec"/>.</summary>
 	private readonly struct ExternalDoorSpec {
 		public readonly Func<GameObject> ModelLoader;
 		public readonly DoorModelSpec Spec;
 
+		/// <summary>Creates an external door override specification.</summary>
 		public ExternalDoorSpec(Func<GameObject> modelLoader, DoorModelSpec spec) {
 			ModelLoader = modelLoader;
 			Spec = spec;
@@ -245,8 +249,8 @@ internal static class DoorMeshAssetCache {
 			entry.DisplaysMesh,
 			entry.DisplaySubmeshIndex,
 			rel,
-			ScreenSurfaceOffsetMeters,
-			ScreenMarginMeters,
+			ScreenSurfaceOffsetMetres,
+			ScreenMarginMetres,
 			out entry.SideAPose,
 			out entry.SideBPose
 		);

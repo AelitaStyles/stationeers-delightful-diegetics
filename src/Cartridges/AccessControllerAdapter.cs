@@ -90,6 +90,7 @@ internal sealed class AccessControllerAdapter : CartridgeScreenAdapter {
 
 /// <summary>Interactive 6-column keycard colour swatch grid for <see cref="AccessControllerView"/>.</summary>
 internal sealed class AccessSwatchGrid {
+	/// <summary>UI widget references for a single keycard colour swatch tile.</summary>
 	private sealed class SwatchTile {
 		public int Index;
 		public int Bit;

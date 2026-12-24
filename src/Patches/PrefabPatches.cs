@@ -19,7 +19,7 @@ namespace DelightfulDiegetics.Patches;
 internal static class PrefabPatches {
 	/// <summary>Registers all custom prefabs added by Delightful Diegetics if not yet registered.</summary>
 	internal static void EnsureAllPrefabsRegistered() {
-		CartridgePrefabBuilder.EnsureRegistered();
+		StationpediaCartridgePrefabBuilder.EnsureRegistered();
 		MedicalCartridgePrefabBuilder.EnsureRegistered();
 		LinkCartridgePrefabBuilder.EnsureRegistered();
 		StationpediaCircuitboardPrefabBuilder.EnsureRegistered();
@@ -32,7 +32,7 @@ internal static class PrefabPatches {
 	/// <see cref="InputPrefabs.PopulateList"/> completes.
 	/// </summary>
 	internal static void SyncAllThumbnails() {
-		CartridgePrefabBuilder.SyncThumbnail();
+		StationpediaCartridgePrefabBuilder.SyncThumbnail();
 		MedicalCartridgePrefabBuilder.SyncThumbnail();
 		LinkCartridgePrefabBuilder.SyncThumbnail();
 		StationpediaCircuitboardPrefabBuilder.SyncThumbnail();
@@ -56,7 +56,7 @@ internal static class PrefabPatches {
 				return;
 			}
 
-			PrefabRecipeHelper.InjectRecipe(__instance, CartridgePrefabBuilder.StationpediaCartridgeName, new Recipe {
+			PrefabRecipeHelper.InjectRecipe(__instance, StationpediaCartridgePrefabBuilder.StationpediaCartridgeName, new Recipe {
 				Iron = 1,
 				Copper = 1,
 				Time = 5f,

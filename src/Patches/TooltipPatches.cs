@@ -3,7 +3,7 @@
 
 using Assets.Scripts;
 using Assets.Scripts.UI;
-using DelightfulDiegetics.HUD;
+using DelightfulDiegetics.Hud;
 using HarmonyLib;
 using UnityEngine;
 

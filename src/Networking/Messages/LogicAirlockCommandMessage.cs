@@ -41,7 +41,10 @@ public sealed class LogicAirlockCommandMessage : INetworkMessage {
 	/// <summary>Encoded <see cref="LogicAirlockCommand"/>.</summary>
 	public byte Command { get; set; }
 
-	/// <summary>Encoded <see cref="LogicAirlockState"/> when <see cref="Command"/> is <see cref="LogicAirlockCommand.StateSync"/>.</summary>
+	/// <summary>
+	/// Encoded <see cref="LogicAirlockState"/> when <see cref="Command"/> is <see cref="LogicAirlockCommand.StateSync"/>,
+	/// or non-zero when a <see cref="LogicAirlockCommand.Cycle"/> request originated from inside the airlock chamber.
+	/// </summary>
 	public byte State { get; set; }
 
 	/// <summary><c>true</c> when a <see cref="LogicAirlockCommand.Cycle"/> request was triggered from the exterior door.</summary>
@@ -92,7 +95,7 @@ public sealed class LogicAirlockCommandMessage : INetworkMessage {
 		}
 
 		Human sender = Client.Find(clientId)?.RegisteredHuman;
-		if (cmd == LogicAirlockCommand.Cycle && !CanSenderCycle(controller, sender, FromExterior)) {
+		if (cmd == LogicAirlockCommand.Cycle && !CanSenderCycle(controller, sender, FromExterior, fromInsideChamber: State != 0)) {
 			return;
 		}
 
@@ -100,9 +103,17 @@ public sealed class LogicAirlockCommandMessage : INetworkMessage {
 	}
 
 	/// <summary>Validates airlock lock-mode permissions and access clearance for a cycle request on the server.</summary>
-	private static bool CanSenderCycle(LogicAirlockControllerBase controller, Human sender, bool fromExterior) {
+	private static bool CanSenderCycle(
+		LogicAirlockControllerBase controller,
+		Human sender,
+		bool fromExterior,
+		bool fromInsideChamber
+	) {
 		AirlockPermissionSettings perms = DoorPermissionsStore.GetAirlock(controller.ReferenceId);
-		if (perms.IsCycleBlockedFromDoor(fromExterior)) {
+		if (perms.LockMode == AirlockLockMode.OutOfService) {
+			return false;
+		}
+		if (!fromInsideChamber && perms.IsCycleBlockedFromDoor(fromExterior)) {
 			return false;
 		}
 		if (perms.LockMode != AirlockLockMode.Restricted) {

@@ -11,7 +11,7 @@ using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Clothing;
 using Assets.Scripts.Objects.Entities;
 using Assets.Scripts.UI;
-using DelightfulDiegetics.HUD;
+using DelightfulDiegetics.Hud;
 using HarmonyLib;
 using Sound;
 using Stationeers.ModKit;

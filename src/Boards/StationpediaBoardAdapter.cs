@@ -7,6 +7,7 @@ using DelightfulDiegetics.Cartridges;
 using Stationeers.UiKit;
 using UnityEngine;
 using UnityEngine.UI;
+using DelightfulDiegetics.StationpediaUi;
 
 namespace DelightfulDiegetics.Boards;
 

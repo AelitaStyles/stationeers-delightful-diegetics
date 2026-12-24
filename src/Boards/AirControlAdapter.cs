@@ -128,6 +128,7 @@ internal sealed class AirControlAdapter : ConsoleBoardAdapter {
 
 /// <summary>Applies atmospheric telemetry snapshots to <see cref="AirControlAdapter"/> readouts.</summary>
 internal static class AirControlTelemetryApplier {
+	/// <summary>Clears telemetry readouts and gauge fill when no gas sensors are linked.</summary>
 	public static void ApplyNoSensorsState(
 		TextMeshProUGUI pressureValue,
 		TextMeshProUGUI pressureStateLabel,
@@ -148,6 +149,7 @@ internal static class AirControlTelemetryApplier {
 			oxygenValue, temperatureValue, wideStatsWell, wideOxygenValue, wideTempValue);
 	}
 
+	/// <summary>Applies an averaged <see cref="AirControlTelemetrySnapshot"/> to all pressure, O2, and temperature widgets.</summary>
 	public static void ApplySnapshot(
 		AirControlTelemetrySnapshot snap,
 		TextMeshProUGUI pressureValue,
@@ -201,6 +203,7 @@ internal static class AirControlTelemetryApplier {
 
 /// <summary>Header, mode action pad, and footer helpers for <see cref="AirControlAdapter"/>.</summary>
 internal static class AirControlChromeHelper {
+	/// <summary>Creates the header row, mode toggle action pad, and configuration error footer.</summary>
 	public static (GameObject HeaderRow, TextMeshProUGUI HeaderTitle, TextMeshProUGUI HeaderBadge, Button ModeButton, TextMeshProUGUI FooterLabel)
 		CreateChrome(RectTransform content, System.Action onToggleMode) {
 		(TextMeshProUGUI headerTitle, TextMeshProUGUI headerBadge) = ScreenLayoutBuilder.CreateBadgedHeader(
@@ -215,6 +218,7 @@ internal static class AirControlChromeHelper {
 		return (headerRow, headerTitle, headerBadge, modeButton, footerLabel);
 	}
 
+	/// <summary>Places Air Control top-level widgets in default portrait sibling order.</summary>
 	public static void OrderInitialChildren(
 		RectTransform content,
 		GameObject headerRow,
@@ -229,6 +233,7 @@ internal static class AirControlChromeHelper {
 			modeButton.transform, wideBody.transform, footerLabel.transform);
 	}
 
+	/// <summary>Updates the primary action pad label and variant to reflect <paramref name="mode"/>.</summary>
 	public static void UpdateModePad(Button modeButton, AirControlMode mode) {
 		(string modeTitle, ScreenVariant modeVariant) = mode switch {
 			AirControlMode.Pressure => ("PRESSURE", ScreenVariant.Light),
@@ -238,6 +243,7 @@ internal static class AirControlChromeHelper {
 		ScreenButtonBuilder.SetActionPadState(modeButton, modeVariant, modeTitle);
 	}
 
+	/// <summary>Shows or hides the footer diagnostic hint when sensors or vents are missing.</summary>
 	public static void UpdateFooter(TextMeshProUGUI footerLabel, AirControlMode mode, bool hasSensors, bool hasVents) {
 		bool configError = mode != AirControlMode.Offline && (!hasSensors || !hasVents);
 		if (!hasSensors && !hasVents) {
@@ -267,6 +273,7 @@ internal readonly struct AirControlTelemetrySnapshot {
 	public readonly string TempText;
 	public readonly Color TempColor;
 
+	/// <summary>Creates an atmospheric telemetry snapshot for <see cref="AirControlAdapter"/>.</summary>
 	public AirControlTelemetrySnapshot(
 		string pressureText,
 		bool showPressureState,
@@ -294,6 +301,7 @@ internal readonly struct AirControlTelemetrySnapshot {
 
 /// <summary>UI widget construction helpers for <see cref="AirControlAdapter"/>.</summary>
 internal static class AirControlViewBuilder {
+	/// <summary>Builds the central pressure readout, fill gauge, and stacked oxygen/temperature rows.</summary>
 	public static (
 		GameObject Well,
 		TextMeshProUGUI PressureValue,
@@ -330,6 +338,7 @@ internal static class AirControlViewBuilder {
 		return (well, valueLabel, unitLabel, pressureGauge, oxygenValue, oxygenRow, tempValue, tempRow);
 	}
 
+	/// <summary>Builds the horizontal oxygen and temperature stat strip used in wide and tall layouts.</summary>
 	public static (GameObject Well, TextMeshProUGUI OxygenValue, TextMeshProUGUI TempValue) CreateWideStatsWell(RectTransform content) {
 		GameObject well = ScreenLayoutBuilder.CreateStatStrip(content, "AirWideStatsWell", height: 68f, spacing: 12f, paddingX: 16, paddingY: 10);
 		well.GetComponent<HorizontalLayoutGroup>().childAlignment = TextAnchor.MiddleCenter;
@@ -343,6 +352,7 @@ internal static class AirControlViewBuilder {
 		return (well, oxygenValue, tempValue);
 	}
 
+	/// <summary>Creates the two-column container row used when mounted on wide consoles.</summary>
 	public static (GameObject WideBody, GameObject LeftCol, GameObject RightCol) CreateWideContainers(RectTransform content) {
 		GameObject wideBody = ScreenLayoutBuilder.CreateWideRow(content, "AirWideBody");
 		GameObject leftCol = ScreenLayoutBuilder.CreateFlexColumn(wideBody.transform, "AirWideLeft", flexibleWidth: 1.25f);
@@ -350,6 +360,7 @@ internal static class AirControlViewBuilder {
 		return (wideBody, leftCol, rightCol);
 	}
 
+	/// <summary>Reflows the Air Control widgets between compact, wide, and tall console aspect layouts.</summary>
 	public static void ApplyLayout(
 		RectTransform contentRoot,
 		GameObject wideBody,
@@ -395,6 +406,7 @@ internal static class AirControlViewBuilder {
 
 /// <summary>Sensor sampling, atmospheric classification, and config badge helper for <see cref="AirControlAdapter"/>.</summary>
 internal static class AirControlSensorSampler {
+	/// <summary>Samples averaged chamber pressure, O2 partial pressure, and temperature across linked sensors.</summary>
 	public static AirControlTelemetrySnapshot Sample(AirControl board) {
 		ReadAverageSensorAtmosphere(board, out double pressureKpa, out double o2Kpa, out double avgTempKelvin);
 		double oneAtm = Chemistry.OneAtmosphere.ToDouble();
@@ -420,6 +432,7 @@ internal static class AirControlSensorSampler {
 		);
 	}
 
+	/// <summary>Returns the config-list device badge for linked vents and gas sensors.</summary>
 	public static ConfigDeviceBadge? DescribeConfigDevice(AirControl board, Device device) {
 		if (board == null || device == null) {
 			return null;

@@ -144,6 +144,7 @@ internal sealed class DoorAccessCodeSubView {
 
 /// <summary>Builds the WorldSpace uGUI hierarchy for <see cref="DoorAccessCodeSubView"/>.</summary>
 internal static class DoorAccessCodeLayoutBuilder {
+	/// <summary>Builds the Admin/User wildcard access mask editor hierarchy under <paramref name="parent"/>.</summary>
 	public static DoorAccessCodeWidgets Build(
 		RectTransform parent,
 		bool fullOverlay,

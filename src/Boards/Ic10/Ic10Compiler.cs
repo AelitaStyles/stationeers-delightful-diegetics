@@ -34,8 +34,6 @@ internal sealed class Ic10SourceMap {
 		_lines = lines ?? new List<Ic10SourceLocation>();
 	}
 
-	public int OutputLineCount => _lines.Count;
-
 	/// <summary>Appends a source mapping for the next emitted 0-based output line.</summary>
 	public void AddMapping(Ic10SourceLocation location) => _lines.Add(location);
 
@@ -68,7 +66,6 @@ internal sealed class Ic10CompileResult {
 /// </summary>
 internal static class Ic10Compiler {
 	public const int MaxOptimisedLines = 1024;
-	public const int MaxOptimisedBytes = 32768;
 	public const int MaxRawInputBytes = 131072;
 	private const int MaxFixedPointIterations = 6;
 

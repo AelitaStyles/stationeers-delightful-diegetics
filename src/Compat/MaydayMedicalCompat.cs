@@ -75,25 +75,22 @@ internal static class MaydayMedicalCompat {
 		_populateConditionsMethod = null;
 	}
 
+	/// <summary>Lazily resolves Mayday Medical's portable diagnostics method once the assembly is loaded.</summary>
 	private static void EnsureApiProbed() {
 		if (_apiProbed) {
 			return;
 		}
 		_apiProbed = true;
 
-		Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
-		for (int i = 0; i < assemblies.Length; i++) {
-			Type apiType = assemblies[i].GetType("MaydayMedical.Runtime.MaydayDiagnosticsApi", throwOnError: false);
-			if (apiType != null) {
-				_populateConditionsMethod = apiType.GetMethod(
-					"PopulatePortableConditions",
-					BindingFlags.Public | BindingFlags.Static
-				);
-				return;
-			}
+		if (SoftModCompat.TryFindType("MaydayMedical.Runtime.MaydayDiagnosticsApi", out Type apiType)) {
+			_populateConditionsMethod = apiType.GetMethod(
+				"PopulatePortableConditions",
+				BindingFlags.Public | BindingFlags.Static
+			);
 		}
 	}
 
+	/// <summary>Maps a Mayday Medical severity band code to <see cref="MedicalSeverity"/>.</summary>
 	private static MedicalSeverity MapSeverity(byte band) {
 		return band switch {
 			1 => MedicalSeverity.Minor,

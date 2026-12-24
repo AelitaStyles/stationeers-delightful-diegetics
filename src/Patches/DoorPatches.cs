@@ -11,6 +11,7 @@ using Assets.Scripts.Objects.Structures;
 using DelightfulDiegetics.Doors;
 using HarmonyLib;
 using Stationeers.ModKit;
+using DelightfulDiegetics.Airlocks;
 
 namespace DelightfulDiegetics.Patches;
 

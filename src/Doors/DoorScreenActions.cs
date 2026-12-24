@@ -8,12 +8,13 @@ using Assets.Scripts.Objects.Structures;
 using DelightfulDiegetics.Api;
 using DelightfulDiegetics.Boards;
 using Stationeers.ModKit;
+using DelightfulDiegetics.Airlocks;
 
 namespace DelightfulDiegetics.Doors;
 
 /// <summary>
 /// Executes validated user interactions and permission checks for <see cref="DoorScreenView"/>
-/// and <see cref="DoorPermsSubView"/> across singleplayer and multiplayer.
+/// and <see cref="DoorPermissionsSubView"/> across singleplayer and multiplayer.
 /// </summary>
 internal static class DoorScreenActions {
 	/// <summary>Returns whether <paramref name="actor"/> has Admin clearance on both <paramref name="door"/> and its <paramref name="airlock"/>.</summary>
@@ -121,7 +122,7 @@ internal static class DoorScreenActions {
 				return false;
 			}
 		}
-		airlock.TriggerCycle(isExteriorDoor);
+		airlock.TriggerCycle(isExteriorDoor, isInsideChamber);
 		return true;
 	}
 
@@ -267,7 +268,7 @@ internal static class DoorScreenActions {
 		);
 	}
 
-	/// <summary>Describes the access-control button (MkII codes or vanilla colour keys) for <see cref="DoorPermsSubView"/>.</summary>
+	/// <summary>Describes the access-control button (MkII codes or vanilla colour keys) for <see cref="DoorPermissionsSubView"/>.</summary>
 	public static (bool Visible, string Label, Stationeers.UiKit.ScreenVariant Variant, bool Interactable) DescribeAccessButton(
 		Door door,
 		IDiegeticAirlockController airlock
@@ -287,7 +288,7 @@ internal static class DoorScreenActions {
 			return (true, label, Stationeers.UiKit.ScreenVariant.Neutral, canAdmin);
 		}
 
-		int granted = DoorAccessColorSubView.CountGrantedKeys(door);
+		int granted = DoorAccessColourSubView.CountGrantedKeys(door);
 		string keyLabel = granted > 0 ? $"KEYS ({granted})" : "KEYS";
 		return (true, keyLabel, Stationeers.UiKit.ScreenVariant.Neutral, canAdmin);
 	}
@@ -327,7 +328,7 @@ internal static class DoorScreenActions {
 		return true;
 	}
 
-	/// <summary>Describes the live state for <see cref="DoorPermsSubView"/>.</summary>
+	/// <summary>Describes the live state for <see cref="DoorPermissionsSubView"/>.</summary>
 	public static DoorSettingsSnapshot DescribeSettings(Door door, int sideIndex, IDiegeticAirlockController airlock) {
 		Human actor = InventoryManager.ParentHuman;
 		DoorPermissionSettings doorPerms = DoorPermissionsStore.GetDoor(door.ReferenceId);
@@ -366,7 +367,7 @@ internal static class DoorScreenActions {
 	}
 }
 
-/// <summary>Snapshot of settings state for <see cref="DoorPermsSubView"/>.</summary>
+/// <summary>Snapshot of settings state for <see cref="DoorPermissionsSubView"/>.</summary>
 internal readonly struct DoorSettingsSnapshot {
 	public readonly bool IsAirlock;
 	public readonly bool LockThisSide;

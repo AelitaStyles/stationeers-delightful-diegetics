@@ -113,6 +113,7 @@ internal sealed class AirlockAutoReturnManager : MonoBehaviour {
 /// Evaluates and triggers home-side auto-return cycles for Entry Only and Exit Only airlock controllers.
 /// </summary>
 internal static class AirlockAutoReturnPolicy {
+	/// <summary>Returns <c>true</c> if <paramref name="controller"/> is sitting idle on the non-home side for <paramref name="mode"/>.</summary>
 	public static bool NeedsReturn(Thing controller, AirlockLockMode mode) {
 		if (controller is AirlockControl std) {
 			return IsBoardPoweredAndOperable(std) && NeedsStandardBoardReturn(std.AirlockControlState, mode);
@@ -126,6 +127,7 @@ internal static class AirlockAutoReturnPolicy {
 		return false;
 	}
 
+	/// <summary>Initiates a return cycle on <paramref name="controller"/> toward its home side.</summary>
 	public static void TriggerReturn(Thing controller) {
 		if (controller is AirlockControlBase board) {
 			board.ButtonCycleAirlock();
@@ -136,7 +138,7 @@ internal static class AirlockAutoReturnPolicy {
 	}
 
 	private static bool IsBoardPoweredAndOperable(AirlockControlBase board) =>
-		board.IsOperable && board.ParentComputer is Device host && host.Powered && host.OnOff;
+		board.MasterMotherboard == null && board.IsOperable && board.ParentComputer is Device host && host.Powered && host.OnOff;
 
 	private static bool NeedsStandardBoardReturn(AirlockControlState state, AirlockLockMode mode) =>
 		(mode == AirlockLockMode.InteriorOnly && state == AirlockControlState.Depressurized)

@@ -68,11 +68,19 @@ internal sealed class DoorScreenManager : MonoBehaviour {
 
 	private void OnDestroy() => Host.NotifyDestroyed(this);
 
+	/// <summary>Registers <paramref name="door"/> for dual-side display updates, replacing any stale slot on ID reuse.</summary>
 	private void RegisterInternal(Door door) {
 		long id = door.ReferenceId;
-		if (id > 0 && !_slots.ContainsKey(id)) {
-			_slots[id] = new DoorScreenSlot(door);
+		if (id <= 0) {
+			return;
 		}
+		if (_slots.TryGetValue(id, out DoorScreenSlot existing)) {
+			if (ReferenceEquals(existing.Door, door)) {
+				return;
+			}
+			existing.DestroyHosts();
+		}
+		_slots[id] = new DoorScreenSlot(door);
 	}
 
 	private void UnregisterInternal(long doorId) {

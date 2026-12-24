@@ -284,9 +284,9 @@ internal static class AnalyserScreenGeometry {
 		return true;
 	}
 
-	/// <summary>Returns <c>true</c> if <paramref name="meters"/> lies within the allowed analyser LCD size range.</summary>
-	private static bool IsValidDimension(float meters) =>
-		meters >= MinDimensionMeters && meters <= MaxDimensionMeters;
+	/// <summary>Returns <c>true</c> if <paramref name="metres"/> lies within the allowed analyser LCD size range.</summary>
+	private static bool IsValidDimension(float metres) =>
+		metres >= MinDimensionMeters && metres <= MaxDimensionMeters;
 
 	/// <summary>Identifies the thin flat face axis and in-plane tangent axes for an axis-aligned submesh box.</summary>
 	private static bool TryExtractFlatFaceAxes(

@@ -5,6 +5,7 @@ using Assets.Scripts.Objects.Structures;
 using Stationeers.UiKit;
 using UnityEngine;
 using UnityEngine.UI;
+using DelightfulDiegetics.Airlocks;
 
 namespace DelightfulDiegetics.Doors;
 

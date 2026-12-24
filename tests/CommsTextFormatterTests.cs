@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
-using DelightfulDiegetics.HUD;
+using DelightfulDiegetics.Hud;
 using System;
 using Xunit;
 

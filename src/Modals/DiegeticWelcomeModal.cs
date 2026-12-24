@@ -38,7 +38,9 @@ internal sealed class DiegeticWelcomeModal : ModalWindowBase {
 	/// Ensures the persistent startup watcher exists on non-headless builds.
 	/// </summary>
 	public static void EnsureInitialized() {
-		Host.GetOrCreate();
+		if (!GameManager.IsBatchMode) {
+			Host.GetOrCreate();
+		}
 	}
 
 	/// <summary>

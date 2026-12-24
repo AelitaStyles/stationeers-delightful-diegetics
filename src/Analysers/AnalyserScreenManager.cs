@@ -32,6 +32,37 @@ internal sealed class AnalyserScreenManager : MonoBehaviour {
 			Device = device;
 			IsCable = isCable;
 		}
+
+		/// <summary>Lazily mounts the monochrome WorldSpace LCD onto this analyser mesh.</summary>
+		public void EnsureMounted() {
+			if (PoseFailed || (View != null && View.IsValid)) return;
+
+			ScreenSurfacePose pose = AnalyserScreenGeometry.Resolve(Device);
+			if (!pose.IsValid) {
+				PoseFailed = true;
+				return;
+			}
+
+			AnalyserScreenView view = new(Device, IsCable, pose);
+			if (!view.IsValid) return;
+
+			Device captured = Device;
+			view.RegisterWithScreenLod(
+				captured,
+				canRender: () => IsFeatureEnabled && ThingLifetime.IsAlive(captured)
+			);
+			View = view;
+			NextRefreshTime = 0f;
+		}
+
+		/// <summary>Pushes fresh cable or pipe telemetry into this slot's mounted view.</summary>
+		public void RefreshTelemetry() {
+			if (IsCable) {
+				View.UpdateCable((CableAnalyser)Device);
+			} else {
+				View.UpdatePipe((PipeAnalysizer)Device);
+			}
+		}
 	}
 
 	// Match ScreenLodBridge.ProfileSmallDevice (54 m) when Interactive Screen LOD is active.
@@ -41,7 +72,7 @@ internal sealed class AnalyserScreenManager : MonoBehaviour {
 	private const float FallbackHideRangeSqr = 16f * 16f;
 	private const float RefreshIntervalSeconds = 0.50f;
 
-	private static AnalyserScreenManager _instance;
+	private static readonly SingletonHost<AnalyserScreenManager> Host = new("DelightfulDiegetics_AnalyserScreenManager");
 
 	private readonly Dictionary<long, AnalyserSlot> _slots = new();
 	private readonly List<long> _pruneKeys = new();
@@ -52,24 +83,18 @@ internal sealed class AnalyserScreenManager : MonoBehaviour {
 
 	/// <summary>Ensures the persistent analyser screen manager exists on non-headless builds.</summary>
 	public static void EnsureInitialized() {
-		if (GameManager.IsBatchMode || _instance != null) return;
-
-		GameObject host = new("DelightfulDiegetics_AnalyserScreenManager");
-		DontDestroyOnLoad(host);
-		_instance = host.AddComponent<AnalyserScreenManager>();
+		if (!GameManager.IsBatchMode) {
+			Host.GetOrCreate();
+		}
 	}
 
 	/// <summary>Clears all tracked analyser screens on world unload.</summary>
-	public static void ClearSessionState() {
-		if (_instance != null) _instance.ResetAll();
-	}
+	public static void ClearSessionState() => Host.Instance?.ResetAll();
 
 	/// <summary>Tears down all screens and destroys the manager GameObject on plugin unload.</summary>
 	public static void Shutdown() {
-		if (_instance == null) return;
-		_instance.ResetAll();
-		Destroy(_instance.gameObject);
-		_instance = null;
+		Host.Instance?.ResetAll();
+		Host.Destroy();
 	}
 
 	/// <summary>Registers a <see cref="CableAnalyser"/> or <see cref="PipeAnalysizer"/> for LCD management.</summary>
@@ -78,34 +103,27 @@ internal sealed class AnalyserScreenManager : MonoBehaviour {
 		bool isCable = device is CableAnalyser;
 		if (!isCable && device is not PipeAnalysizer) return;
 
-		EnsureInitialized();
-		if (_instance != null) _instance.RegisterInternal(device, isCable);
+		Host.GetOrCreate().RegisterInternal(device, isCable);
 	}
 
 	/// <summary>Unregisters a destroyed analyser and tears down its LCD view if mounted.</summary>
 	public static void Unregister(Device device) {
-		if (GameManager.IsBatchMode || _instance == null || device == null) return;
-		_instance.UnregisterInternal(device.ReferenceId);
+		if (!GameManager.IsBatchMode && device != null) {
+			Host.Instance?.UnregisterInternal(device.ReferenceId);
+		}
 	}
 
 	/// <summary>Tears down all mounted analyser screens and clears the singleton reference.</summary>
 	private void OnDestroy() {
 		ResetAll();
-		ClearInstanceIfMatch(this);
-	}
-
-	/// <summary>Clears the static singleton reference when it points to <paramref name="manager"/>.</summary>
-	private static void ClearInstanceIfMatch(AnalyserScreenManager manager) {
-		if (ReferenceEquals(_instance, manager)) {
-			_instance = null;
-		}
+		Host.NotifyDestroyed(this);
 	}
 
 	/// <summary>Polls tracked cable and pipe analysers, lazily mounting and refreshing visible screens.</summary>
 	private void Update() {
 		if (!ShouldTickScreens()) return;
 
-		Camera cam = Camera.main;
+		Camera cam = CameraController.CurrentCamera != null ? CameraController.CurrentCamera : Camera.main;
 		if (cam == null) return;
 
 		Vector3 camPos = cam.transform.position;
@@ -122,7 +140,7 @@ internal sealed class AnalyserScreenManager : MonoBehaviour {
 		}
 	}
 
-	/// <summary>Checks game state and feature toggle, hiding or clearing screens when inactive.</summary>
+	/// <summary>Checks game state, pause state, and feature toggle, hiding or clearing screens when inactive.</summary>
 	private bool ShouldTickScreens() {
 		if (GameManager.IsBatchMode) return false;
 
@@ -132,6 +150,7 @@ internal sealed class AnalyserScreenManager : MonoBehaviour {
 			}
 			return false;
 		}
+		if (WorldManager.IsGamePaused) return false;
 
 		if (!IsFeatureEnabled) {
 			if (_wasEnabled) {
@@ -164,7 +183,7 @@ internal sealed class AnalyserScreenManager : MonoBehaviour {
 			return;
 		}
 
-		EnsureViewMounted(slot);
+		slot.EnsureMounted();
 		RefreshMountedView(slot, now);
 	}
 
@@ -179,7 +198,7 @@ internal sealed class AnalyserScreenManager : MonoBehaviour {
 
 		if (now >= slot.NextRefreshTime) {
 			slot.NextRefreshTime = now + RefreshIntervalSeconds;
-			RefreshSlot(slot);
+			slot.RefreshTelemetry();
 		}
 	}
 
@@ -211,37 +230,6 @@ internal sealed class AnalyserScreenManager : MonoBehaviour {
 		if (!_slots.TryGetValue(referenceId, out AnalyserSlot slot)) return;
 		slot.View?.Destroy();
 		_slots.Remove(referenceId);
-	}
-
-	/// <summary>Lazily mounts the monochrome WorldSpace LCD onto <paramref name="slot"/>'s analyser mesh.</summary>
-	private static void EnsureViewMounted(AnalyserSlot slot) {
-		if (slot.PoseFailed || (slot.View != null && slot.View.IsValid)) return;
-
-		ScreenSurfacePose pose = AnalyserScreenGeometry.Resolve(slot.Device);
-		if (!pose.IsValid) {
-			slot.PoseFailed = true;
-			return;
-		}
-
-		AnalyserScreenView view = new(slot.Device, slot.IsCable, pose);
-		if (!view.IsValid) return;
-
-		Device captured = slot.Device;
-		view.RegisterWithScreenLod(
-			captured,
-			canRender: () => IsFeatureEnabled && ThingLifetime.IsAlive(captured)
-		);
-		slot.View = view;
-		slot.NextRefreshTime = 0f;
-	}
-
-	/// <summary>Pushes fresh cable or pipe telemetry into <paramref name="slot"/>'s mounted view.</summary>
-	private static void RefreshSlot(AnalyserSlot slot) {
-		if (slot.IsCable) {
-			slot.View.UpdateCable((CableAnalyser)slot.Device);
-		} else {
-			slot.View.UpdatePipe((PipeAnalysizer)slot.Device);
-		}
 	}
 
 	/// <summary>Hides all mounted analyser screens without destroying them when disabled in config.</summary>

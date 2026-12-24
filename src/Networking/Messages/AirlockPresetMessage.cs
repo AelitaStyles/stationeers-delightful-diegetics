@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 using Assets.Scripts.Networking;
+using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Motherboards;
+using DelightfulDiegetics.Airlocks;
 using DelightfulDiegetics.Boards;
 using LaunchPadBooster.Networking;
 using Stationeers.ModKit;
@@ -36,7 +38,9 @@ public sealed class AirlockPresetMessage : INetworkMessage {
 		if (BoardId <= 0 || Preset > (byte)AirlockCrewPreset.Droid) {
 			return;
 		}
-		if (NetworkManager.IsServer && !ThingLifetime.TryFindAlive<AirlockControlBase>(BoardId, out _)) {
+		if (NetworkManager.IsServer
+			&& (!ThingLifetime.TryFindAlive(BoardId, out Thing target)
+				|| target is not (AirlockControlBase or LogicAirlockControllerBase))) {
 			return;
 		}
 

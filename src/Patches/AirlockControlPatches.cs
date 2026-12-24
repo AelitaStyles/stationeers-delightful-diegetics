@@ -6,6 +6,7 @@ using Assets.Scripts.Objects.Items;
 using Assets.Scripts.Objects.Motherboards;
 using Assets.Scripts.Util;
 using Cysharp.Threading.Tasks;
+using DelightfulDiegetics.Airlocks;
 using HarmonyLib;
 
 namespace DelightfulDiegetics.Patches;
@@ -141,28 +142,41 @@ internal static class AirlockControlPatches {
 		if (board == null || board.MasterMotherboard != null) {
 			return;
 		}
-		if (!board.IsOperable) {
-			AirlockCycleRunner.LogInoperableState("StandardSafeCancel", board);
-			AirlockCycleRunner.CancelActiveCycle(board);
-			AirlockCycleRunner.StopAndResetVents(board);
-			AirlockCycleRunner.FinishImmediateOpen(board, openInterior: true, (int)AirlockControlState.Disabled);
-			return;
-		}
+		AirlockControlState state = board.AirlockControlState;
+		bool interiorOpen = board.InteriorAirlock != null && board.InteriorAirlock.IsOpen;
+		bool exteriorOpen = board.ExteriorAirlock != null && board.ExteriorAirlock.IsOpen;
+		AirlockSafeCancelAction action = LogicAirlockPolicy.ResolveStandardBoardSafeCancel(
+			isDepressurizing: state == AirlockControlState.Depressurizing,
+			isPressurizing: state == AirlockControlState.Pressurizing,
+			isOperable: board.IsOperable,
+			interiorDoorOpen: interiorOpen,
+			exteriorDoorOpen: exteriorOpen
+		);
 
-		switch (board.AirlockControlState) {
-			case AirlockControlState.Depressurizing:
+		switch (action) {
+			case AirlockSafeCancelAction.Ignore:
+				return;
+
+			case AirlockSafeCancelAction.DisableWithoutOpening:
+				AirlockCycleRunner.LogInoperableState("StandardSafeCancel", board);
+				AirlockCycleRunner.CancelActiveCycle(board);
+				AirlockCycleRunner.StopAndResetVents(board);
+				AirlockCycleRunner.FinishDisabledWithoutOpening(board, (int)AirlockControlState.Disabled);
+				return;
+
+			case AirlockSafeCancelAction.RepressurizeToInterior:
 				AirlockCycleRunner.CancelActiveCycle(board);
 				AirlockCycleRunner.StopAndResetVents(board);
 				board.Flag = (int)AirlockControlState.Pressurizing;
 				board.AirlockProcessing = AirlockCycleRunner.RunStandardPressurize(board, skipDoorDelay: true);
 				AirlockCycleRunner.BroadcastState(board, (int)AirlockControlState.Pressurizing);
-				break;
+				return;
 
-			case AirlockControlState.Pressurizing:
+			case AirlockSafeCancelAction.OpenInteriorImmediately:
 				AirlockCycleRunner.CancelActiveCycle(board);
 				AirlockCycleRunner.StopAndResetVents(board);
 				AirlockCycleRunner.FinishImmediateOpen(board, openInterior: true, (int)AirlockControlState.Pressurized);
-				break;
+				return;
 		}
 	}
 
@@ -197,42 +211,53 @@ internal static class AirlockControlPatches {
 		if (board == null || board.MasterMotherboard != null) {
 			return;
 		}
-		if (!board.IsOperable) {
-			AirlockCycleRunner.LogInoperableState("AdvancedSafeCancel", board);
-			AirlockCycleRunner.CancelActiveCycle(board);
-			AirlockCycleRunner.StopAndResetVents(board);
-			AirlockCycleRunner.FinishImmediateOpen(board, openInterior: true, (int)AdvancedAirlockState.Disabled);
-			return;
-		}
+		AdvancedAirlockState state = board.AirlockControlState;
+		bool interiorOpen = board.InteriorAirlock != null && board.InteriorAirlock.IsOpen;
+		bool exteriorOpen = board.ExteriorAirlock != null && board.ExteriorAirlock.IsOpen;
+		AirlockSafeCancelAction action = LogicAirlockPolicy.ResolveAdvancedBoardSafeCancel(
+			isDepressurizingInternal: state == AdvancedAirlockState.DepressurizingInternal,
+			isDepressurizingExternal: state == AdvancedAirlockState.DepressurizingExternal,
+			isPressurizingInternal: state == AdvancedAirlockState.PressurizingInternal,
+			isPressurizingExternal: state == AdvancedAirlockState.PressurizingExternal,
+			isOperable: board.IsOperable,
+			interiorDoorOpen: interiorOpen,
+			exteriorDoorOpen: exteriorOpen
+		);
 
-		switch (board.AirlockControlState) {
-			case AdvancedAirlockState.DepressurizingInternal:
-			case AdvancedAirlockState.DepressurizingExternal:
-				// Safe cancel during depressurise: repressurise for interior.
+		switch (action) {
+			case AirlockSafeCancelAction.Ignore:
+				return;
+
+			case AirlockSafeCancelAction.DisableWithoutOpening:
+				AirlockCycleRunner.LogInoperableState("AdvancedSafeCancel", board);
+				AirlockCycleRunner.CancelActiveCycle(board);
+				AirlockCycleRunner.StopAndResetVents(board);
+				AirlockCycleRunner.FinishDisabledWithoutOpening(board, (int)AdvancedAirlockState.Disabled);
+				return;
+
+			case AirlockSafeCancelAction.RepressurizeToInterior:
 				AirlockCycleRunner.CancelActiveCycle(board);
 				AirlockCycleRunner.StopAndResetVents(board);
 				board.Flag = (int)AdvancedAirlockState.PressurizingInternal;
 				board.AirlockProcessing = AirlockCycleRunner.RunAdvancedPressurize(
 					board, AdvancedAirlockState.PressurizingInternal, AdvancedAirlockState.PressurizedInternal, skipDoorDelay: true);
 				AirlockCycleRunner.BroadcastState(board, (int)AdvancedAirlockState.PressurizingInternal);
-				break;
+				return;
 
-			case AdvancedAirlockState.PressurizingInternal:
-				// Already pressurising for interior: open interior immediately.
+			case AirlockSafeCancelAction.OpenInteriorImmediately:
 				AirlockCycleRunner.CancelActiveCycle(board);
 				AirlockCycleRunner.StopAndResetVents(board);
 				AirlockCycleRunner.FinishImmediateOpen(board, openInterior: true, (int)AdvancedAirlockState.PressurizedInternal);
-				break;
+				return;
 
-			case AdvancedAirlockState.PressurizingExternal:
-				// Pressurising for exterior: evacuate external gas first, then repressurise for interior.
+			case AirlockSafeCancelAction.EvacuateExternalThenRepressurizeToInterior:
 				AirlockCycleRunner.CancelActiveCycle(board);
 				AirlockCycleRunner.StopAndResetVents(board);
 				board.Flag = (int)AdvancedAirlockState.DepressurizingExternal;
 				board.AirlockProcessing = AirlockCycleRunner.RunAdvancedDepressurize(
 					board, AdvancedAirlockState.DepressurizingExternal, AdvancedAirlockState.PressurizingInternal, skipDoorDelay: true);
 				AirlockCycleRunner.BroadcastState(board, (int)AdvancedAirlockState.DepressurizingExternal);
-				break;
+				return;
 		}
 	}
 

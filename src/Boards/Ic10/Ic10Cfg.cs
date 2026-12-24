@@ -414,6 +414,7 @@ internal static class Ic10Cfg {
 		private readonly int[] _memo;
 		private readonly bool[] _visiting;
 
+		/// <summary>Creates a memoised ops-per-tick estimator for <paramref name="insns"/>.</summary>
 		public YieldOpsEstimator(List<Ic10Instruction> insns, Dictionary<string, int> labelMap) {
 			_insns = insns;
 			_labelMap = labelMap;
@@ -422,6 +423,7 @@ internal static class Ic10Cfg {
 			_visiting = new bool[insns.Count];
 		}
 
+		/// <summary>Evaluates the worst-case instruction count from <paramref name="idx"/> until a yield or sleep boundary.</summary>
 		public int Eval(int idx) {
 			if (idx < 0 || idx >= _insns.Count || _visiting[idx]) return 0;
 			if (_memo[idx] >= 0) return _memo[idx];

@@ -112,13 +112,19 @@ internal static class DiegeticsNetwork {
 	}
 
 	/// <summary>Sends a Cycle, SafeCancel, or EmergencyOverride command to a headless logic airlock controller.</summary>
-	public static void SendLogicAirlockCommand(long controllerId, LogicAirlockCommand command, bool fromExterior = false) {
+	public static void SendLogicAirlockCommand(
+		long controllerId,
+		LogicAirlockCommand command,
+		bool fromExterior = false,
+		bool fromInsideChamber = false
+	) {
 		if (controllerId <= 0 || (!NetworkManager.IsClient && !NetworkManager.IsServer)) {
 			return;
 		}
 		LogicAirlockCommandMessage msg = new() {
 			ControllerId = controllerId,
 			Command = (byte)command,
+			State = command == LogicAirlockCommand.Cycle && fromInsideChamber ? (byte)1 : (byte)0,
 			FromExterior = fromExterior
 		};
 		msg.SendToPeers();

@@ -146,6 +146,21 @@ internal static class LogicAirlockPersistence {
 		);
 	}
 
+	/// <summary>Returns <c>true</c> if any non-zero saved link ID is not yet resolved on <paramref name="ctrl"/>.</summary>
+	public static bool HasUnresolvedLinks(LogicAirlockControllerBase ctrl, LogicAirlockLinks saved) =>
+		HasUnresolvedCoreLinks(ctrl, saved) || HasUnresolvedAuxLinks(ctrl, saved);
+
+	private static bool HasUnresolvedCoreLinks(LogicAirlockControllerBase ctrl, LogicAirlockLinks saved) =>
+		(saved.InteriorDoorId > 0 && ctrl.InteriorDoor == null)
+		|| (saved.ExteriorDoorId > 0 && ctrl.ExteriorDoor == null)
+		|| (saved.PrimaryVentId > 0 && ctrl.PrimaryVent == null)
+		|| (saved.SecondaryVentId > 0 && ctrl.SecondaryVent == null);
+
+	private static bool HasUnresolvedAuxLinks(LogicAirlockControllerBase ctrl, LogicAirlockLinks saved) =>
+		(saved.SensorId > 0 && ctrl.ChamberSensor == null)
+		|| (saved.LightId > 0 && ctrl.WarningLight == null)
+		|| (saved.SpeakerId > 0 && ctrl.WarningSpeaker == null);
+
 	/// <summary>Deserialises linked device IDs, state, and target pressures from a multiplayer stream.</summary>
 	public static void ReadNetwork(RocketBinaryReader reader, LogicAirlockLinks target) {
 		target.InteriorDoorId = reader.ReadInt64();

@@ -281,6 +281,7 @@ internal sealed class LinkedDeviceListPanel {
 
 	public LayoutElement FrameLayout => _frame.GetComponent<LayoutElement>();
 
+	/// <summary>Shows or hides the linked device list panel frame.</summary>
 	public void SetActive(bool active) => _frame?.SetActive(active);
 
 	/// <summary>Creates the scrollable per-device live state list (hidden until wide or tall layout).</summary>

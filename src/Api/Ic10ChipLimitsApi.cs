@@ -23,6 +23,7 @@ public static class Ic10ChipLimitsApi {
 	/// <summary>Default vanilla IC10 execution budget (128 instructions per tick).</summary>
 	public const int DefaultOpsPerTick = CircuitHousing.RUN_COUNT;
 
+	/// <summary>Registered hardware limits for a microprocessor prefab.</summary>
 	private readonly struct ChipLimitEntry {
 		public readonly int MaxLines;
 		public readonly int MaxBytes;
@@ -30,6 +31,7 @@ public static class Ic10ChipLimitsApi {
 		public readonly int OpsPerTick;
 		public readonly string ShortCode;
 
+		/// <summary>Creates a chip limit entry with the specified resource budgets.</summary>
 		public ChipLimitEntry(int maxLines, int maxBytes, int stackSize, int opsPerTick, string shortCode) {
 			MaxLines = maxLines;
 			MaxBytes = maxBytes;

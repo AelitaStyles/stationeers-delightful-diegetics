@@ -288,8 +288,6 @@ internal static class Ic10Isa {
 	public static bool IsPure(string opcode) => PureFirstArgWriters.Contains(opcode);
 	/// <summary>Returns <c>true</c> if <paramref name="opcode"/> writes its first argument (pure or impure).</summary>
 	public static bool WritesFirstArg(string opcode) => PureFirstArgWriters.Contains(opcode) || ImpureFirstArgWriters.Contains(opcode);
-	/// <summary>Returns <c>true</c> if <paramref name="opcode"/> is an unconditional jump.</summary>
-	public static bool IsUnconditionalJump(string opcode) => UnconditionalJumps.Contains(opcode);
 	/// <summary>Returns <c>true</c> if <paramref name="opcode"/> is a link-and-jump call instruction.</summary>
 	public static bool IsCall(string opcode) => CallOps.Contains(opcode);
 	/// <summary>Returns <c>true</c> if <paramref name="opcode"/> uses a PC-relative jump offset.</summary>

@@ -72,16 +72,24 @@ public sealed class CartridgeInspectMessage : INetworkMessage {
 		}
 	}
 
-	/// <summary>Verifies on the server that <paramref name="heldItem"/> belongs to the sending client (and is in hand when inspecting).</summary>
+	/// <summary>
+	/// Verifies on the server that <paramref name="heldItem"/> belongs to the sending client when entering
+	/// inspect mode, while still allowing exit notifications if the item was just dropped or stowed.
+	/// </summary>
 	private static bool ValidateHeldBySender(DynamicThing heldItem, long clientId, bool isInspecting) {
 		if (!NetworkManager.IsServer) {
 			return true;
 		}
 		Human senderHuman = Client.Find(clientId)?.RegisteredHuman;
-		if (!senderHuman.IsAlive() || !heldItem.IsAlive() || heldItem.RootParentHuman != senderHuman) {
+		if (!senderHuman.IsAlive() || !heldItem.IsAlive()) {
 			return false;
 		}
-		return !isInspecting || (heldItem.ParentSlot != null && heldItem.ParentSlot.IsHandSlot);
+		if (isInspecting) {
+			return heldItem.RootParentHuman == senderHuman
+				&& heldItem.ParentSlot != null
+				&& heldItem.ParentSlot.IsHandSlot;
+		}
+		return heldItem.RootParentHuman == senderHuman || heldItem.RootParentHuman == null;
 	}
 
 	/// <summary>Routes the replicated inspect-pose state to the target cartridge, labeller, or laptop controller.</summary>

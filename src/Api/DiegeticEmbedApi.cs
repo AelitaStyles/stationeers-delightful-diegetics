@@ -11,6 +11,7 @@ using DelightfulDiegetics.Boards.Ic10;
 using DelightfulDiegetics.Cartridges;
 using Stationeers.UiKit;
 using UnityEngine;
+using DelightfulDiegetics.StationpediaUi;
 
 namespace DelightfulDiegetics.Api;
 
@@ -150,39 +151,73 @@ public static class DiegeticEmbedApi {
 		return cb != null ? new ExternalCartridgeAdapterBridge(cartridge, cb) : null;
 	}
 
+	/// <summary>Adapts external <see cref="IDiegeticBoardCallbacks"/> into an internal <see cref="ConsoleBoardAdapter"/>.</summary>
 	private sealed class ExternalBoardAdapterBridge : ConsoleBoardAdapter {
 		private readonly IDiegeticBoardCallbacks _cb;
 
+		/// <summary>Creates a board bridge wrapping <paramref name="cb"/> for <paramref name="board"/>.</summary>
 		public ExternalBoardAdapterBridge(Motherboard board, IDiegeticBoardCallbacks cb) : base(board) {
 			_cb = cb;
 		}
 
+		/// <inheritdoc />
 		public override ScreenStyle LiveScreenStyle => ScreenStyle.Terminal;
+
+		/// <inheritdoc />
 		public override float LiveReferenceSize => _cb.LiveReferenceSize;
+
+		/// <inheritdoc />
 		public override bool HasConfigScreen => false;
+
+		/// <inheritdoc />
 		public override float RefreshInterval => _cb.RefreshInterval;
+
+		/// <inheritdoc />
 		public override void BuildLiveScreen(RectTransform content) => _cb.BuildLiveScreen(content);
+
+		/// <inheritdoc />
 		public override void RefreshLive() => _cb.RefreshLive();
+
+		/// <inheritdoc />
 		protected override void OnViewportResized(Vector2 virtualSize, ScreenAspectLayout layout) => _cb.OnViewportResized(virtualSize);
+
+		/// <inheritdoc />
 		public override void OnDeactivated() => _cb.OnDeactivated();
+
+		/// <inheritdoc />
 		protected override void Dispose(bool disposing) {
 			if (disposing) _cb.Dispose();
 		}
 	}
 
+	/// <summary>Adapts external <see cref="IDiegeticCartridgeCallbacks"/> into an internal <see cref="CartridgeScreenAdapter"/>.</summary>
 	private sealed class ExternalCartridgeAdapterBridge : CartridgeScreenAdapter {
 		private readonly IDiegeticCartridgeCallbacks _cb;
 
+		/// <summary>Creates a cartridge bridge wrapping <paramref name="cb"/> for <paramref name="cartridge"/>.</summary>
 		public ExternalCartridgeAdapterBridge(Cartridge cartridge, IDiegeticCartridgeCallbacks cb) : base(cartridge) {
 			_cb = cb;
 		}
 
+		/// <inheritdoc />
 		public override ScreenStyle Style => ScreenStyle.Terminal;
+
+		/// <inheritdoc />
 		public override float ReferenceSize => _cb.ReferenceSize;
+
+		/// <inheritdoc />
 		public override float RefreshInterval => _cb.RefreshInterval;
+
+		/// <inheritdoc />
 		public override void BuildScreen(RectTransform content) => _cb.BuildScreen(content);
+
+		/// <inheritdoc />
 		public override void Refresh() => _cb.Refresh();
+
+		/// <inheritdoc />
 		public override bool HandleScroll(Vector2 scrollDelta) => _cb.HandleScroll(scrollDelta);
+
+		/// <inheritdoc />
 		public override void Cleanup() => _cb.Cleanup();
 	}
 }
@@ -231,7 +266,7 @@ public sealed class DiegeticIc10EditorEmbed {
 	private readonly Motherboard _owner;
 	private readonly DiegeticIc10HostCallbacks _host;
 	private readonly ProgrammableChipEditorView _editor;
-	private readonly ProgrammableChipFilesDialog _libraryDialog;
+	private readonly ProgrammableChipFilesDialogue _libraryDialog;
 	private bool _showingLibrary;
 	private string _libraryDirName;
 	private string _savedSnapshot = string.Empty;
@@ -240,7 +275,7 @@ public sealed class DiegeticIc10EditorEmbed {
 		_owner = owner;
 		_host = host;
 		_editor = new ProgrammableChipEditorView(owner, parent, BuildEditorCallbacks());
-		_libraryDialog = new ProgrammableChipFilesDialog(owner, parent, BuildLibraryCallbacks());
+		_libraryDialog = new ProgrammableChipFilesDialogue(owner, parent, BuildLibraryCallbacks());
 	}
 
 	/// <summary>Current IC10 source text in the editor buffer.</summary>
@@ -260,13 +295,13 @@ public sealed class DiegeticIc10EditorEmbed {
 	public void SetStatusMessage(string message, float durationSeconds = 2.5f) =>
 		_editor?.SetStatusMessage(message, durationSeconds);
 
-	/// <summary>Opens Delightful Diegetics' built-in local <c>scripts/</c> library dialog for import or export.</summary>
+	/// <summary>Opens Delightful Diegetics' built-in local <c>scripts/</c> library dialogue for import or export.</summary>
 	public void OpenLocalLibrary(bool saveAs) {
 		_showingLibrary = true;
 		_editor?.CloseMenuAndBlur();
 		_editor?.SetActive(false);
 		_libraryDialog?.SetActive(true);
-		_libraryDialog?.EnterMode(saveAs ? Ic10FileDialogMode.SaveAs : Ic10FileDialogMode.Open);
+		_libraryDialog?.EnterMode(saveAs ? Ic10FileDialogueMode.SaveAs : Ic10FileDialogueMode.Open);
 	}
 
 	/// <summary>Imports source code from the currently selected <see cref="ProgrammableChip"/>.</summary>
@@ -306,7 +341,7 @@ public sealed class DiegeticIc10EditorEmbed {
 		ConsoleBoardHost.NotifyDirty(_owner);
 	}
 
-	/// <summary>Refreshes the editor status bar or active local library dialog.</summary>
+	/// <summary>Refreshes the editor status bar or active local library dialogue.</summary>
 	public void RefreshLive() {
 		if (_showingLibrary) {
 			_libraryDialog?.Refresh();
@@ -335,7 +370,7 @@ public sealed class DiegeticIc10EditorEmbed {
 		GetBufferName = ResolveBufferName
 	};
 
-	private FilesDialogCallbacks BuildLibraryCallbacks() => new() {
+	private FilesDialogueCallbacks BuildLibraryCallbacks() => new() {
 		GetBufferCode = () => BufferValue,
 		GetBufferName = ResolveBufferName,
 		GetScriptDirName = () => _libraryDirName,
@@ -359,20 +394,20 @@ public sealed class DiegeticIc10EditorEmbed {
 		}
 	}
 
-	private void OnMenuOpenFiles(Ic10FileDialogMode mode) {
-		if (mode == Ic10FileDialogMode.Backups) {
+	private void OnMenuOpenFiles(Ic10FileDialogueMode mode) {
+		if (mode == Ic10FileDialogueMode.Backups) {
 			_showingLibrary = true;
 			_editor?.CloseMenuAndBlur();
 			_editor?.SetActive(false);
 			_libraryDialog?.SetActive(true);
-			_libraryDialog?.EnterMode(Ic10FileDialogMode.Backups);
+			_libraryDialog?.EnterMode(Ic10FileDialogueMode.Backups);
 			return;
 		}
 		if (_host.OnRequestVfsDialog != null) {
-			_host.OnRequestVfsDialog(mode == Ic10FileDialogMode.SaveAs);
+			_host.OnRequestVfsDialog(mode == Ic10FileDialogueMode.SaveAs);
 			return;
 		}
-		OpenLocalLibrary(mode == Ic10FileDialogMode.SaveAs);
+		OpenLocalLibrary(mode == Ic10FileDialogueMode.SaveAs);
 	}
 
 	private void OnLibraryScriptOpened(string code, string fullTitle, string dirName, bool fromBackup) {

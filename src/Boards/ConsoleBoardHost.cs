@@ -45,6 +45,13 @@ internal sealed class ConsoleBoardHost : MonoBehaviour {
 	/// <summary>The adapter currently bound to this host.</summary>
 	public ConsoleBoardAdapter Adapter => _adapter;
 
+	/// <summary>Returns <c>true</c> if <paramref name="board"/> has an active, mounted UIKit overlay.</summary>
+	public static bool IsOverlayActive(Motherboard board) =>
+		!ReferenceEquals(board, null)
+		&& HostsByBoard.TryGetValue(board, out ConsoleBoardHost existing)
+		&& existing != null
+		&& existing._overlayActive;
+
 	/// <summary>
 	/// Attaches or retrieves a <see cref="ConsoleBoardHost"/> on <paramref name="board"/> if an adapter is registered.
 	/// Must be called on the Unity main thread.

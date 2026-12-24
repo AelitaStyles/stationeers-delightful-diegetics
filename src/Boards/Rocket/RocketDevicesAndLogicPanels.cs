@@ -1,0 +1,596 @@
+// Copyright (c) 2026 Aelita Styles
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Text;
+using Assets.Scripts;
+using Assets.Scripts.Objects;
+using Assets.Scripts.Objects.Motherboards;
+using Assets.Scripts.Objects.Pipes;
+using Objects.Rockets;
+using Objects.Rockets.Log;
+using Stationeers.ModKit;
+using Stationeers.UiKit;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace DelightfulDiegetics.Boards;
+
+/// <summary>Snapshot of a single readable or writable logic property on an onboard rocket device.</summary>
+internal readonly struct RocketDeviceLogicEntry {
+	public readonly LogicType Type;
+	public readonly double Value;
+	public readonly bool Writable;
+	public readonly bool Pinned;
+
+	/// <summary>Creates a logic property snapshot.</summary>
+	public RocketDeviceLogicEntry(LogicType type, double value, bool writable, bool pinned) {
+		Type = type;
+		Value = value;
+		Writable = writable;
+		Pinned = pinned;
+	}
+}
+
+/// <summary>
+/// Pure query and mutation helpers for reading and updating onboard rocket device logic properties.
+/// </summary>
+internal static class RocketDeviceLogicQuery {
+	/// <summary>Collects all readable/writable logic properties of <paramref name="selected"/>, sorted with pinned entries first, and appends their structure signature.</summary>
+	public static void CollectEntries(
+		IRocketControlBackend backend,
+		ILogicable selected,
+		StringBuilder sigBuilder,
+		List<RocketDeviceLogicEntry> entries
+	) {
+		LogicType[] allTypes = EnumCollections.LogicTypes.Values;
+		for (int i = 0; i < allTypes.Length; i++) {
+			LogicType lt = allTypes[i];
+			if (lt == LogicType.None) continue;
+			bool readable = selected.CanLogicRead(lt);
+			bool writable = selected.CanLogicWrite(lt);
+			if (!readable && !writable) continue;
+
+			double val = ResolveLogicValue(backend, selected, lt, readable);
+			bool pinned = backend.IsLogicValuePinned(selected, lt);
+			entries.Add(new RocketDeviceLogicEntry(lt, val, writable, pinned));
+		}
+
+		entries.Sort(CompareEntries);
+		for (int i = 0; i < entries.Count; i++) {
+			RocketDeviceLogicEntry entry = entries[i];
+			sigBuilder.Append((int)entry.Type)
+				.Append(entry.Writable ? 'W' : 'R')
+				.Append(entry.Pinned ? 'P' : 'U')
+				.Append(';');
+		}
+	}
+
+	private static int CompareEntries(RocketDeviceLogicEntry a, RocketDeviceLogicEntry b) {
+		if (a.Pinned != b.Pinned) return a.Pinned ? -1 : 1;
+		return ((int)a.Type).CompareTo((int)b.Type);
+	}
+
+	/// <summary>Parses a numeric text input and writes it to the target rocket device logic property.</summary>
+	public static void TryApplyValue(IRocketControlBackend backend, long devId, LogicType type, string text) {
+		if (!MotherboardFormatting.TryParseNumericInput(text, out double parsed)) return;
+		backend.SetLogicValue((float)parsed, type, devId);
+		backend.NotifyDirty();
+	}
+
+	private static double ResolveLogicValue(IRocketControlBackend backend, ILogicable selected, LogicType type, bool readable) {
+		if (!readable) return 0.0;
+		if (backend.TryGetCachedLogicValue(type, out double cached)) {
+			return cached;
+		}
+		return selected.GetLogicValue(type);
+	}
+}
+
+/// <summary>Cached widget references for a single logic value row.</summary>
+internal sealed class RocketLogicValueRow {
+	public ScreenInlineInput Input;
+	public TextMeshProUGUI ValueLabel;
+	public Button PinButton;
+	public bool Pinned;
+}
+
+/// <summary>Page shell builder for <see cref="RocketLogicInspectorPanel"/>.</summary>
+internal static class RocketLogicPageBuilder {
+	public static (GameObject PageRoot, TextMeshProUGUI TitleLabel, RectTransform ValuesContent)
+		BuildPage(Transform parent, Action onBackClicked) {
+		GameObject pageRoot = ScreenBuilder.CreatePage(parent, "DeviceInspectorPage", spacing: 4f);
+		pageRoot.GetComponent<LayoutElement>().flexibleHeight = 1f;
+
+		GameObject inspHeader = ScreenBuilder.CreateRow(pageRoot.transform, "InspectorHeader", height: 26f, spacing: 6f);
+		TextMeshProUGUI titleLabel = RocketUiHelpers.CreateFlexEllipsisLabel(inspHeader.transform, "DEVICE", 12.5f, ScreenTheme.TextPrimary, bold: true);
+		ScreenButtonBuilder.CreateCompactButton(inspHeader.transform, "BACK", onBackClicked, width: 56f, height: 24f);
+
+		var (_, valContent, _, _) = ScreenListBuilder.Create(
+			pageRoot.transform, height: -1f, showFrame: true, autoHideStepButtons: true);
+		pageRoot.SetActive(false);
+		return (pageRoot, titleLabel, valContent);
+	}
+}
+
+/// <summary>Logic value row builder for <see cref="RocketLogicInspectorPanel"/>.</summary>
+internal static class RocketLogicInspectorBuilder {
+	/// <summary>Creates a single logic-value readout or inline-edit row for <paramref name="entry"/>.</summary>
+	public static RocketLogicValueRow CreateRow(
+		RectTransform valuesContent,
+		IRocketControlBackend backend,
+		long devId,
+		RocketDeviceLogicEntry entry,
+		List<ScreenInlineInput> logicInputs
+	) {
+		GameObject row = ScreenBuilder.CreateRow(valuesContent, $"LV_{entry.Type}", height: 26f, spacing: 4f);
+		RocketUiHelpers.CreateFlexEllipsisLabel(
+			row.transform, HeavyMotherboardFormatting.HumaniseEnumName(entry.Type.ToString()), 11.5f, ScreenTheme.TextPrimary);
+
+		ScreenInlineInput rowInput = null;
+		TextMeshProUGUI rowValLbl = null;
+		if (entry.Writable) {
+			rowInput = CreateWritableInput(row.transform, backend, devId, entry.Type, entry.Value, logicInputs);
+		} else {
+			rowValLbl = RocketUiHelpers.CreateRightValueLabel(
+				row.transform, HeavyMotherboardFormatting.FormatCompactLogicValue(entry.Value), 11.5f, ScreenTheme.TextMuted, 60f);
+		}
+
+		Button pinBtn = CreatePinButton(row.transform, backend, devId, entry.Type, entry.Pinned);
+		return new RocketLogicValueRow {
+			Input = rowInput,
+			ValueLabel = rowValLbl,
+			PinButton = pinBtn,
+			Pinned = entry.Pinned
+		};
+	}
+
+	private static ScreenInlineInput CreateWritableInput(
+		Transform parent,
+		IRocketControlBackend backend,
+		long devId,
+		LogicType type,
+		double value,
+		List<ScreenInlineInput> logicInputs
+	) {
+		LogicType capturedType = type;
+		ScreenInlineInput input = ScreenInputBuilder.CreateInlineInput(
+			parent,
+			placeholder: "0",
+			initialValue: UnitFormatting.FormatLogicValue(value),
+			onSubmitted: text => RocketDeviceLogicQuery.TryApplyValue(backend, devId, capturedType, text),
+			height: 24f,
+			fontSize: 11.5f,
+			unlockCursorWhenFocused: false
+		);
+		input.MaxLength = 14;
+		input.SubmitOnBlur = true;
+		LayoutElement inLe = input.GetComponent<LayoutElement>();
+		inLe.minWidth = 64f;
+		inLe.preferredWidth = 64f;
+		inLe.flexibleWidth = 0f;
+		logicInputs.Add(input);
+		return input;
+	}
+
+	private static Button CreatePinButton(
+		Transform parent,
+		IRocketControlBackend backend,
+		long devId,
+		LogicType type,
+		bool pinned
+	) {
+		LogicType pinType = type;
+		Button pinBtn = ScreenButtonBuilder.CreateCompactButton(
+			parent,
+			pinned ? "UNPIN" : "PIN",
+			() => {
+				backend.ToggleLogicValuePin(devId, pinType);
+				backend.NotifyDirty();
+			},
+			width: 56f,
+			height: 24f
+		);
+		if (pinned) {
+			ScreenButtonBuilder.SetVariant(pinBtn, ScreenVariant.Light);
+		}
+		return pinBtn;
+	}
+}
+
+/// <summary>
+/// Inspector page showing readable and writable logic rows for the currently selected onboard rocket device.
+/// </summary>
+internal sealed class RocketLogicInspectorPanel {
+	private readonly IRocketControlBackend _backend;
+	private readonly Action _onBackClicked;
+	private readonly StringBuilder _sigBuilder = new(256);
+	private readonly List<ScreenInlineInput> _logicInputs = new();
+	private readonly List<RocketLogicValueRow> _logicRows = new();
+
+	private GameObject _pageRoot;
+	private TextMeshProUGUI _deviceTitleLabel;
+	private RectTransform _valuesContent;
+	private string _lastSig = string.Empty;
+
+	/// <summary>Root page GameObject for the device logic inspector.</summary>
+	public GameObject PageRoot => _pageRoot;
+
+	/// <summary>Creates a device logic inspector bound to <paramref name="backend"/>.</summary>
+	public RocketLogicInspectorPanel(IRocketControlBackend backend, Action onBackClicked) {
+		_backend = backend;
+		_onBackClicked = onBackClicked;
+	}
+
+	/// <summary>Builds the logic inspector page inside <paramref name="parent"/>.</summary>
+	public void Build(Transform parent) {
+		(_pageRoot, _deviceTitleLabel, _valuesContent) = RocketLogicPageBuilder.BuildPage(parent, _onBackClicked);
+	}
+
+	/// <summary>Invalidates the cached logic structure signature.</summary>
+	public void Invalidate() {
+		_lastSig = string.Empty;
+	}
+
+	/// <summary>Returns <c>true</c> while any inline logic value input is focused.</summary>
+	public bool IsAnyInputFocused() {
+		for (int i = 0; i < _logicInputs.Count; i++) {
+			if (_logicInputs[i] != null && _logicInputs[i].IsFocused) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/// <summary>Blurs all inline logic value inputs.</summary>
+	public void BlurInputs() {
+		for (int i = 0; i < _logicInputs.Count; i++) {
+			_logicInputs[i]?.Blur();
+		}
+	}
+
+	/// <summary>Refreshes the title and logic rows for <paramref name="selected"/>.</summary>
+	public void Refresh(ILogicable selected) {
+		if (_valuesContent == null) return;
+		if (selected is not Thing selectedThing) {
+			RenderNoDeviceSelected();
+			return;
+		}
+
+		if (_deviceTitleLabel != null && _deviceTitleLabel.text != selectedThing.DisplayName) {
+			_deviceTitleLabel.text = selectedThing.DisplayName;
+		}
+
+		long devId = selectedThing.ReferenceId;
+		_sigBuilder.Clear();
+		_sigBuilder.Append(devId).Append('|');
+
+		List<RocketDeviceLogicEntry> entries = new();
+		RocketDeviceLogicQuery.CollectEntries(_backend, selected, _sigBuilder, entries);
+
+		string structSig = _sigBuilder.ToString();
+		if (structSig == _lastSig && _logicRows.Count == entries.Count) {
+			UpdateExistingRows(entries);
+			return;
+		}
+
+		_lastSig = structSig;
+		RebuildRows(devId, entries);
+	}
+
+	private void RenderNoDeviceSelected() {
+		if (_lastSig == "NONE") return;
+		_lastSig = "NONE";
+		_logicInputs.Clear();
+		_logicRows.Clear();
+		UiPrimitives.ClearChildren(_valuesContent);
+		RocketUiHelpers.CreateMutedHint(_valuesContent, "Select a device");
+	}
+
+	private void UpdateExistingRows(List<RocketDeviceLogicEntry> entries) {
+		for (int i = 0; i < entries.Count; i++) {
+			RocketDeviceLogicEntry entry = entries[i];
+			RocketLogicValueRow row = _logicRows[i];
+			UpdateRowValue(row, entry.Value);
+			UpdateRowPinState(row, entry.Pinned);
+		}
+	}
+
+	private static void UpdateRowValue(RocketLogicValueRow row, double val) {
+		if (row.Input != null) {
+			string exactStr = UnitFormatting.FormatLogicValue(val);
+			if (!row.Input.IsFocused && row.Input.Value != exactStr) {
+				row.Input.SetValue(exactStr, notify: false);
+			}
+			return;
+		}
+		if (row.ValueLabel != null) {
+			string compactStr = HeavyMotherboardFormatting.FormatCompactLogicValue(val);
+			if (row.ValueLabel.text != compactStr) {
+				row.ValueLabel.text = compactStr;
+			}
+		}
+	}
+
+	private static void UpdateRowPinState(RocketLogicValueRow row, bool pinned) {
+		if (row.Pinned == pinned) return;
+		row.Pinned = pinned;
+		ScreenButtonBuilder.SetLabel(row.PinButton, pinned ? "UNPIN" : "PIN");
+		ScreenButtonBuilder.SetVariant(row.PinButton, pinned ? ScreenVariant.Light : ScreenVariant.Neutral);
+	}
+
+	private void RebuildRows(long devId, List<RocketDeviceLogicEntry> entries) {
+		_logicInputs.Clear();
+		_logicRows.Clear();
+		UiPrimitives.ClearChildren(_valuesContent);
+
+		if (entries.Count == 0) {
+			RocketUiHelpers.CreateMutedHint(_valuesContent, "No logic properties");
+			return;
+		}
+
+		for (int i = 0; i < entries.Count; i++) {
+			_logicRows.Add(RocketLogicInspectorBuilder.CreateRow(
+				_valuesContent, _backend, devId, entries[i], _logicInputs));
+		}
+	}
+}
+
+/// <summary>
+/// Master-detail <c>DEVICES</c> sub-tab listing onboard rocket devices (with pinned devices sorted first)
+/// and opening <see cref="RocketLogicInspectorPanel"/> on selection.
+/// </summary>
+internal sealed class RocketDevicesPanel {
+	private readonly IRocketControlBackend _backend;
+	private readonly StringBuilder _sigBuilder = new(256);
+	private readonly List<Device> _sortedDevices = new();
+	private readonly RocketLogicInspectorPanel _inspector;
+
+	private GameObject _root;
+	private GameObject _listPage;
+	private RectTransform _listContent;
+	private bool _inspectingDevice;
+	private string _lastDevicesSig = string.Empty;
+
+	/// <summary>Root GameObject for the Devices sub-tab.</summary>
+	public GameObject Root => _root;
+
+	/// <summary>Creates a devices sub-tab panel bound to <paramref name="backend"/>.</summary>
+	public RocketDevicesPanel(IRocketControlBackend backend) {
+		_backend = backend;
+		_inspector = new RocketLogicInspectorPanel(backend, ExitInspector);
+	}
+
+	/// <summary>Builds the Devices sub-tab master-detail pages inside <paramref name="parent"/>.</summary>
+	public void Build(Transform parent) {
+		_root = ScreenBuilder.CreatePage(parent, "DevicesSubTab", spacing: 4f);
+		_root.GetComponent<LayoutElement>().flexibleHeight = 1f;
+
+		_listPage = ScreenBuilder.CreatePage(_root.transform, "DevicesListPage", spacing: 4f);
+		_listPage.GetComponent<LayoutElement>().flexibleHeight = 1f;
+		var (_, devContent, _, _) = ScreenListBuilder.Create(
+			_listPage.transform, height: -1f, showFrame: true, autoHideStepButtons: true);
+		_listContent = devContent;
+
+		_inspector.Build(_root.transform);
+	}
+
+	/// <summary>Invalidates cached device list and logic inspector signatures.</summary>
+	public void Invalidate() {
+		_lastDevicesSig = string.Empty;
+		_inspector.Invalidate();
+	}
+
+	/// <summary>Selects <paramref name="deviceId"/> and opens the logic inspector page.</summary>
+	public void OpenDeviceInspector(long deviceId) {
+		_backend.SelectDevice(deviceId);
+		_inspectingDevice = true;
+		SyncPageVisibility();
+		Invalidate();
+	}
+
+	/// <summary>Blurs any focused logic input in the inspector.</summary>
+	public void BlurInputs() {
+		_inspector.BlurInputs();
+	}
+
+	/// <summary>Refreshes the onboard device list and, when inspecting, the logic inspector.</summary>
+	public void Refresh() {
+		if (_inspector.IsAnyInputFocused()) return;
+
+		CollectSortedDevices(_backend.GetConnectedDevices());
+		ILogicable selected = _backend.GetSelectedLogicable();
+		long selectedId = selected is Thing selThing ? selThing.ReferenceId : -1L;
+
+		string devSig = BuildDevicesSignature(_sortedDevices, selectedId);
+		if (devSig != _lastDevicesSig) {
+			_lastDevicesSig = devSig;
+			RebuildDeviceList(_sortedDevices, selectedId);
+		}
+
+		SyncPageVisibility();
+		if (_inspectingDevice) {
+			_inspector.Refresh(selected);
+		}
+	}
+
+	private void CollectSortedDevices(List<Device> rawDevices) {
+		_sortedDevices.Clear();
+		if (rawDevices == null) return;
+		for (int i = 0; i < rawDevices.Count; i++) {
+			Device d = rawDevices[i];
+			if (d != null) {
+				_sortedDevices.Add(d);
+			}
+		}
+		_sortedDevices.Sort(CompareRocketDevices);
+	}
+
+	private int CompareRocketDevices(Device a, Device b) {
+		bool aPinned = _backend.IsDevicePinned(a);
+		bool bPinned = _backend.IsDevicePinned(b);
+		if (aPinned != bPinned) return aPinned ? -1 : 1;
+		if (a.PrefabHash != b.PrefabHash) return a.PrefabHash.CompareTo(b.PrefabHash);
+		return string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
+	}
+
+	private void ExitInspector() {
+		_inspectingDevice = false;
+		_inspector.BlurInputs();
+		SyncPageVisibility();
+	}
+
+	private void SyncPageVisibility() {
+		if (_listPage != null && _listPage.activeSelf == _inspectingDevice) {
+			_listPage.SetActive(!_inspectingDevice);
+		}
+		if (_inspector.PageRoot != null && _inspector.PageRoot.activeSelf != _inspectingDevice) {
+			_inspector.PageRoot.SetActive(_inspectingDevice);
+		}
+	}
+
+	private string BuildDevicesSignature(List<Device> devices, long selectedId) {
+		_sigBuilder.Clear();
+		_sigBuilder.Append(selectedId).Append('|');
+		for (int i = 0; i < devices.Count; i++) {
+			Device d = devices[i];
+			_sigBuilder.Append(d.ReferenceId).Append(':').Append(d.DisplayName).Append(':')
+				.Append(_backend.IsDevicePinned(d) ? '1' : '0')
+				.Append(d.CanLogicWrite(LogicType.On) ? 'W' : 'R')
+				.Append(d.OnOff ? '1' : '0')
+				.Append(d.Powered ? '1' : '0')
+				.Append(d.Error != 0 ? 'E' : '0').Append(';');
+		}
+		return _sigBuilder.ToString();
+	}
+
+	private void RebuildDeviceList(List<Device> devices, long selectedId) {
+		UiPrimitives.ClearChildren(_listContent);
+		if (devices.Count == 0) {
+			RocketUiHelpers.CreateMutedHint(_listContent, "No rocket devices");
+			return;
+		}
+		for (int i = 0; i < devices.Count; i++) {
+			Device d = devices[i];
+			CreateDeviceRow(d, d.ReferenceId == selectedId);
+		}
+	}
+
+	private void CreateDeviceRow(Device device, bool isSelected) {
+		long refId = device.ReferenceId;
+		bool pinned = _backend.IsDevicePinned(device);
+
+		GameObject row = ScreenBuilder.CreateRow(_listContent, $"Dev_{refId}", height: 28f, spacing: 4f);
+		Button selBtn = ScreenListBuilder.CreateItem(
+			row.transform,
+			device.DisplayName,
+			() => {
+				OpenDeviceInspector(refId);
+				_backend.NotifyDirty();
+			},
+			selected: isSelected,
+			height: 26f
+		);
+		LayoutElement selLe = selBtn.GetComponent<LayoutElement>();
+		selLe.preferredWidth = 0f;
+		selLe.flexibleWidth = 1f;
+
+		if (device.CanLogicWrite(LogicType.On)) {
+			CreatePowerToggleButton(row.transform, device, refId);
+		}
+
+		Button pinBtn = ScreenButtonBuilder.CreateCompactButton(
+			row.transform,
+			pinned ? "UNPIN" : "PIN",
+			() => {
+				_backend.ToggleDevicePin(refId);
+				_lastDevicesSig = string.Empty;
+				_backend.NotifyDirty();
+			},
+			width: 52f,
+			height: 26f
+		);
+		if (pinned) {
+			ScreenButtonBuilder.SetVariant(pinBtn, ScreenVariant.Light);
+		}
+	}
+
+	private void CreatePowerToggleButton(Transform parent, Device device, long refId) {
+		bool isOn = device.OnOff;
+		string label = ResolvePowerLabel(device);
+		Button powerBtn = ScreenButtonBuilder.CreateCompactButton(
+			parent,
+			label,
+			() => {
+				_backend.SetLogicValue(isOn ? 0f : 1f, LogicType.On, refId);
+				_lastDevicesSig = string.Empty;
+				_backend.NotifyDirty();
+			},
+			width: 42f,
+			height: 26f
+		);
+		ScreenButtonBuilder.SetVariant(powerBtn, ResolvePowerVariant(device));
+	}
+
+	private static string ResolvePowerLabel(Device device) {
+		if (!device.OnOff) return "OFF";
+		return device.Error != 0 ? "ERR" : "ON";
+	}
+
+	private static ScreenVariant ResolvePowerVariant(Device device) {
+		if (!device.OnOff) return ScreenVariant.Neutral;
+		if (device.HasPowerState && !device.Powered) return ScreenVariant.Warning;
+		return device.Error != 0 ? ScreenVariant.Danger : ScreenVariant.Success;
+	}
+}
+
+/// <summary>
+/// Scrollable <c>LOG</c> sub-tab displaying live <see cref="RocketLog"/> entries.
+/// </summary>
+internal sealed class RocketLogSubTab {
+	private GameObject _root;
+	private TextMeshProUGUI _logLabel;
+	private ScrollRect _logScroll;
+	private string _lastLogText = string.Empty;
+
+	/// <summary>Root GameObject for the Log sub-tab.</summary>
+	public GameObject Root => _root;
+
+	/// <summary>Builds the Log sub-tab page inside <paramref name="parent"/>.</summary>
+	public void Build(Transform parent) {
+		_root = ScreenBuilder.CreatePage(parent, "LogSubTab", spacing: 4f);
+		_root.GetComponent<LayoutElement>().flexibleHeight = 1f;
+		var (logScroll, logContent, _, _) = ScreenListBuilder.Create(
+			_root.transform, height: -1f, showFrame: true, autoHideStepButtons: true);
+		_logScroll = logScroll;
+		_logLabel = UiPrimitives.CreateLabel(
+			logContent, "No log entries", 11.5f, ScreenTheme.TextPrimary, FontStyles.Normal);
+		_logLabel.enableWordWrapping = true;
+		_logLabel.alignment = TextAlignmentOptions.TopLeft;
+		_logLabel.raycastTarget = false;
+		_logLabel.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+	}
+
+	/// <summary>Invalidates the cached log string so the next refresh updates the label.</summary>
+	public void Invalidate() {
+		_lastLogText = string.Empty;
+	}
+
+	/// <summary>Updates the Rocket Log sub-tab text and scrolls to the newest entry when changed.</summary>
+	public void Refresh() {
+		if (_logLabel == null) return;
+		string text = RocketLog.GetLogText();
+		if (string.IsNullOrEmpty(text)) {
+			text = "No log entries";
+		}
+		if (text == _lastLogText) return;
+		_lastLogText = text;
+		_logLabel.text = text;
+		if (_logScroll != null) {
+			Canvas.ForceUpdateCanvases();
+			_logScroll.verticalNormalizedPosition = 0f;
+		}
+	}
+}

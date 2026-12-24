@@ -9,7 +9,7 @@ using DelightfulDiegetics.Cartridges;
 using DelightfulDiegetics.Compat;
 using DelightfulDiegetics.Doors;
 using DelightfulDiegetics.Fabricators;
-using DelightfulDiegetics.HUD;
+using DelightfulDiegetics.Hud;
 using DelightfulDiegetics.Modals;
 using DelightfulDiegetics.Patches;
 using DelightfulDiegetics.Prefabs;
@@ -18,6 +18,7 @@ using Stationeers.ModKit;
 using Stationeers.PrefabKit;
 using Stationeers.SensoryKit;
 using Stationeers.UiKit;
+using DelightfulDiegetics.StationpediaUi;
 
 namespace DelightfulDiegetics.Core;
 
@@ -96,10 +97,6 @@ internal static class HudLifecycleRegistrar {
 		lifecycle.OnShutdown(HelmetVisorHudController.Shutdown);
 		lifecycle.OnShutdown(UnhelmetedCommsOverlay.Shutdown);
 		lifecycle.OnShutdown(InlineCommsInputController.Shutdown);
-		lifecycle.OnShutdown(FabricatorScreenManager.Shutdown);
-		lifecycle.OnShutdown(DoorScreenManager.Shutdown);
-		lifecycle.OnShutdown(AirlockAutoReturnManager.Shutdown);
-		lifecycle.OnShutdown(AnalyserScreenManager.Shutdown);
 		lifecycle.OnShutdown(DiegeticWelcomeModal.Shutdown);
 	}
 }
@@ -131,6 +128,7 @@ internal static class DeviceLifecycleRegistrar {
 		lifecycle.OnClearWorld(LogicAirlockCoordinator.ClearSessionState);
 		lifecycle.OnClearWorld(AnalyserScreenManager.ClearSessionState);
 		lifecycle.OnClearWorld(ConsoleBoardHost.ClearSessionState);
+		lifecycle.OnClearWorld(CrewModuleScreenHost.ClearSessionState);
 		lifecycle.OnClearWorld(ConsoleBoardPatches.ClearSessionState);
 		lifecycle.OnClearWorld(ProgrammableChipMotherboardAdapter.ClearSessionState);
 		lifecycle.OnClearWorld(AirlockControlPatches.ClearSessionState);
@@ -140,11 +138,13 @@ internal static class DeviceLifecycleRegistrar {
 
 	/// <summary>Registers shutdown hooks for cartridges, tools, and console boards.</summary>
 	public static void RegisterShutdown(ModLifecycle lifecycle) {
+		lifecycle.OnShutdown(AirlockBoardAdapterBase.ResetStaticAssets);
 		lifecycle.OnShutdown(ProgrammableChipMotherboardAdapter.ClearSessionState);
 		lifecycle.OnShutdown(CartridgeScreenHost.ClearSessionState);
 		lifecycle.OnShutdown(LabellerScreenController.ClearSessionState);
 		lifecycle.OnShutdown(LaptopInspectController.ClearSessionState);
 		lifecycle.OnShutdown(ConsoleBoardHost.ClearSessionState);
+		lifecycle.OnShutdown(CrewModuleScreenHost.ClearSessionState);
 		lifecycle.OnShutdown(ConsoleBoardPatches.ClearSessionState);
 		lifecycle.OnShutdown(AirlockControlPatches.ClearSessionState);
 		lifecycle.OnShutdown(AirlockCrewPresets.Clear);
@@ -152,9 +152,12 @@ internal static class DeviceLifecycleRegistrar {
 		lifecycle.OnShutdown(DiegeticAirlockLookup.Clear);
 		lifecycle.OnShutdown(LogicAirlockCoordinator.ClearSessionState);
 		lifecycle.OnShutdown(DiegeticAccessApi.ClearCallbacks);
-		lifecycle.OnShutdown(AirlockBoardAdapterBase.ResetStaticAssets);
 		lifecycle.OnShutdown(StationpediaDataAdapter.ClearCaches);
 		lifecycle.OnShutdown(StationpediaCartridgeBehaviour.ClearSessionState);
+		lifecycle.OnShutdown(FabricatorScreenManager.Shutdown);
+		lifecycle.OnShutdown(DoorScreenManager.Shutdown);
+		lifecycle.OnShutdown(AirlockAutoReturnManager.Shutdown);
+		lifecycle.OnShutdown(AnalyserScreenManager.Shutdown);
 	}
 }
 
@@ -166,7 +169,7 @@ internal static class PrefabAndCompatLifecycleRegistrar {
 	public static void RegisterClearPrefabs(ModLifecycle lifecycle) {
 		lifecycle.OnClearPrefabs(PrefabCloneHelper.Reset);
 		lifecycle.OnClearPrefabs(LogicUnitPrefabBuilder.Reset);
-		lifecycle.OnClearPrefabs(CartridgePrefabBuilder.Reset);
+		lifecycle.OnClearPrefabs(StationpediaCartridgePrefabBuilder.Reset);
 		lifecycle.OnClearPrefabs(MedicalCartridgePrefabBuilder.Reset);
 		lifecycle.OnClearPrefabs(LinkCartridgePrefabBuilder.Reset);
 		lifecycle.OnClearPrefabs(AnalyserScreenGeometry.Reset);
@@ -197,12 +200,13 @@ internal static class PrefabAndCompatLifecycleRegistrar {
 		lifecycle.OnShutdown(MaydayMedicalCompat.Reset);
 		lifecycle.OnShutdown(BiometricsSensorPrefabBuilder.Reset);
 		lifecycle.OnShutdown(AirlockControllerKitPrefabBuilder.Reset);
-		lifecycle.OnShutdown(CartridgePrefabBuilder.Reset);
+		lifecycle.OnShutdown(StationpediaCartridgePrefabBuilder.Reset);
 		lifecycle.OnShutdown(MedicalCartridgePrefabBuilder.Reset);
 		lifecycle.OnShutdown(LinkCartridgePrefabBuilder.Reset);
 		lifecycle.OnShutdown(AnalyserScreenGeometry.Reset);
 		lifecycle.OnShutdown(StationpediaCircuitboardPrefabBuilder.Reset);
 		lifecycle.OnShutdown(PrefabCloneHelper.Reset);
+		lifecycle.OnShutdown(StandaloneCircuitboardHelper.Shutdown);
 		lifecycle.OnShutdown(LogicUnitPrefabBuilder.Reset);
 		lifecycle.OnShutdown(PrefabLocalization.Reset);
 		lifecycle.OnShutdown(VisorIconSprites.Reset);

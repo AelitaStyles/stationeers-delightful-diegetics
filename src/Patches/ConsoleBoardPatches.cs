@@ -11,6 +11,7 @@ using Assets.Scripts.Objects.Motherboards;
 using Assets.Scripts.Objects.Pipes;
 using DelightfulDiegetics.Boards;
 using HarmonyLib;
+using DelightfulDiegetics.Airlocks;
 
 namespace DelightfulDiegetics.Patches;
 
@@ -158,7 +159,8 @@ internal static class ConsoleBoardPatches {
 		if (GameManager.IsBatchMode || !DiegeticsConfig.IsDiegeticConsoleScreensEnabled || __instance == null) {
 			return true;
 		}
-		return false;
+		ConsoleBoardHost.EnsureAttached(__instance);
+		return !ConsoleBoardHost.IsOverlayActive(__instance);
 	}
 
 	/// <summary>Marks a Programmable Chip Motherboard host dirty when source code or linked chips update.</summary>

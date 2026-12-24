@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Threading;
 using Assets.Scripts;
 using Assets.Scripts.Networking;
@@ -17,27 +18,84 @@ using Stationeers.ModKit;
 namespace DelightfulDiegetics.Airlocks;
 
 /// <summary>
-/// Coordinates server-side cycle execution, cancellation tokens, door/vent interactions,
-/// and network broadcasts for <see cref="LogicAirlockControllerBase"/> instances.
+/// Thread-safe registry of in-flight cycle <see cref="CancellationTokenSource"/> instances keyed by controller ID.
 /// </summary>
-internal static class LogicAirlockCoordinator {
+internal static class LogicAirlockCycleStore {
 	private static readonly ConcurrentDictionary<long, CancellationTokenSource> ActiveCycles = new();
 
-	/// <summary>Cancels and disposes all active logic airlock cycles on world teardown or shutdown.</summary>
-	public static void ClearSessionState() {
-		LogicAirlockLinkHelper.ClearPendingInits();
+	/// <summary>Returns <c>true</c> while <paramref name="controllerId"/> has an active cycle token.</summary>
+	public static bool Contains(long controllerId) => ActiveCycles.ContainsKey(controllerId);
+
+	/// <summary>Cancels and disposes all active cycle tokens.</summary>
+	public static void ClearAll() {
 		foreach (long id in ActiveCycles.Keys) {
-			CancelActiveCycle(id);
+			Cancel(id);
 		}
 		ActiveCycles.Clear();
 	}
 
+	/// <summary>Cancels and disposes any active cycle token for <paramref name="controllerId"/>.</summary>
+	public static void Cancel(long controllerId) {
+		if (!ActiveCycles.TryRemove(controllerId, out CancellationTokenSource cts) || cts == null) {
+			return;
+		}
+		try {
+			cts.Cancel();
+			cts.Dispose();
+		} catch {
+			// Ignore already-disposed CTS.
+		}
+	}
+
+	/// <summary>Atomically removes and disposes <paramref name="cts"/> if it is still the registered token for <paramref name="controllerId"/>.</summary>
+	public static void Complete(long controllerId, CancellationTokenSource cts) {
+		if (cts == null) {
+			return;
+		}
+		var pair = new KeyValuePair<long, CancellationTokenSource>(controllerId, cts);
+		if (((ICollection<KeyValuePair<long, CancellationTokenSource>>)ActiveCycles).Remove(pair)) {
+			try {
+				cts.Dispose();
+			} catch {
+				// Ignore already-disposed CTS.
+			}
+		}
+	}
+
+	/// <summary>Cancels any prior token for <paramref name="controllerId"/> and registers a fresh one.</summary>
+	public static CancellationTokenSource Replace(long controllerId) {
+		Cancel(controllerId);
+		CancellationTokenSource cts = new();
+		ActiveCycles[controllerId] = cts;
+		return cts;
+	}
+}
+
+/// <summary>
+/// Coordinates server-side cycle execution, cancellation tokens, door/vent interactions,
+/// and network broadcasts for <see cref="LogicAirlockControllerBase"/> instances.
+/// </summary>
+internal static class LogicAirlockCoordinator {
+	/// <summary>Returns <c>true</c> when <paramref name="state"/> is an active transit phase.</summary>
+	public static bool IsInTransit(LogicAirlockState state) => LogicAirlockPolicy.IsInTransit(state);
+
+	/// <summary>Cancels and disposes all active logic airlock cycles on world teardown or shutdown.</summary>
+	public static void ClearSessionState() {
+		LogicAirlockLinkHelper.ClearPendingInits();
+		LogicAirlockCycleStore.ClearAll();
+	}
+
 	/// <summary>Executes <paramref name="command"/> locally on the host or forwards it to the server on multiplayer clients.</summary>
-	public static void DispatchCommand(LogicAirlockControllerBase ctrl, LogicAirlockCommand command, bool fromExterior = false) {
+	public static void DispatchCommand(
+		LogicAirlockControllerBase ctrl,
+		LogicAirlockCommand command,
+		bool fromExterior = false,
+		bool fromInsideChamber = false
+	) {
 		if (GameManager.RunSimulation) {
 			ExecuteServerCommand(ctrl, command);
 		} else {
-			DiegeticsNetwork.SendLogicAirlockCommand(ctrl.ReferenceId, command, fromExterior);
+			DiegeticsNetwork.SendLogicAirlockCommand(ctrl.ReferenceId, command, fromExterior, fromInsideChamber);
 		}
 	}
 
@@ -104,17 +162,14 @@ internal static class LogicAirlockCoordinator {
 	}
 
 	/// <summary>Cancels and disposes any in-flight cycle task for <paramref name="controllerId"/>.</summary>
-	public static void CancelActiveCycle(long controllerId) {
-		if (!ActiveCycles.TryRemove(controllerId, out CancellationTokenSource cts) || cts == null) {
-			return;
-		}
-		try {
-			cts.Cancel();
-			cts.Dispose();
-		} catch {
-			// Ignore already-disposed CTS.
-		}
-	}
+	public static void CancelActiveCycle(long controllerId) => LogicAirlockCycleStore.Cancel(controllerId);
+
+	/// <summary>
+	/// Atomically removes and disposes <paramref name="cts"/> when a cycle task
+	/// finishes naturally, leaving newer replacement cycle tokens untouched.
+	/// </summary>
+	public static void CompleteCycle(long controllerId, CancellationTokenSource cts) =>
+		LogicAirlockCycleStore.Complete(controllerId, cts);
 
 	/// <summary>Locks <paramref name="door"/> on the server so manual door controls yield to the airlock controller.</summary>
 	public static void LockDoor(Door door) {
@@ -203,14 +258,12 @@ internal static class LogicAirlockCoordinator {
 
 	/// <summary>Infers the settled idle state from current interior/exterior door open states.</summary>
 	internal static LogicAirlockState ResolveInitialStateFromDoors(bool interiorOpen, bool exteriorOpen) =>
-		!interiorOpen && exteriorOpen
-			? LogicAirlockState.PressurizedExterior
-			: LogicAirlockState.PressurizedInterior;
+		LogicAirlockPolicy.ResolveInitialStateFromDoors(interiorOpen, exteriorOpen);
 
 	private static void SyncOperableController(LogicAirlockControllerBase ctrl) {
 		LockDoor(ctrl.InteriorDoor);
 		LockDoor(ctrl.ExteriorDoor);
-		bool stuckInTransit = ctrl.IsInTransit && !ActiveCycles.ContainsKey(ctrl.ReferenceId);
+		bool stuckInTransit = ctrl.IsInTransit && !LogicAirlockCycleStore.Contains(ctrl.ReferenceId);
 		if (ctrl.AirlockState != LogicAirlockState.Disabled && !stuckInTransit) {
 			return;
 		}
@@ -270,23 +323,53 @@ internal static class LogicAirlockCoordinator {
 		bool goingExterior = ctrl.AirlockState != LogicAirlockState.PressurizedExterior;
 		CancellationTokenSource cts = ReplaceCycleCts(ctrl.ReferenceId);
 		LogicAirlockRuntime.RunCycleAsync(
-			ctrl, goingExterior, ctrl.IsAdvancedVariant, ctrl.InteriorTargetPressureKpa, ctrl.ExteriorTargetPressureKpa, cts.Token
+			ctrl, goingExterior, ctrl.IsAdvancedVariant, ctrl.InteriorTargetPressureKpa, ctrl.ExteriorTargetPressureKpa, cts
 		).Forget();
 	}
 
-	/// <summary>Aborts an active cycle safely by repressurising the chamber back to interior pressure.</summary>
+	/// <summary>
+	/// Aborts an active cycle safely without cross-contaminating interior and exterior gases,
+	/// delegating state-transition rules to <see cref="LogicAirlockPolicy.ResolveSafeCancel"/>.
+	/// </summary>
 	private static void HandleSafeCancel(LogicAirlockControllerBase ctrl) {
-		if (!ctrl.IsInTransit) {
-			return;
+		bool interiorOpen = ThingLifetime.IsAlive(ctrl.InteriorDoor) && ctrl.InteriorDoor.IsOpen;
+		bool exteriorOpen = ThingLifetime.IsAlive(ctrl.ExteriorDoor) && ctrl.ExteriorDoor.IsOpen;
+		AirlockSafeCancelAction action = LogicAirlockPolicy.ResolveSafeCancel(
+			ctrl.AirlockState,
+			ctrl.IsOperable,
+			ctrl.IsAdvancedVariant,
+			interiorOpen,
+			exteriorOpen
+		);
+
+		switch (action) {
+			case AirlockSafeCancelAction.Ignore:
+				return;
+
+			case AirlockSafeCancelAction.DisableWithoutOpening:
+				CancelActiveCycle(ctrl.ReferenceId);
+				StopAllVents(ctrl);
+				SetWarningsServer(ctrl, false);
+				SetStateServer(ctrl, LogicAirlockState.Disabled);
+				return;
+
+			case AirlockSafeCancelAction.OpenInteriorImmediately:
+				CancelActiveCycle(ctrl.ReferenceId);
+				StopAllVents(ctrl);
+				FinishOpenDoorServer(ctrl, openInterior: true, LogicAirlockState.PressurizedInterior);
+				return;
+
+			case AirlockSafeCancelAction.RepressurizeToInterior:
+			case AirlockSafeCancelAction.EvacuateExternalThenRepressurizeToInterior:
+				CancelActiveCycle(ctrl.ReferenceId);
+				StopAllVents(ctrl);
+				bool evacuateExternalFirst = action == AirlockSafeCancelAction.EvacuateExternalThenRepressurizeToInterior;
+				CancellationTokenSource cts = ReplaceCycleCts(ctrl.ReferenceId);
+				LogicAirlockRuntime.RunSafeCancelToInteriorAsync(
+					ctrl, ctrl.InteriorTargetPressureKpa, evacuateExternalFirst, cts
+				).Forget();
+				return;
 		}
-		CancelActiveCycle(ctrl.ReferenceId);
-		StopAllVents(ctrl);
-		if (!ctrl.IsOperable) {
-			FinishOpenDoorServer(ctrl, openInterior: true, LogicAirlockState.Disabled);
-			return;
-		}
-		CancellationTokenSource cts = ReplaceCycleCts(ctrl.ReferenceId);
-		LogicAirlockRuntime.RunRepressurizeToInteriorAsync(ctrl, ctrl.InteriorTargetPressureKpa, cts.Token).Forget();
 	}
 
 	/// <summary>Immediately aborts an active cycle and opens the destination door.</summary>
@@ -305,20 +388,9 @@ internal static class LogicAirlockCoordinator {
 	}
 
 	/// <summary>Cancels any existing cycle token for <paramref name="controllerId"/> and registers a fresh one.</summary>
-	private static CancellationTokenSource ReplaceCycleCts(long controllerId) {
-		CancelActiveCycle(controllerId);
-		CancellationTokenSource cts = new();
-		ActiveCycles[controllerId] = cts;
-		return cts;
-	}
+	private static CancellationTokenSource ReplaceCycleCts(long controllerId) =>
+		LogicAirlockCycleStore.Replace(controllerId);
 
-	/// <summary>Switches off both linked vents on the server if alive.</summary>
-	public static void StopAllVents(LogicAirlockControllerBase ctrl) {
-		if (ctrl.PrimaryVent is Device d1 && ThingLifetime.IsAlive(d1)) {
-			OnServer.Interact(ctrl.PrimaryVent.InteractOnOff, 0);
-		}
-		if (ctrl.SecondaryVent is Device d2 && ThingLifetime.IsAlive(d2)) {
-			OnServer.Interact(ctrl.SecondaryVent.InteractOnOff, 0);
-		}
-	}
+	/// <summary>Switches off both linked vents on the server if alive and resets their pressure targets to safe defaults.</summary>
+	public static void StopAllVents(LogicAirlockControllerBase ctrl) => LogicAirlockRuntime.StopAllVents(ctrl);
 }

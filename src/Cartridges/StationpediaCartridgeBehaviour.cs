@@ -9,6 +9,7 @@ using Assets.Scripts.Objects.Items;
 using Stationeers.UiKit;
 using UnityEngine;
 using UnityEngine.UI;
+using DelightfulDiegetics.StationpediaUi;
 
 namespace DelightfulDiegetics.Cartridges;
 

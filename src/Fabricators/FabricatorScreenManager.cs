@@ -7,7 +7,6 @@ using Assets.Scripts.GridSystem;
 using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Electrical;
 using Stationeers.ModKit;
-using Stationeers.UiKit;
 using UnityEngine;
 
 namespace DelightfulDiegetics.Fabricators;
@@ -18,14 +17,10 @@ namespace DelightfulDiegetics.Fabricators;
 /// (live reagent refresh, continuous print auto-trigger, and range auto-close).
 /// </summary>
 internal sealed class FabricatorScreenManager : MonoBehaviour {
-	private const float ActiveScreenShowRangeSqr = 14f * 14f;
-	private const float ActiveScreenHideRangeSqr = 16f * 16f;
-	private const float LodMountShowRangeSqr = 64f * 64f;
-	private const float LodMountHideRangeSqr = 68f * 68f;
 	private const float BrowseMaxRangeSqr = 4.5f * 4.5f;
 	private const float BrowseRefreshInterval = 0.25f;
 
-	private static FabricatorScreenManager _instance;
+	private static readonly SingletonHost<FabricatorScreenManager> Host = new("DelightfulDiegetics_FabricatorScreenManager");
 
 	private readonly Dictionary<long, FabricatorPrinterSlot> _slots = new();
 	private readonly List<long> _pruneKeys = new();
@@ -44,34 +39,22 @@ internal sealed class FabricatorScreenManager : MonoBehaviour {
 	/// Ensures the persistent fabricator screen manager exists on non-headless builds.
 	/// </summary>
 	public static void EnsureInitialized() {
-		if (GameManager.IsBatchMode || _instance != null) {
-			return;
+		if (!GameManager.IsBatchMode) {
+			Host.GetOrCreate();
 		}
-
-		GameObject host = new("DelightfulDiegetics_FabricatorScreenManager");
-		DontDestroyOnLoad(host);
-		_instance = host.AddComponent<FabricatorScreenManager>();
 	}
 
 	/// <summary>
 	/// Clears all tracked printer screens and closes any active browse session on world unload.
 	/// </summary>
-	public static void ClearSessionState() {
-		if (_instance != null) {
-			_instance.ResetAll();
-		}
-	}
+	public static void ClearSessionState() => Host.Instance?.ResetAll();
 
 	/// <summary>
 	/// Tears down all screens and destroys the manager GameObject on plugin unload.
 	/// </summary>
 	public static void Shutdown() {
-		if (_instance == null) {
-			return;
-		}
-		_instance.ResetAll();
-		Destroy(_instance.gameObject);
-		_instance = null;
+		Host.Instance?.ResetAll();
+		Host.Destroy();
 	}
 
 	/// <summary>
@@ -81,20 +64,16 @@ internal sealed class FabricatorScreenManager : MonoBehaviour {
 		if (GameManager.IsBatchMode || fabricator == null || fabricator.IsCursor) {
 			return;
 		}
-		EnsureInitialized();
-		if (_instance != null) {
-			_instance.RegisterInternal(fabricator);
-		}
+		Host.GetOrCreate().RegisterInternal(fabricator);
 	}
 
 	/// <summary>
 	/// Unregisters a destroyed <see cref="SimpleFabricatorBase"/> and tears down its screen if mounted.
 	/// </summary>
 	public static void Unregister(SimpleFabricatorBase fabricator) {
-		if (GameManager.IsBatchMode || _instance == null || fabricator == null) {
-			return;
+		if (!GameManager.IsBatchMode && fabricator != null) {
+			Host.Instance?.UnregisterInternal(fabricator.ReferenceId);
 		}
-		_instance.UnregisterInternal(fabricator.ReferenceId);
 	}
 
 	/// <summary>
@@ -105,8 +84,7 @@ internal sealed class FabricatorScreenManager : MonoBehaviour {
 		if (!IsFeatureEnabled || fabricator == null || !ThingLifetime.IsAlive(fabricator)) {
 			return false;
 		}
-		EnsureInitialized();
-		return _instance != null && _instance.OpenBrowserInternal(fabricator);
+		return Host.GetOrCreate().OpenBrowserInternal(fabricator);
 	}
 
 	/// <summary>
@@ -117,12 +95,9 @@ internal sealed class FabricatorScreenManager : MonoBehaviour {
 		if (GameManager.IsBatchMode || !ThingLifetime.IsAlive(fabricator)) {
 			return null;
 		}
-		EnsureInitialized();
-		if (_instance == null) {
-			return null;
-		}
-		_instance.RegisterInternal(fabricator);
-		return _instance._slots.TryGetValue(fabricator.ReferenceId, out FabricatorPrinterSlot slot) ? slot : null;
+		FabricatorScreenManager inst = Host.GetOrCreate();
+		inst.RegisterInternal(fabricator);
+		return inst._slots.TryGetValue(fabricator.ReferenceId, out FabricatorPrinterSlot slot) ? slot : null;
 	}
 
 	/// <summary>
@@ -130,10 +105,11 @@ internal sealed class FabricatorScreenManager : MonoBehaviour {
 	/// so finite-quantity print jobs stop cleanly before starting another cycle.
 	/// </summary>
 	public static void NotifyItemExported(SimpleFabricatorBase fabricator) {
-		if (GameManager.IsBatchMode || _instance == null || fabricator == null) {
+		if (GameManager.IsBatchMode || fabricator == null) {
 			return;
 		}
-		if (_instance._slots.TryGetValue(fabricator.ReferenceId, out FabricatorPrinterSlot slot)) {
+		FabricatorScreenManager inst = Host.Instance;
+		if (inst != null && inst._slots.TryGetValue(fabricator.ReferenceId, out FabricatorPrinterSlot slot)) {
 			slot.HandleItemExported();
 		}
 	}
@@ -143,21 +119,15 @@ internal sealed class FabricatorScreenManager : MonoBehaviour {
 	/// <see cref="Structure.UpdateStateVisualizer"/> re-enables build-state colliders.
 	/// </summary>
 	public static void ReapplyMonitorOverrides(SimpleFabricatorBase fabricator) {
-		if (GameManager.IsBatchMode || _instance == null || !IsFeatureEnabled || !ThingLifetime.IsAlive(fabricator)) {
+		if (GameManager.IsBatchMode || !IsFeatureEnabled || !ThingLifetime.IsAlive(fabricator)) {
 			return;
 		}
-		if (!_instance._slots.TryGetValue(fabricator.ReferenceId, out FabricatorPrinterSlot slot)) {
+		FabricatorScreenManager inst = Host.Instance;
+		if (inst == null || !inst._slots.TryGetValue(fabricator.ReferenceId, out FabricatorPrinterSlot slot)) {
 			return;
 		}
 		slot.ApplyMonitorOverrides();
 		FabricatorPrinterSlot.SuppressVanillaIcon(fabricator);
-	}
-
-	/// <summary>Clears the singleton reference when the matching manager instance is destroyed.</summary>
-	private static void ClearInstanceIfMatches(FabricatorScreenManager manager) {
-		if (ReferenceEquals(_instance, manager)) {
-			_instance = null;
-		}
 	}
 
 	/// <summary>
@@ -165,7 +135,7 @@ internal sealed class FabricatorScreenManager : MonoBehaviour {
 	/// </summary>
 	private void OnDestroy() {
 		ResetAll();
-		ClearInstanceIfMatches(this);
+		Host.NotifyDestroyed(this);
 	}
 
 	/// <summary>
@@ -192,7 +162,7 @@ internal sealed class FabricatorScreenManager : MonoBehaviour {
 		}
 		_wasEnabled = true;
 
-		Camera cam = Camera.main;
+		Camera cam = CameraController.CurrentCamera != null ? CameraController.CurrentCamera : Camera.main;
 		if (cam == null) {
 			return;
 		}
@@ -384,7 +354,7 @@ internal sealed class FabricatorScreenManager : MonoBehaviour {
 		bool isPoweredOn = fab.IsStructureCompleted && fab.OnOff && fab.Powered;
 		bool triggerBoot = slot.UpdatePowerTransition(isPoweredOn);
 
-		if (!ShouldDisplaySlot(fab, camPos, isPoweredOn, isBrowsing, isCurrentlyVisible)) {
+		if (!FabricatorScreenDisplayPolicy.ShouldDisplaySlot(fab, camPos, isPoweredOn, isBrowsing, isCurrentlyVisible)) {
 			slot.UpdateWaitingForMaterials(now, fab.Activate != 0);
 			if (isCurrentlyVisible) {
 				slot.View.CancelBootAnimation();
@@ -405,39 +375,11 @@ internal sealed class FabricatorScreenManager : MonoBehaviour {
 		slot.EnforceMonitorOverrides();
 		FabricatorPrinterSlot.SuppressVanillaIcon(fab);
 
-		if (!isBrowsing) {
+		if (isBrowsing) {
+			slot.UpdateWaitingForMaterials(now, fab.Activate != 0);
+		} else {
 			slot.ApplyPassiveView(now, forceIdleRefresh: false);
 		}
-	}
-
-	/// <summary>Returns <c>true</c> when <paramref name="fab"/> should render its WorldSpace monitor.</summary>
-	private static bool ShouldDisplaySlot(
-		SimpleFabricatorBase fab,
-		Vector3 camPos,
-		bool isPoweredOn,
-		bool isBrowsing,
-		bool isCurrentlyVisible
-	) {
-		if (!isPoweredOn) {
-			return false;
-		}
-		if (isBrowsing) {
-			return true;
-		}
-		if (fab.IsOccluded) {
-			return false;
-		}
-
-		float distSqr = (fab.transform.position - camPos).sqrMagnitude;
-		return distSqr <= GetMaxDisplayRangeSqr(isCurrentlyVisible);
-	}
-
-	/// <summary>Returns the squared show/hide range threshold based on ScreenLOD availability and current visibility.</summary>
-	private static float GetMaxDisplayRangeSqr(bool isCurrentlyVisible) {
-		if (ScreenLodBridge.IsActive) {
-			return isCurrentlyVisible ? LodMountHideRangeSqr : LodMountShowRangeSqr;
-		}
-		return isCurrentlyVisible ? ActiveScreenHideRangeSqr : ActiveScreenShowRangeSqr;
 	}
 
 	/// <summary>
@@ -448,7 +390,9 @@ internal sealed class FabricatorScreenManager : MonoBehaviour {
 		if (slot.View == null || !slot.View.IsValid) {
 			CreateSlotView(slot);
 		}
-		UpdateSlotPoseIfNeeded(slot);
+		if (FabricatorScreenDisplayPolicy.UpdateSlotPoseIfNeeded(slot) && ReferenceEquals(slot, _browsingSlot)) {
+			_nextBrowseRefreshTime = 0f;
+		}
 	}
 
 	/// <summary>Constructs and registers the WorldSpace terminal view for <paramref name="slot"/>.</summary>
@@ -483,29 +427,6 @@ internal sealed class FabricatorScreenManager : MonoBehaviour {
 		}
 		slot.SelectRecipe(selectedPrefab);
 		slot.View.RefreshDetailView(slot.Fabricator);
-	}
-
-	/// <summary>Re-resolves and applies the flush monitor pose whenever the printer's build state changes.</summary>
-	private void UpdateSlotPoseIfNeeded(FabricatorPrinterSlot slot) {
-		SimpleFabricatorBase fab = slot.Fabricator;
-		if (slot.LastBuildStateIndex == fab.CurrentBuildStateIndex) {
-			return;
-		}
-
-		FabricatorMeshOverrides.EnforceHiddenButtons(fab);
-		slot.RestoreMonitorOverrides();
-		ScreenSurfacePose pose = FabricatorScreenGeometry.Resolve(fab);
-		if (!pose.IsValid) {
-			return;
-		}
-
-		slot.LastBuildStateIndex = fab.CurrentBuildStateIndex;
-		slot.View.ApplyPose(pose);
-		slot.ApplyMonitorOverrides();
-		slot.NextStatusRefreshTime = 0f;
-		if (ReferenceEquals(slot, _browsingSlot)) {
-			_nextBrowseRefreshTime = 0f;
-		}
 	}
 
 	/// <summary>
@@ -549,4 +470,65 @@ internal sealed class FabricatorScreenManager : MonoBehaviour {
 	/// <summary>Returns <c>true</c> when <paramref name="fab"/> is alive, completed, switched on, and powered.</summary>
 	private static bool IsPoweredAndCompleted(SimpleFabricatorBase fab) =>
 		ThingLifetime.IsAlive(fab) && fab.IsStructureCompleted && fab.OnOff && fab.Powered;
+}
+
+/// <summary>
+/// Range-gating and build-state pose-resolution helper for <see cref="FabricatorScreenManager"/>.
+/// </summary>
+internal static class FabricatorScreenDisplayPolicy {
+	private const float ActiveScreenShowRangeSqr = 14f * 14f;
+	private const float ActiveScreenHideRangeSqr = 16f * 16f;
+	private const float LodMountShowRangeSqr = 64f * 64f;
+	private const float LodMountHideRangeSqr = 68f * 68f;
+
+	/// <summary>Returns <c>true</c> when <paramref name="fab"/> should render its WorldSpace monitor.</summary>
+	public static bool ShouldDisplaySlot(
+		SimpleFabricatorBase fab,
+		Vector3 camPos,
+		bool isPoweredOn,
+		bool isBrowsing,
+		bool isCurrentlyVisible
+	) {
+		if (!isPoweredOn) {
+			return false;
+		}
+		if (isBrowsing) {
+			return true;
+		}
+		if (fab.IsOccluded) {
+			return false;
+		}
+
+		float distSqr = (fab.transform.position - camPos).sqrMagnitude;
+		return distSqr <= GetMaxDisplayRangeSqr(isCurrentlyVisible);
+	}
+
+	/// <summary>Re-resolves and applies the flush monitor pose whenever the printer's build state changes.</summary>
+	public static bool UpdateSlotPoseIfNeeded(FabricatorPrinterSlot slot) {
+		SimpleFabricatorBase fab = slot.Fabricator;
+		if (slot.LastBuildStateIndex == fab.CurrentBuildStateIndex) {
+			return false;
+		}
+
+		FabricatorMeshOverrides.EnforceHiddenButtons(fab);
+		slot.RestoreMonitorOverrides();
+		Stationeers.UiKit.ScreenSurfacePose pose = FabricatorScreenGeometry.Resolve(fab);
+		if (!pose.IsValid) {
+			return false;
+		}
+
+		slot.LastBuildStateIndex = fab.CurrentBuildStateIndex;
+		slot.View.ApplyPose(pose);
+		slot.ApplyMonitorOverrides();
+		slot.NextStatusRefreshTime = 0f;
+		return true;
+	}
+
+	/// <summary>Returns the squared show/hide range threshold based on ScreenLOD availability and current visibility.</summary>
+	private static float GetMaxDisplayRangeSqr(bool isCurrentlyVisible) {
+		if (Stationeers.UiKit.ScreenLodBridge.IsActive) {
+			return isCurrentlyVisible ? LodMountHideRangeSqr : LodMountShowRangeSqr;
+		}
+		return isCurrentlyVisible ? ActiveScreenHideRangeSqr : ActiveScreenShowRangeSqr;
+	}
 }
