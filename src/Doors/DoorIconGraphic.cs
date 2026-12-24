@@ -188,6 +188,40 @@ internal static class DoorIconRowFactory {
 		return (btn, icon);
 	}
 
+	/// <summary>
+	/// Creates a compact toolbar icon button (fixed or flexible width) carrying a centred <see cref="DoorIconGraphic"/>.
+	/// </summary>
+	public static (Button Button, DoorIconGraphic Icon) CreateCompactIconButton(
+		Transform parent,
+		string name,
+		DoorIconKind kind,
+		Action onClick,
+		ScreenVariant variant,
+		float width = 34f,
+		float height = 32f,
+		float iconPadding = 6f
+	) {
+		GameObject child = UiPrimitives.CreateChild(
+			parent, name, typeof(RectTransform), typeof(Image), typeof(Button), typeof(LayoutElement));
+
+		Image bg = UiPrimitives.ConfigureSlicedImage(child.GetComponent<Image>(), ScreenAssets.FlatFill, Color.white);
+		Button btn = UiPrimitives.ConfigureButton(child.GetComponent<Button>(), bg, ScreenTheme.InteractiveColors(variant), onClick);
+		ScreenAudio.Attach(child);
+		UiPrimitives.SetFixedSize(child.GetComponent<LayoutElement>(), width, height);
+
+		GameObject iconGo = UiPrimitives.CreateChild(child.transform, "Icon", typeof(RectTransform), typeof(DoorIconGraphic));
+		RectTransform iconRt = iconGo.GetComponent<RectTransform>();
+		UiPrimitives.StretchFull(iconRt);
+		iconRt.offsetMin = new Vector2(iconPadding, iconPadding);
+		iconRt.offsetMax = new Vector2(-iconPadding, -iconPadding);
+
+		DoorIconGraphic icon = iconGo.GetComponent<DoorIconGraphic>();
+		icon.Kind = kind;
+		icon.color = ScreenTheme.GetVariantColors(variant).text;
+		icon.raycastTarget = false;
+		return (btn, icon);
+	}
+
 	/// <summary>Updates glyph, variant colour, and interactable tinting on a door panel icon button.</summary>
 	public static void SetIconButtonState(
 		Button btn,

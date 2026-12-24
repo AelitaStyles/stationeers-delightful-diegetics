@@ -480,23 +480,6 @@ internal static class AirlockBoardLayoutHelper {
 	public static void ForceRebuildLayout(RectTransform contentRoot) =>
 		LayoutRebuilder.ForceRebuildLayoutImmediate(contentRoot);
 
-	/// <summary>Updates the crew alert preset button in the config screen.</summary>
-	public static void RefreshPresetButton(Button presetButton, AirlockControlBase board, AirlockControlBase effective) {
-		AirlockCrewPreset preset = AirlockCrewPresets.Get(effective.ReferenceId);
-		ScreenButtonBuilder.SetLabel(presetButton, "Alerts: " + ControlBoardFormatting.FormatCrewPresetName(preset));
-		ScreenButtonBuilder.SetVariant(presetButton, preset == AirlockCrewPreset.Off ? ScreenVariant.Neutral : ScreenVariant.Light);
-		presetButton.interactable = board.MasterMotherboard == null;
-	}
-
-	/// <summary>Advances the airlock crew preset if the board is not enslaved.</summary>
-	public static bool TryCyclePreset(AirlockControlBase board) {
-		if (board == null || board.MasterMotherboard != null) {
-			return false;
-		}
-		AirlockCrewPresets.CycleNext(board);
-		return true;
-	}
-
 	/// <summary>Sends a safe cancel or standard cycle command depending on transit state and config.</summary>
 	public static void ExecuteCycleAction(AirlockControlBase board, bool isTransit) {
 		if (isTransit && DiegeticsConfig.IsSafeAirlockCancelEnabled) {

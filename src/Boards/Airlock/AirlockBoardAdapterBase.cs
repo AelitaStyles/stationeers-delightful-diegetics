@@ -32,7 +32,6 @@ internal abstract class AirlockBoardAdapterBase : ConsoleBoardAdapter {
 	private Button _cycleButton;
 	private Button _overrideButton;
 	private AirlockPermissionsPanel _permsPanel;
-	private Button _presetConfigButton;
 	private float _deniedUntil;
 
 	/// <summary>Initialises the adapter for the given <see cref="AirlockControlBase"/>.</summary>
@@ -141,14 +140,6 @@ internal abstract class AirlockBoardAdapterBase : ConsoleBoardAdapter {
 
 	/// <inheritdoc />
 	public override void BuildConfigExtras(RectTransform extrasContainer) {
-		_presetConfigButton = ScreenButtonBuilder.Create(
-			extrasContainer,
-			"Alerts: Off",
-			OnCyclePresetClicked,
-			height: 32f,
-			width: CompactPresetConfigButton ? 118f : -1f,
-			variant: ScreenVariant.Neutral
-		);
 		RectTransform configRoot = extrasContainer.parent as RectTransform;
 		if (configRoot != null) {
 			_permsPanel = AirlockPermissionsPanel.CreateInConfig(
@@ -158,10 +149,9 @@ internal abstract class AirlockBoardAdapterBase : ConsoleBoardAdapter {
 
 	/// <inheritdoc />
 	public override void RefreshConfigExtras() {
-		if (AirlockBoard == null || _presetConfigButton == null) {
+		if (AirlockBoard == null) {
 			return;
 		}
-		AirlockBoardLayoutHelper.RefreshPresetButton(_presetConfigButton, AirlockBoard, EffectiveAirlock);
 		_permsPanel?.Refresh();
 	}
 
@@ -176,14 +166,6 @@ internal abstract class AirlockBoardAdapterBase : ConsoleBoardAdapter {
 		AirlockSensorSampler.DescribeConfigDevice(AirlockBoard, device, DescribeVentConfigDevice);
 
 	private void NotifyDirty() => ConsoleBoardHost.NotifyDirty(AirlockBoard);
-
-	private void OnCyclePresetClicked() {
-		if (!AirlockBoardLayoutHelper.TryCyclePreset(AirlockBoard)) {
-			return;
-		}
-		RefreshConfigExtras();
-		ConsoleBoardHost.NotifyDirty(AirlockBoard);
-	}
 
 	private void OnCycleClicked() {
 		if (AirlockBoard == null) {

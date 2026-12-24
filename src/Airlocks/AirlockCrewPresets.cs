@@ -32,12 +32,17 @@ internal static class AirlockCrewPresets {
 	}
 
 	/// <summary>Cycles to the next <see cref="AirlockCrewPreset"/> and broadcasts the change in multiplayer.</summary>
-	public static AirlockCrewPreset CycleNext(Thing board) {
+	public static AirlockCrewPreset CycleNext(Thing board) => Step(board, 1);
+
+	/// <summary>Steps the <see cref="AirlockCrewPreset"/> by <paramref name="delta"/> (wrapping) and broadcasts in multiplayer.</summary>
+	public static AirlockCrewPreset Step(Thing board, int delta) {
 		if (board == null || board.ReferenceId <= 0) {
 			return AirlockCrewPreset.Off;
 		}
 		AirlockCrewPreset current = Get(board.ReferenceId);
-		AirlockCrewPreset next = (AirlockCrewPreset)(((int)current + 1) % 4);
+		int count = 4;
+		int nextIdx = (((int)current + delta) % count + count) % count;
+		AirlockCrewPreset next = (AirlockCrewPreset)nextIdx;
 		SetLocal(board.ReferenceId, next);
 		DiegeticsNetwork.SendAirlockPreset(board.ReferenceId, next);
 		return next;
