@@ -23,6 +23,7 @@
 
 	<ItemGroup>
 		<Compile Include="../src/Hud/CommsTextFormatter.cs" Link="Source/CommsTextFormatter.cs" />
+		<Compile Include="../src/Hud/ScrewTooltipFormatting.cs" Link="Source/ScrewTooltipFormatting.cs" />
 		<Compile Include="../src/Fabricators/FabricatorDisplayNameHelper.cs" Link="Source/FabricatorDisplayNameHelper.cs" />
 		<Compile Include="../src/Fabricators/FabricatorRecipeQuery.cs" Link="Source/FabricatorRecipeQuery.cs" />
 		<Compile Include="../src/Boards/ControlBoardFormatting.cs" Link="Source/ControlBoardFormatting.cs" />

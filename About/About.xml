@@ -6,7 +6,7 @@
 	<ModID>stationeers-delightful-diegetics</ModID>
 	<Name>Delightful Diegetics</Name>
 	<Author>Snowy</Author>
-	<Version>1.2.3</Version>
+	<Version>1.2.4</Version>
 	<Description>[h1]Delightful Diegetics[/h1]
 
 		Replaces 2D HUD panels and popups with in-world displays and sensory health cues.
@@ -45,6 +45,12 @@
 		[b]AI Disclosure:[/b] Designed and tested by me with human-made assets; AI is only used for C# coding assistance and every line is reviewed. If it breaks, yell at me and I'll fix it.
 	</Description>
 	<ChangeLog>
+		[h3]Version 1.2.4:[/h3]
+		[list]
+		[*]Hardened in-world device screen mounting (doors and fabricators) with a non-UI Transform pivot so external RectTransform resets cannot displace screens off their bezels
+		[*]Improved screw-terminal tooltips with a Current selection readout and cleaner plain-pipe label formatting
+		[/list]
+
 		[h3]Version 1.2.2:[/h3]
 		[list]
 		[*]Removed the PINS sub-tab from the Rocket Motherboard so DEVICES opens by default with pinned devices and logic properties sorted to the top

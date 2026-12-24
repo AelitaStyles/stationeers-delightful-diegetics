@@ -65,7 +65,9 @@ internal static class MotherboardFactories {
 		[(typeof(SorterMotherboard), "MotherboardSorter")] = board => new SorterMotherboardAdapter((SorterMotherboard)board),
 		[(typeof(LogicMotherboard), "MotherboardLogic")] = board => new LogicMotherboardAdapter((LogicMotherboard)board),
 		[(typeof(CommsMotherboard), "MotherboardComms")] = board => new CommsMotherboardAdapter((CommsMotherboard)board),
-		[(typeof(MapMotherboard), "MotherboardMap")] = board => new MapMotherboardAdapter((MapMotherboard)board),
+		[(typeof(MapMotherboard), "MotherboardMap")] = board => DynamicStormsCompat.IsInstalled
+			? null
+			: new MapMotherboardAdapter((MapMotherboard)board),
 		[(typeof(RocketMotherboard), "MotherboardRockets")] = board => new RocketMotherboardAdapter((RocketMotherboard)board),
 		[(typeof(ProgrammableChipMotherboard), "MotherboardProgrammableChip")] = board => new ProgrammableChipMotherboardAdapter((ProgrammableChipMotherboard)board)
 	};
