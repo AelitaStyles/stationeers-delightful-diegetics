@@ -8,6 +8,7 @@ using Assets.Scripts.Objects.Items;
 using Assets.Scripts.Objects.Pipes;
 using DelightfulDiegetics.Boards;
 using DelightfulDiegetics.Boards.Ic10;
+using Stationeers.Compiler;
 using DelightfulDiegetics.Cartridges;
 using Stationeers.UiKit;
 using UnityEngine;

@@ -8,6 +8,7 @@ using Assets.Scripts.Objects.Electrical;
 using Assets.Scripts.Objects.Motherboards;
 using Assets.Scripts.Objects.Pipes;
 using DelightfulDiegetics.Boards.Ic10;
+using Stationeers.Compiler;
 using DelightfulDiegetics.Compat;
 using Stationeers.UiKit;
 using TMPro;

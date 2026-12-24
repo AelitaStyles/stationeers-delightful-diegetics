@@ -9,6 +9,8 @@ using System.Linq;
 using Assets.Scripts.Networking;
 using Assets.Scripts.UI;
 
+using Stationeers.Compiler;
+
 namespace DelightfulDiegetics.Boards.Ic10;
 
 /// <summary>

@@ -5,6 +5,7 @@ using System;
 using Assets.Scripts.Objects.Electrical;
 using Assets.Scripts.Objects.Motherboards;
 using DelightfulDiegetics.Boards.Ic10;
+using Stationeers.Compiler;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;

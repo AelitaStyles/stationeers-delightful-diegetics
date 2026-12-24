@@ -3,6 +3,7 @@
 
 using Assets.Scripts.Objects.Electrical;
 using DelightfulDiegetics.Boards.Ic10;
+using Stationeers.Compiler;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;

@@ -30,20 +30,6 @@
 		<Compile Include="../src/Boards/MotherboardFormatting.cs" Link="Source/MotherboardFormatting.cs" />
 		<Compile Include="../src/Boards/HeavyMotherboardFormatting.cs" Link="Source/HeavyMotherboardFormatting.cs" />
 		<Compile Include="../src/Boards/Ic10/Ic10VirtualFileSystem.cs" Link="Source/Ic10VirtualFileSystem.cs" />
-		<Compile Include="../src/Boards/Ic10/Ic10SyntaxHighlighter.cs" Link="Source/Ic10SyntaxHighlighter.cs" />
-		<Compile Include="../src/Boards/Ic10/Ic10Ir.cs" Link="Source/Ic10Ir.cs" />
-		<Compile Include="../src/Boards/Ic10/Ic10Preprocessor.cs" Link="Source/Ic10Preprocessor.cs" />
-		<Compile Include="../src/Boards/Ic10/Ic10Cfg.cs" Link="Source/Ic10Cfg.cs" />
-		<Compile Include="../src/Boards/Ic10/Ic10DataflowPasses.cs" Link="Source/Ic10DataflowPasses.cs" />
-		<Compile Include="../src/Boards/Ic10/Ic10PeepholePasses.cs" Link="Source/Ic10PeepholePasses.cs" />
-		<Compile Include="../src/Boards/Ic10/Ic10SsaGraph.cs" Link="Source/Ic10SsaGraph.cs" />
-		<Compile Include="../src/Boards/Ic10/Ic10SsaPasses.cs" Link="Source/Ic10SsaPasses.cs" />
-		<Compile Include="../src/Boards/Ic10/Ic10CfgPasses.cs" Link="Source/Ic10CfgPasses.cs" />
-		<Compile Include="../src/Boards/Ic10/Ic10TransformPasses.cs" Link="Source/Ic10TransformPasses.cs" />
-		<Compile Include="../src/Boards/Ic10/Ic10EGraph.cs" Link="Source/Ic10EGraph.cs" />
-		<Compile Include="../src/Boards/Ic10/Ic10RegisterAllocator.cs" Link="Source/Ic10RegisterAllocator.cs" />
-		<Compile Include="../src/Boards/Ic10/Ic10CodeGen.cs" Link="Source/Ic10CodeGen.cs" />
-		<Compile Include="../src/Boards/Ic10/Ic10Compiler.cs" Link="Source/Ic10Compiler.cs" />
 		<Compile Include="../../stationeers-modkit/src/Core/ThingLifetime.Pure.cs" Link="Source/ThingLifetime.Pure.cs" />
 		<Compile Include="../../stationeers-modkit/src/Core/UnitFormatting.cs" Link="Source/UnitFormatting.cs" />
 		<Compile Include="../../stationeers-uikit/src/Core/UiTextFormatter.NoParse.cs" Link="Source/UiTextFormatter.NoParse.cs" />

@@ -8,6 +8,8 @@ using System.IO;
 using Assets.Scripts.UI;
 using Assets.Scripts.Util;
 
+using Stationeers.Compiler;
+
 namespace DelightfulDiegetics.Boards.Ic10;
 
 /// <summary>
