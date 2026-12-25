@@ -1,14 +1,16 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
+using Assets.Scripts;
 using Assets.Scripts.Inventory;
+using Assets.Scripts.Networking;
 using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Entities;
 using Assets.Scripts.Objects.Structures;
+using DelightfulDiegetics.Airlocks;
 using DelightfulDiegetics.Api;
 using DelightfulDiegetics.Boards;
 using Stationeers.ModKit;
-using DelightfulDiegetics.Airlocks;
 
 namespace DelightfulDiegetics.Doors;
 
@@ -27,7 +29,7 @@ internal static class DoorScreenActions {
 		DiegeticAccessApi.CanUseLock(door, actor, clearance)
 		&& (airlock?.ControllerThing == null || DiegeticAccessApi.CanUseLock(airlock.ControllerThing, actor, clearance));
 
-	/// <summary>Attempts to open or close <paramref name="door"/>, returning an error message when access is denied.</summary>
+	/// <summary>Attempts to open or close <paramref name="door"/> (or toggle <see cref="Door.Setting"/> in Logic mode), returning an error message when access is denied.</summary>
 	public static bool TryToggleOpen(Door door, out string deniedMessage) {
 		deniedMessage = null;
 		if (!ThingLifetime.IsAlive(door) || door.IsLocked) {
@@ -43,8 +45,7 @@ internal static class DoorScreenActions {
 			deniedMessage = "DENIED";
 			return false;
 		}
-		InteractionHelper.DispatchInteract(door.InteractOpen, door.IsOpen ? 0 : 1);
-		return true;
+		return DoorLogicModeDispatcher.DispatchOpenPress(door, out deniedMessage);
 	}
 
 	/// <summary>Attempts to lock or unlock <paramref name="door"/> from <paramref name="sideIndex"/>, returning an error message when denied.</summary>
@@ -402,5 +403,54 @@ internal readonly struct DoorSettingsSnapshot {
 		CanAdmin = canAdmin;
 		ShowClearance = showClearance;
 		ClearanceText = clearanceText;
+	}
+}
+
+/// <summary>
+/// Dispatches diegetic door open/close button presses, routing <see cref="ButtonMode.Logic"/>
+/// doors through vanilla <see cref="Door.InteractWith"/> so <see cref="Door.Setting"/> toggles
+/// for IC10/logic scripts instead of directly opening or closing the door.
+/// </summary>
+internal static class DoorLogicModeDispatcher {
+	/// <summary>Dispatches either a logic-mode <see cref="Door.Setting"/> toggle or a standard open/close interaction.</summary>
+	public static bool DispatchOpenPress(Door door, out string deniedMessage) {
+		deniedMessage = null;
+		if (door.InteractOpen == null) {
+			return false;
+		}
+		if ((ButtonMode)door.Mode != ButtonMode.Logic) {
+			InteractionHelper.DispatchInteract(door.InteractOpen, door.IsOpen ? 0 : 1);
+			return true;
+		}
+
+		Thing actor = InventoryManager.ParentHuman;
+		Slot slot = InventoryManager.ActiveHandSlot;
+		if (actor == null || slot == null) {
+			return false;
+		}
+		Interaction interaction = new(actor, slot, door, altKey: false);
+		return ExecuteLogicInteraction(door, interaction, out deniedMessage);
+	}
+
+	private static bool ExecuteLogicInteraction(Door door, Interaction interaction, out string deniedMessage) {
+		deniedMessage = null;
+		if (GameManager.RunSimulation) {
+			Thing.DelayedActionInstance result = door.InteractWith(door.InteractOpen, interaction, doAction: true);
+			if (result != null && result.IsDisabled) {
+				deniedMessage = "DENIED";
+				return false;
+			}
+			return true;
+		}
+		if (NetworkManager.IsClient) {
+			Thing.DelayedActionInstance preview = door.InteractWith(door.InteractOpen, interaction, doAction: false);
+			if (preview != null && preview.IsDisabled) {
+				deniedMessage = "DENIED";
+				return false;
+			}
+			NetworkClient.InteractWith(door.InteractOpen, interaction);
+			return true;
+		}
+		return false;
 	}
 }
