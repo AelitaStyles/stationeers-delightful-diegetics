@@ -172,3 +172,28 @@ internal static class DoorPatches {
 		return DoorPermissionsStore.GetAirlock(effective.ReferenceId).IsCycleBlockedFromConsole();
 	}
 }
+
+/// <summary>
+/// Preserves <see cref="DoorAccessMode.Normal"/> (and closing already-open doors) on standalone diegetic doors
+/// when an Admin lock or vanilla access mask is configured to protect settings and lock controls.
+/// </summary>
+[HarmonyPatch]
+internal static class DoorAuthorizationPatches {
+	[HarmonyPatch(typeof(Thing), nameof(Thing.IsAuthorized))]
+	[HarmonyPrefix]
+	[HarmonyPriority(Priority.High)]
+	private static bool Thing_IsAuthorized_Prefix(Thing __instance, ref bool __result) {
+		if (__instance is not Door door
+			|| !ThingLifetime.IsAlive(door)
+			|| !door.HasAccessState
+			|| !DoorMeshAssetCache.HasOverrideForPrefab(door.PrefabName)
+			|| DiegeticAirlockLookup.Resolve(door, out _) != null) {
+			return true;
+		}
+		if (door.IsOpen || DoorPermissionsStore.GetDoor(door.ReferenceId).AccessMode == DoorAccessMode.Normal) {
+			__result = true;
+			return false;
+		}
+		return true;
+	}
+}

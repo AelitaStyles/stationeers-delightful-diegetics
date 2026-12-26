@@ -126,8 +126,9 @@ internal sealed class DoorScreenView {
 			return;
 		}
 
-		bool canOpenClose = hasPower && !_door.IsLocked;
-		_openCloseBtn.interactable = canOpenClose;
+		// Keep powered locked doors clickable so third-party Door.InteractWith hooks (e.g. custom airlocks)
+		// still receive presses on click without polling InteractWith every refresh.
+		_openCloseBtn.interactable = hasPower;
 
 		var (title, variant, icon) = DescribeNormalOpenPad(perms, hasPower);
 		DoorButtonFactory.SetPrimaryActionPadState(_openCloseBtn, variant, title, icon);

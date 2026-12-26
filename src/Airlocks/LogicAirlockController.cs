@@ -33,12 +33,12 @@ public sealed class LogicAirlockController : LogicAirlockControllerBase {
 	/// <inheritdoc />
 	public override string GetContextualName(Interactable interactable) {
 		return interactable.Action switch {
-			InteractableType.Button1 => InteriorDoor != null ? $"Interior: {InteriorDoor.DisplayName}" : "Interior Door",
-			InteractableType.Button2 => ExteriorDoor != null ? $"Exterior: {ExteriorDoor.DisplayName}" : "Exterior Door",
-			InteractableType.Button3 => PrimaryVent is Device v ? $"Vent: {v.DisplayName}" : "Active Vent",
-			InteractableType.Button4 => ChamberSensor != null ? $"Sensor: {ChamberSensor.DisplayName}" : "Gas Sensor",
-			InteractableType.Button5 => WarningLight != null ? $"Light: {WarningLight.DisplayName}" : "Warning Light",
-			InteractableType.Button6 => WarningSpeaker != null ? $"Speaker: {WarningSpeaker.DisplayName}" : "Warning Speaker",
+			InteractableType.Button1 => LogicAirlockLinkHelper.FormatSlotName("Interior", InteriorDoor),
+			InteractableType.Button2 => LogicAirlockLinkHelper.FormatSlotName("Exterior", ExteriorDoor),
+			InteractableType.Button3 => LogicAirlockLinkHelper.FormatSlotName("Vent", PrimaryVent as Device),
+			InteractableType.Button4 => LogicAirlockLinkHelper.FormatSlotName("Sensor", ChamberSensor),
+			InteractableType.Button5 => LogicAirlockLinkHelper.FormatSlotName("Light", WarningLight),
+			InteractableType.Button6 => LogicAirlockLinkHelper.FormatSlotName("Speaker", WarningSpeaker),
 			_ => base.GetContextualName(interactable)
 		};
 	}

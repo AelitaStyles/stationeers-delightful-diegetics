@@ -40,12 +40,12 @@ public sealed class LogicAdvancedAirlockController : LogicAirlockControllerBase 
 	/// <inheritdoc />
 	public override string GetContextualName(Interactable interactable) {
 		return interactable.Action switch {
-			InteractableType.Button1 => InteriorDoor != null ? $"Interior: {InteriorDoor.DisplayName}" : "Interior Door",
-			InteractableType.Button2 => ExteriorDoor != null ? $"Exterior: {ExteriorDoor.DisplayName}" : "Exterior Door",
-			InteractableType.Button3 => PrimaryVent is Device v1 ? $"Int Vent: {v1.DisplayName}" : "Interior Vent",
-			InteractableType.Button4 => SecondaryVent is Device v2 ? $"Ext Vent: {v2.DisplayName}" : "Exterior Vent",
-			InteractableType.Button5 => ChamberSensor != null ? $"Sensor: {ChamberSensor.DisplayName}" : "Gas Sensor",
-			InteractableType.Button6 => WarningLight != null ? $"Light: {WarningLight.DisplayName}" : "Warning Light",
+			InteractableType.Button1 => LogicAirlockLinkHelper.FormatSlotName("Interior", InteriorDoor),
+			InteractableType.Button2 => LogicAirlockLinkHelper.FormatSlotName("Exterior", ExteriorDoor),
+			InteractableType.Button3 => LogicAirlockLinkHelper.FormatSlotName("Int Vent", PrimaryVent as Device),
+			InteractableType.Button4 => LogicAirlockLinkHelper.FormatSlotName("Ext Vent", SecondaryVent as Device),
+			InteractableType.Button5 => LogicAirlockLinkHelper.FormatSlotName("Sensor", ChamberSensor),
+			InteractableType.Button6 => LogicAirlockLinkHelper.FormatSlotName("Light", WarningLight),
 			InteractableType.Button7 => string.Format(CultureInfo.InvariantCulture, "Interior: {0:0.#} kPa", TargetInteriorKpa),
 			InteractableType.Button8 => string.Format(CultureInfo.InvariantCulture, "Exterior: {0:0.#} kPa", TargetExteriorKpa),
 			_ => base.GetContextualName(interactable)

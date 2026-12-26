@@ -40,6 +40,8 @@ internal static class SignageCompat {
 	private static PropertyInfo _isFlagSignProp;
 	private static PropertyInfo _isStationSignProp;
 	private static PropertyInfo _isStripLabelProp;
+	private static PropertyInfo _isDecalProp;
+	private static float _lastPickerOpenTime = float.NegativeInfinity;
 
 	private static FieldInfo _picturePickerInstanceField;
 	private static FieldInfo _picturePickerRootField;
@@ -101,7 +103,8 @@ internal static class SignageCompat {
 			|| ReadBool(_isIconSignProp, sign)
 			|| ReadBool(_isFlagSignProp, sign)
 			|| ReadBool(_isStationSignProp, sign)
-			|| ReadBool(_isStripLabelProp, sign);
+			|| ReadBool(_isStripLabelProp, sign)
+			|| ReadBool(_isDecalProp, sign);
 	}
 
 	/// <summary>
@@ -111,13 +114,26 @@ internal static class SignageCompat {
 	public static string GetActivePickerLink() {
 		EnsureResolved();
 		if (IsModalOpen(_picturePickerInstanceField, _picturePickerRootField)) {
+			_lastPickerOpenTime = Time.unscaledTime;
 			return "IMG LINK";
 		}
 		if (IsModalOpen(_signPickerInstanceField, _signPickerRootField)
 			|| IsModalOpen(_doorLabelInstanceField, _doorLabelRootField)) {
+			_lastPickerOpenTime = Time.unscaledTime;
 			return "SIGN LINK";
 		}
 		return null;
+	}
+
+	/// <summary>
+	/// Returns <c>true</c> while any Signage picker modal is open or within a brief grace window after
+	/// it closed, preventing a Confirm/Apply click from bleeding through into <c>Labeller.Rename</c>.
+	/// </summary>
+	public static bool IsPickerOpenOrRecentlyClosed(float graceSeconds = 0.25f) {
+		if (!string.IsNullOrEmpty(GetActivePickerLink())) {
+			return true;
+		}
+		return (Time.unscaledTime - _lastPickerOpenTime) < graceSeconds;
 	}
 
 	/// <summary>
@@ -169,6 +185,8 @@ internal static class SignageCompat {
 		_isFlagSignProp = null;
 		_isStationSignProp = null;
 		_isStripLabelProp = null;
+		_isDecalProp = null;
+		_lastPickerOpenTime = float.NegativeInfinity;
 		_picturePickerInstanceField = null;
 		_picturePickerRootField = null;
 		_signPickerInstanceField = null;
@@ -198,6 +216,7 @@ internal static class SignageCompat {
 			_isFlagSignProp = AccessTools.Property(_signControllerType, "IsFlagSign");
 			_isStationSignProp = AccessTools.Property(_signControllerType, "IsStationSign");
 			_isStripLabelProp = AccessTools.Property(_signControllerType, "IsStripLabel");
+			_isDecalProp = AccessTools.Property(_signControllerType, "IsDecal");
 		}
 
 		ResolveModalFields("Signage.UI.PicturePickerUI", out _picturePickerInstanceField, out _picturePickerRootField);

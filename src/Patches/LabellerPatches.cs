@@ -8,6 +8,7 @@ using Assets.Scripts.Objects.Motherboards;
 using DelightfulDiegetics.Compat;
 using DelightfulDiegetics.Tools;
 using HarmonyLib;
+using Stationeers.UiKit;
 
 namespace DelightfulDiegetics.Patches;
 
@@ -36,6 +37,9 @@ internal static class LabellerPatches {
 		if (!CanInterceptLabeller(__instance) || thing == null) {
 			return true;
 		}
+		if (ModalWindowBase.IsAnyModalOpen || SignageCompat.IsPickerOpenOrRecentlyClosed()) {
+			return false;
+		}
 
 		SignageLabellerTarget signageTarget = SignageCompat.ClassifyTarget(thing);
 		if (signageTarget == SignageLabellerTarget.CustomPicker) {
@@ -59,6 +63,9 @@ internal static class LabellerPatches {
 	private static bool LabellerSetPrefix(Labeller __instance, ISetable setable, LogicType logicType) {
 		if (!CanInterceptLabeller(__instance) || setable == null) {
 			return true;
+		}
+		if (ModalWindowBase.IsAnyModalOpen || SignageCompat.IsPickerOpenOrRecentlyClosed()) {
+			return false;
 		}
 
 		LabellerScreenController controller = LabellerScreenController.EnsureAttached(__instance);

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using Assets.Scripts.Localization2;
 using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Pipes;
 using Stationeers.ModKit;
@@ -72,6 +73,12 @@ internal static class LogicAirlockLinkHelper {
 		PendingInits.Clear();
 		PendingClientLinkResolves.Clear();
 	}
+	/// <summary>Formats a screw-terminal contextual name showing either the linked device or <c>No Device</c>.</summary>
+	public static string FormatSlotName(string slotLabel, Device device) =>
+		ThingLifetime.IsAlive(device)
+			? $"{slotLabel}: {device.DisplayName}"
+			: $"{slotLabel}: <color=red>{InterfaceStrings.LogicNoDevice}</color>";
+
 	/// <summary>Formats extended chamber status tooltip text for <paramref name="ctrl"/> when not hovering a cable pin.</summary>
 	public static void ApplyExtendedTooltip(
 		LogicAirlockControllerBase ctrl,

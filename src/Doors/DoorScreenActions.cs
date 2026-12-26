@@ -29,10 +29,14 @@ internal static class DoorScreenActions {
 		DiegeticAccessApi.CanUseLock(door, actor, clearance)
 		&& (airlock?.ControllerThing == null || DiegeticAccessApi.CanUseLock(airlock.ControllerThing, actor, clearance));
 
-	/// <summary>Attempts to open or close <paramref name="door"/> (or toggle <see cref="Door.Setting"/> in Logic mode), returning an error message when access is denied.</summary>
+	/// <summary>
+	/// Attempts to interact with <paramref name="door"/>'s open interactable via vanilla <see cref="Door.InteractWith"/>
+	/// (supporting <see cref="ButtonMode.Operate"/>, <see cref="ButtonMode.Logic"/>, vanilla access cards, and
+	/// third-party <see cref="Door.InteractWith"/> hooks), returning an error message when access is denied.
+	/// </summary>
 	public static bool TryToggleOpen(Door door, out string deniedMessage) {
 		deniedMessage = null;
-		if (!ThingLifetime.IsAlive(door) || door.IsLocked) {
+		if (!ThingLifetime.IsAlive(door)) {
 			return false;
 		}
 		if (!door.UnPowered && (!door.Powered || !door.OnOff)) {
@@ -45,7 +49,7 @@ internal static class DoorScreenActions {
 			deniedMessage = "DENIED";
 			return false;
 		}
-		return DoorLogicModeDispatcher.DispatchOpenPress(door, out deniedMessage);
+		return DoorInteractDispatcher.DispatchOpenPress(door, out deniedMessage);
 	}
 
 	/// <summary>Attempts to lock or unlock <paramref name="door"/> from <paramref name="sideIndex"/>, returning an error message when denied.</summary>
@@ -407,20 +411,16 @@ internal readonly struct DoorSettingsSnapshot {
 }
 
 /// <summary>
-/// Dispatches diegetic door open/close button presses, routing <see cref="ButtonMode.Logic"/>
-/// doors through vanilla <see cref="Door.InteractWith"/> so <see cref="Door.Setting"/> toggles
-/// for IC10/logic scripts instead of directly opening or closing the door.
+/// Dispatches diegetic door open/close button presses through vanilla <see cref="Door.InteractWith"/>
+/// (and <see cref="NetworkClient.InteractWith"/> on multiplayer clients) so <see cref="ButtonMode.Operate"/>,
+/// <see cref="ButtonMode.Logic"/>, vanilla access cards, and third-party door hooks all execute canonically.
 /// </summary>
-internal static class DoorLogicModeDispatcher {
-	/// <summary>Dispatches either a logic-mode <see cref="Door.Setting"/> toggle or a standard open/close interaction.</summary>
+internal static class DoorInteractDispatcher {
+	/// <summary>Dispatches a canonical <see cref="Door.InteractWith"/> press on <paramref name="door"/>'s open interactable.</summary>
 	public static bool DispatchOpenPress(Door door, out string deniedMessage) {
 		deniedMessage = null;
 		if (door.InteractOpen == null) {
 			return false;
-		}
-		if ((ButtonMode)door.Mode != ButtonMode.Logic) {
-			InteractionHelper.DispatchInteract(door.InteractOpen, door.IsOpen ? 0 : 1);
-			return true;
 		}
 
 		Thing actor = InventoryManager.ParentHuman;
@@ -429,15 +429,15 @@ internal static class DoorLogicModeDispatcher {
 			return false;
 		}
 		Interaction interaction = new(actor, slot, door, altKey: false);
-		return ExecuteLogicInteraction(door, interaction, out deniedMessage);
+		return ExecuteInteraction(door, interaction, out deniedMessage);
 	}
 
-	private static bool ExecuteLogicInteraction(Door door, Interaction interaction, out string deniedMessage) {
+	private static bool ExecuteInteraction(Door door, Interaction interaction, out string deniedMessage) {
 		deniedMessage = null;
 		if (GameManager.RunSimulation) {
 			Thing.DelayedActionInstance result = door.InteractWith(door.InteractOpen, interaction, doAction: true);
 			if (result != null && result.IsDisabled) {
-				deniedMessage = "DENIED";
+				deniedMessage = door.IsLocked ? null : "DENIED";
 				return false;
 			}
 			return true;
@@ -445,7 +445,7 @@ internal static class DoorLogicModeDispatcher {
 		if (NetworkManager.IsClient) {
 			Thing.DelayedActionInstance preview = door.InteractWith(door.InteractOpen, interaction, doAction: false);
 			if (preview != null && preview.IsDisabled) {
-				deniedMessage = "DENIED";
+				deniedMessage = door.IsLocked ? null : "DENIED";
 				return false;
 			}
 			NetworkClient.InteractWith(door.InteractOpen, interaction);
