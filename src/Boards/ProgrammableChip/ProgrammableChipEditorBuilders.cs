@@ -276,7 +276,7 @@ internal static class ProgrammableChipEditorBuilder {
 			multiLine: true,
 			showScrollbar: true
 		);
-		codeInput.MaxLength = 16384;
+		codeInput.MaxLength = Ic10Compiler.MaxRawInputBytes;
 		codeInput.SubmitOnBlur = true;
 		codeInput.RevertOnEscape = false;
 		codeInput.CaptureTabKey = true;

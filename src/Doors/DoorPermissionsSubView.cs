@@ -22,6 +22,8 @@ internal readonly struct DoorSettingsPageWidgets {
 	public readonly Button OutsideBtn;
 	public readonly GameObject ModeSection;
 	public readonly DoorStepperRow ModeStepper;
+	public readonly GameObject AutoCloseSection;
+	public readonly DoorStepperRow AutoCloseStepper;
 	public readonly GameObject ClearanceSection;
 	public readonly DoorStepperRow ClearanceStepper;
 	public readonly GameObject SecuritySection;
@@ -37,6 +39,8 @@ internal readonly struct DoorSettingsPageWidgets {
 		Button outsideBtn,
 		GameObject modeSection,
 		DoorStepperRow modeStepper,
+		GameObject autoCloseSection,
+		DoorStepperRow autoCloseStepper,
 		GameObject clearanceSection,
 		DoorStepperRow clearanceStepper,
 		GameObject securitySection,
@@ -51,6 +55,8 @@ internal readonly struct DoorSettingsPageWidgets {
 		OutsideBtn = outsideBtn;
 		ModeSection = modeSection;
 		ModeStepper = modeStepper;
+		AutoCloseSection = autoCloseSection;
+		AutoCloseStepper = autoCloseStepper;
 		ClearanceSection = clearanceSection;
 		ClearanceStepper = clearanceStepper;
 		SecuritySection = securitySection;
@@ -91,6 +97,7 @@ internal sealed class DoorPermissionsSubView {
 			OnOtherSideLockChanged,
 			SetPanelSide,
 			StepMode,
+			StepAutoClose,
 			StepClearance,
 			OnAccessClicked,
 			onClose
@@ -129,6 +136,7 @@ internal sealed class DoorPermissionsSubView {
 
 	private void RefreshStandaloneSection(DoorSettingsSnapshot snap) {
 		_w.StandaloneLockSection.SetActive(!snap.IsAirlock);
+		_w.AutoCloseSection.SetActive(!snap.IsAirlock);
 		if (snap.IsAirlock) {
 			return;
 		}
@@ -136,6 +144,15 @@ internal sealed class DoorPermissionsSubView {
 		_w.LockThisSideToggle.interactable = snap.CanAdmin;
 		_w.LockOtherSideToggle.SetIsOnWithoutNotify(snap.LockOtherSide);
 		_w.LockOtherSideToggle.interactable = snap.CanAdmin;
+
+		Color autoCloseColor = snap.AutoClose == DoorAutoCloseDelay.Off
+			? ScreenTheme.TextPrimary
+			: ScreenTheme.VariantAccent;
+		_w.AutoCloseStepper.SetState(
+			DoorPermissionsFormatting.FormatAutoClose(snap.AutoClose),
+			autoCloseColor,
+			snap.CanAdmin
+		);
 	}
 
 	private void RefreshAirlockSections(DoorSettingsSnapshot snap) {
@@ -202,6 +219,11 @@ internal sealed class DoorPermissionsSubView {
 		_onStateChanged?.Invoke();
 	}
 
+	private void StepAutoClose(int delta) {
+		DoorScreenActions.StepAutoClose(_door, delta);
+		_onStateChanged?.Invoke();
+	}
+
 	private void StepClearance(int delta) {
 		DoorScreenActions.StepLockClearance(_door, delta);
 		_onStateChanged?.Invoke();
@@ -245,6 +267,7 @@ internal static class DoorSettingsPageBuilder {
 		Action<bool> onOtherSideLockChanged,
 		Action<bool> onSetPanelSide,
 		Action<int> onStepMode,
+		Action<int> onStepAutoClose,
 		Action<int> onStepClearance,
 		Action onOpenAccess,
 		Action onClose
@@ -263,6 +286,10 @@ internal static class DoorSettingsPageBuilder {
 		GameObject modeSection = DoorSettingsWidgets.CreateSection(root.transform, "ModeSection", "MODE");
 		DoorStepperRow modeStepper = DoorSettingsNavBuilder.CreateStepperRow(
 			modeSection.transform, "ModeStepper", () => onStepMode(-1), () => onStepMode(1));
+
+		GameObject autoCloseSection = DoorSettingsWidgets.CreateSection(root.transform, "AutoCloseSection", "AUTO-CLOSE");
+		DoorStepperRow autoCloseStepper = DoorSettingsNavBuilder.CreateStepperRow(
+			autoCloseSection.transform, "AutoCloseStepper", () => onStepAutoClose(-1), () => onStepAutoClose(1));
 
 		GameObject clearanceSection = DoorSettingsWidgets.CreateSection(root.transform, "ClearanceSection", "WHO CAN LOCK");
 		DoorStepperRow clearanceStepper = DoorSettingsNavBuilder.CreateStepperRow(
@@ -287,6 +314,8 @@ internal static class DoorSettingsPageBuilder {
 			outsideBtn,
 			modeSection,
 			modeStepper,
+			autoCloseSection,
+			autoCloseStepper,
 			clearanceSection,
 			clearanceStepper,
 			securitySection,

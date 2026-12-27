@@ -250,4 +250,41 @@ internal static class CartridgeFormatting {
 
 		return (line, string.Empty);
 	}
+
+	/// <summary>
+	/// Computes the visible item range <c>[firstIndex, firstIndex + visibleCount)</c> and total
+	/// scrollable height for a fixed-height virtualised list.
+	/// </summary>
+	public static void ComputeVirtualListWindow(
+		float scrollTop,
+		float viewportHeight,
+		int totalCount,
+		float itemHeight,
+		float itemSpacing,
+		int overscan,
+		out int firstIndex,
+		out int visibleCount,
+		out float totalHeight
+	) {
+		if (totalCount <= 0 || itemHeight <= 0f) {
+			firstIndex = 0;
+			visibleCount = 0;
+			totalHeight = 0f;
+			return;
+		}
+
+		float spacing = itemSpacing > 0f ? itemSpacing : 0f;
+		float stride = itemHeight + spacing;
+		totalHeight = (totalCount * itemHeight) + ((totalCount - 1) * spacing);
+
+		float clampedTop = scrollTop > 0f ? scrollTop : 0f;
+		float safeViewport = viewportHeight > 0f ? viewportHeight : itemHeight * 10f;
+		int rawFirst = (int)Math.Floor(clampedTop / stride);
+		int rawEnd = (int)Math.Ceiling((clampedTop + safeViewport) / stride);
+		int pad = overscan > 0 ? overscan : 0;
+
+		firstIndex = Math.Max(0, Math.Min(totalCount - 1, rawFirst - pad));
+		int endExclusive = Math.Min(totalCount, Math.Max(firstIndex, rawEnd + pad));
+		visibleCount = endExclusive - firstIndex;
+	}
 }

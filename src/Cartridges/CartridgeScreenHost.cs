@@ -25,6 +25,10 @@ internal sealed class CartridgeScreenHost : MonoBehaviour {
 	private CartridgeScreenAdapter _adapter;
 	private float _nextRefreshTime;
 	private volatile bool _dirty = true;
+	private bool _wasTelemetryVisible;
+
+	/// <summary><c>true</c> while this host's UIKit overlay is mounted and active.</summary>
+	internal bool IsOverlayActive => _overlay.IsActive;
 
 	/// <summary><c>true</c> if this host wraps a custom craftable cartridge (<c>CartridgeMedical</c> or <c>CartridgeLink</c>).</summary>
 	internal bool IsCustomCartridge =>
@@ -42,6 +46,24 @@ internal sealed class CartridgeScreenHost : MonoBehaviour {
 	/// </summary>
 	public static CartridgeScreenHost EnsureAttached(Cartridge cartridge) =>
 		CartridgeHostTracker.EnsureAttached(cartridge);
+
+	/// <summary>
+	/// Returns <c>true</c> when <paramref name="cartridge"/> has an active UIKit overlay,
+	/// lazily attaching one on the main thread when mounted in a tablet.
+	/// </summary>
+	public static bool IsOverlayActiveOrAttach(Cartridge cartridge) {
+		if (GameManager.IsBatchMode || ReferenceEquals(cartridge, null)) {
+			return false;
+		}
+		if (CartridgeHostTracker.TryGet(cartridge, out CartridgeScreenHost host) && !ReferenceEquals(host, null)) {
+			return host.IsOverlayActive;
+		}
+		if (GameManager.IsMainThread && cartridge != null && cartridge.Tablet != null) {
+			host = EnsureAttached(cartridge);
+			return host != null && host.IsOverlayActive;
+		}
+		return false;
+	}
 
 	/// <summary>Marks an attached cartridge host dirty for refresh on the next main-thread update. Safe off-thread.</summary>
 	public static void NotifyDirty(Cartridge cartridge) {
@@ -147,7 +169,13 @@ internal sealed class CartridgeScreenHost : MonoBehaviour {
 		UpdateInspectAndRaycaster(cartridge);
 
 		if (CanRefreshTelemetry(cartridge)) {
+			if (!_wasTelemetryVisible) {
+				_wasTelemetryVisible = true;
+				_dirty = true;
+			}
 			RefreshAdapterIfDue(cartridge);
+		} else {
+			_wasTelemetryVisible = false;
 		}
 	}
 
@@ -195,7 +223,11 @@ internal sealed class CartridgeScreenHost : MonoBehaviour {
 			return false;
 		}
 		Tablet tablet = cartridge.Tablet;
-		return tablet != null && tablet.OnOff && tablet.Powered;
+		return tablet != null
+			&& tablet.OnOff
+			&& tablet.Powered
+			&& !tablet.IsOccluded
+			&& tablet.Cartridge == cartridge;
 	}
 
 	private void RefreshAdapterIfDue(Cartridge cartridge) {

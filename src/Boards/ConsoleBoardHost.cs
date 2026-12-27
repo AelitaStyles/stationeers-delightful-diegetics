@@ -66,6 +66,7 @@ internal sealed class ConsoleBoardHost : MonoBehaviour {
 
 		if (HostsByBoard.TryGetValue(board, out ConsoleBoardHost existing) && existing != null) {
 			existing.SetOverlayActive(true);
+			existing.RefreshViewportScales();
 			existing.MarkDirty();
 			return existing;
 		}
@@ -183,6 +184,12 @@ internal sealed class ConsoleBoardHost : MonoBehaviour {
 	public void MarkDirty() {
 		_liveDirty = true;
 		_configDirty = true;
+	}
+
+	/// <summary>Re-runs viewport and aperture fitting on mounted overlay slots after host insertion or reparenting.</summary>
+	public void RefreshViewportScales() {
+		_liveSlot?.RefreshViewportScale();
+		_configSlot?.RefreshViewportScale();
 	}
 
 	private void ResetForRemoval() {
@@ -455,6 +462,13 @@ internal sealed class ConsoleBoardOverlaySlot {
 		}
 		if (_root != null) {
 			_root.SetActive(active);
+		}
+	}
+
+	/// <summary>Recomputes viewport and host aperture scaling for this slot.</summary>
+	public void RefreshViewportScale() {
+		if (_scaler != null) {
+			_scaler.UpdateViewportScale();
 		}
 	}
 

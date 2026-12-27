@@ -122,4 +122,40 @@ public sealed class CartridgeFormattingTests {
 		Assert.Equal(("Copper", "30%"), parsed[1]);
 		Assert.Equal(("Silicon", string.Empty), parsed[2]);
 	}
+
+	[Fact]
+	public void ComputeVirtualListWindow_HandlesEmptyAndSmallLists() {
+		CartridgeFormatting.ComputeVirtualListWindow(0f, 200f, 0, 24f, 4f, 1, out int firstEmpty, out int countEmpty, out float heightEmpty);
+		Assert.Equal(0, firstEmpty);
+		Assert.Equal(0, countEmpty);
+		Assert.Equal(0f, heightEmpty);
+
+		CartridgeFormatting.ComputeVirtualListWindow(0f, 200f, 3, 24f, 4f, 1, out int firstSmall, out int countSmall, out float heightSmall);
+		Assert.Equal(0, firstSmall);
+		Assert.Equal(3, countSmall);
+		Assert.Equal(80f, heightSmall);
+	}
+
+	[Fact]
+	public void ComputeVirtualListWindow_SlicesLargeListsAtTopMiddleAndBottom() {
+		CartridgeFormatting.ComputeVirtualListWindow(0f, 200f, 300, 24f, 4f, 1, out int firstTop, out int countTop, out float totalHeight);
+		Assert.Equal(0, firstTop);
+		Assert.Equal(9, countTop);
+		Assert.Equal(8396f, totalHeight);
+
+		CartridgeFormatting.ComputeVirtualListWindow(2800f, 200f, 300, 24f, 4f, 1, out int firstMid, out int countMid, out _);
+		Assert.Equal(99, firstMid);
+		Assert.Equal(10, countMid);
+
+		CartridgeFormatting.ComputeVirtualListWindow(8200f, 200f, 300, 24f, 4f, 1, out int firstEnd, out int countEnd, out _);
+		Assert.Equal(291, firstEnd);
+		Assert.Equal(9, countEnd);
+	}
+
+	[Fact]
+	public void ComputeVirtualListWindow_ClampsNegativeScrollAndZeroViewport() {
+		CartridgeFormatting.ComputeVirtualListWindow(-50f, 0f, 100, 24f, 4f, 1, out int first, out int count, out _);
+		Assert.Equal(0, first);
+		Assert.InRange(count, 8, 12);
+	}
 }

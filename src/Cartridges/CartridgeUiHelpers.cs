@@ -85,6 +85,31 @@ internal static class CartridgeUiHelpers {
 	/// </summary>
 	public static string ResolveRegionName(Vector3 worldPos, string fallback = "") =>
 		CartridgeWorldRegions.Resolve(worldPos, fallback);
+
+	/// <summary>Assigns <paramref name="text"/> to <paramref name="label"/> only when the string changed.</summary>
+	public static void SetTextIfChanged(TextMeshProUGUI label, string text) {
+		if (label == null) {
+			return;
+		}
+		string value = text ?? string.Empty;
+		if (!string.Equals(label.text, value, StringComparison.Ordinal)) {
+			label.text = value;
+		}
+	}
+
+	/// <summary>Assigns <paramref name="color"/> to <paramref name="graphic"/> only when it changed.</summary>
+	public static void SetColorIfChanged(Graphic graphic, Color color) {
+		if (graphic != null && graphic.color != color) {
+			graphic.color = color;
+		}
+	}
+
+	/// <summary>Toggles <paramref name="go"/> active state only when it differs from <paramref name="active"/>.</summary>
+	public static void SetActiveIfChanged(GameObject go, bool active) {
+		if (go != null && go.activeSelf != active) {
+			go.SetActive(active);
+		}
+	}
 }
 
 /// <summary>Builds the 3-column X/Y/Z coordinate strip for GPS and Deep Miner cartridges.</summary>

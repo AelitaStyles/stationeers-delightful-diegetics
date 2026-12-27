@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using Assets.Scripts.Networking;
+using Assets.Scripts.Objects;
 using DelightfulDiegetics.Airlocks;
 using DelightfulDiegetics.Boards;
 using DelightfulDiegetics.Doors;
@@ -29,6 +30,7 @@ internal static class DiegeticsNetwork {
 		mod.Networking.RegisterMessage<DoorPermissionsMessage>();
 		mod.Networking.RegisterMessage<AirlockPermissionsMessage>();
 		mod.Networking.RegisterMessage<LogicAirlockCommandMessage>();
+		mod.Networking.RegisterMessage<LabellerScrewSelectMessage>();
 	}
 
 	/// <summary>
@@ -109,6 +111,28 @@ internal static class DiegeticsNetwork {
 			PackedSettings = settings.PackByte()
 		};
 		msg.SendToPeers();
+	}
+
+	/// <summary>Sends a Labeller device screw selection from a multiplayer client to the server.</summary>
+	public static bool SendLabellerScrewSelection(Interactable interactable, Interaction interaction, long selectedThingId) {
+		if (!NetworkManager.IsClient
+			|| interactable?.Parent == null
+			|| interaction.SourceThing == null
+			|| interaction.DestinationThing == null
+			|| interaction.SourceSlot == null
+			|| selectedThingId < 0) {
+			return false;
+		}
+
+		LabellerScrewSelectMessage msg = new() {
+			DestinationId = interaction.DestinationThing.ReferenceId,
+			InteractableId = interactable.InteractableId,
+			SourceId = interaction.SourceThing.ReferenceId,
+			SourceSlotIndex = interaction.SourceSlot.SlotIndex,
+			SelectedThingId = selectedThingId
+		};
+		msg.SendToPeers();
+		return true;
 	}
 
 	/// <summary>Sends a Cycle, SafeCancel, or EmergencyOverride command to a headless logic airlock controller.</summary>

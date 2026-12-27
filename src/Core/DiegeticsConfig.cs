@@ -173,6 +173,12 @@ internal static class DiegeticsConfig {
 	/// <summary>Whether the diegetic handheld Labeller LCD and zoom are enabled.</summary>
 	public static bool IsDiegeticLabellerScreenEnabled => DiegeticLabellerScreen?.Value ?? true;
 
+	/// <summary>Enables the Labeller LCD device screw picker (yields to ImprovedLabeller).</summary>
+	public static ConfigEntry<bool> LabellerScrewPicker { get; private set; }
+
+	/// <summary>Whether the Labeller screw picker is enabled.</summary>
+	public static bool IsLabellerScrewPickerEnabled => LabellerScrewPicker?.Value ?? true;
+
 	/// <summary>
 	/// When <c>true</c>, upgrades supported vanilla utility Tablet Cartridges to UIKit screens
 	/// with Alt-to-inspect zoom.
@@ -400,6 +406,13 @@ internal static class DiegeticsConfig {
 			"Show a monochrome LCD on the Labeller and zoom in when renaming or setting values."
 		);
 
+		LabellerScrewPicker = config.Bind(
+			"Interface",
+			"LabellerScrewPicker",
+			true,
+			"Use the Labeller on logic screws to pick devices on its LCD, sorted by distance."
+		);
+
 		DiegeticCartridgeScreens = config.Bind(
 			"Interface",
 			"DiegeticCartridgeScreens",
@@ -469,6 +482,7 @@ internal static class DiegeticsConfig {
 		HideVanillaConsoleChat = null;
 		DiegeticFabricatorBrowser = null;
 		DiegeticAnalyserScreens = null;
+		LabellerScrewPicker = null;
 		ScreenBootAnimation = null;
 		SafeAirlockCancel = null;
 		_serverSafeAirlockCancelOverride = null;

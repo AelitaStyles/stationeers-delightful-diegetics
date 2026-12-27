@@ -38,6 +38,32 @@ internal static class DoorPermissionsStore {
 	private static readonly Dictionary<long, AirlockLockMode> DirectionalAirlocks = new();
 	private static readonly object DirectionalLock = new();
 
+	private static readonly Dictionary<long, DoorAutoCloseDelay> AutoCloseDoors = new();
+	private static readonly object AutoCloseLock = new();
+
+	/// <summary>Copies all standalone doors with auto-close enabled into <paramref name="destination"/>.</summary>
+	public static void CopyAutoCloseDoors(List<(long DoorId, DoorAutoCloseDelay Delay)> destination) {
+		destination.Clear();
+		lock (AutoCloseLock) {
+			foreach (KeyValuePair<long, DoorAutoCloseDelay> kvp in AutoCloseDoors) {
+				destination.Add((kvp.Key, kvp.Value));
+			}
+		}
+	}
+
+	private static void TrackAutoClose(long doorId, DoorAutoCloseDelay delay) {
+		if (doorId <= 0) {
+			return;
+		}
+		lock (AutoCloseLock) {
+			if (delay != DoorAutoCloseDelay.Off) {
+				AutoCloseDoors[doorId] = delay;
+			} else {
+				AutoCloseDoors.Remove(doorId);
+			}
+		}
+	}
+
 	/// <summary>Copies all airlock controllers currently set to Exit Only or Entry Only into <paramref name="destination"/>.</summary>
 	public static void CopyDirectionalAirlocks(List<(long ControllerId, AirlockLockMode Mode)> destination) {
 		destination.Clear();
@@ -76,6 +102,7 @@ internal static class DoorPermissionsStore {
 	/// <summary>Applies a door's permissions locally without broadcasting.</summary>
 	public static void SetDoorLocal(long doorId, DoorPermissionSettings settings) {
 		DoorPerms.SetLocal(doorId, settings);
+		TrackAutoClose(doorId, settings.AutoClose);
 		if (GameManager.IsMainThread && !GameManager.IsBatchMode && doorId > 0) {
 			DoorScreenManager.NotifyDirty(doorId);
 		}
@@ -104,6 +131,7 @@ internal static class DoorPermissionsStore {
 	public static void Remove(long referenceId) {
 		DoorPerms.Remove(referenceId);
 		AirlockPerms.Remove(referenceId);
+		TrackAutoClose(referenceId, DoorAutoCloseDelay.Off);
 		TrackDirectionalMode(referenceId, AirlockLockMode.Open);
 	}
 
@@ -113,7 +141,8 @@ internal static class DoorPermissionsStore {
 
 	/// <summary>Restores door permissions from <paramref name="saveData"/>.</summary>
 	public static void ReadDoorFromSaveData(long doorId, ThingSaveData saveData) =>
-		DoorPerms.ReadFromSaveData(doorId, saveData, (id, _) => {
+		DoorPerms.ReadFromSaveData(doorId, saveData, (id, settings) => {
+			TrackAutoClose(id, settings.AutoClose);
 			if (GameManager.IsMainThread && !GameManager.IsBatchMode) {
 				DoorScreenManager.NotifyDirty(id);
 			}
@@ -138,7 +167,10 @@ internal static class DoorPermissionsStore {
 
 	/// <summary>Deserialises door and airlock permissions from the join-prefix stream on multiplayer join.</summary>
 	public static void DeserializeJoinSnapshot(RocketBinaryReader reader) {
-		if (!DoorPerms.DeserializeJoinSnapshot(reader, (id, _) => DoorScreenManager.NotifyDirty(id))) {
+		if (!DoorPerms.DeserializeJoinSnapshot(reader, (id, settings) => {
+			TrackAutoClose(id, settings.AutoClose);
+			DoorScreenManager.NotifyDirty(id);
+		})) {
 			return;
 		}
 		AirlockPerms.DeserializeJoinSnapshot(reader, (id, settings) => {
@@ -151,6 +183,9 @@ internal static class DoorPermissionsStore {
 	public static void Clear() {
 		DoorPerms.Clear();
 		AirlockPerms.Clear();
+		lock (AutoCloseLock) {
+			AutoCloseDoors.Clear();
+		}
 		lock (DirectionalLock) {
 			DirectionalAirlocks.Clear();
 		}

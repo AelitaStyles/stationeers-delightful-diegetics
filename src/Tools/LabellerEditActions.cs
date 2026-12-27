@@ -21,7 +21,8 @@ internal enum LabellerEditMode {
 	None,
 	Rename,
 	SignText,
-	SetValue
+	SetValue,
+	SelectDevice
 }
 
 /// <summary>
@@ -117,8 +118,8 @@ internal static class LabellerEditActions {
 		obj is Object unityObj ? unityObj != null : obj != null;
 
 	/// <summary>Returns <c>true</c> when <paramref name="thing"/> supports rich text markup while renaming.</summary>
-	public static bool AllowsRichText(Thing thing, bool isPlainSignageSign) =>
-		isPlainSignageSign || thing is Sign || thing is Label;
+	public static bool AllowsRichText(Thing thing) =>
+		thing is Sign || thing is Label;
 
 	/// <summary>Returns the prefab fallback name for <paramref name="thing"/>.</summary>
 	public static string ResolveFallbackName(Thing thing) =>

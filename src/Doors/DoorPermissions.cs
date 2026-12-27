@@ -32,16 +32,34 @@ public enum DoorAccessMode : byte {
 }
 
 /// <summary>
-/// Per-door diegetic display permissions: which sides allow locking, access mode, and clearance.
+/// Optional automatic close delay for a standalone diegetic door.
+/// </summary>
+public enum DoorAutoCloseDelay : byte {
+	/// <summary>Door stays open until closed manually (default).</summary>
+	Off = 0,
+
+	/// <summary>Door closes automatically 3 seconds after opening.</summary>
+	Seconds3 = 1,
+
+	/// <summary>Door closes automatically 5 seconds after opening.</summary>
+	Seconds5 = 2,
+
+	/// <summary>Door closes automatically 10 seconds after opening.</summary>
+	Seconds10 = 3
+}
+
+/// <summary>
+/// Per-door diegetic display permissions: which sides allow locking, access mode, clearance, and auto-close delay.
 /// </summary>
 public readonly struct DoorPermissionSettings : IEquatable<DoorPermissionSettings> {
-	/// <summary>Default permissions: both sides can lock, public clearance, Side A facing airlock chamber, normal mode.</summary>
+	/// <summary>Default permissions: both sides can lock, public clearance, Side A facing airlock chamber, normal mode, auto-close off.</summary>
 	public static readonly DoorPermissionSettings Default = new(
 		allowLockSideA: true,
 		allowLockSideB: true,
 		DoorLockClearance.Public,
 		airlockChamberIsSideB: false,
-		DoorAccessMode.Normal
+		DoorAccessMode.Normal,
+		DoorAutoCloseDelay.Off
 	);
 
 	/// <summary>Whether the lock button is enabled on Side A (<c>+Z</c> face in door local space).</summary>
@@ -59,9 +77,12 @@ public readonly struct DoorPermissionSettings : IEquatable<DoorPermissionSetting
 	/// <summary>Operational access mode (<see cref="DoorAccessMode.Normal"/> or <see cref="DoorAccessMode.Restricted"/>).</summary>
 	public readonly DoorAccessMode AccessMode;
 
+	/// <summary>Optional automatic close delay for standalone doors.</summary>
+	public readonly DoorAutoCloseDelay AutoClose;
+
 	/// <summary>Creates a door permission configuration with Side A facing any airlock chamber and normal access mode.</summary>
 	public DoorPermissionSettings(bool allowLockSideA, bool allowLockSideB, DoorLockClearance lockClearance)
-		: this(allowLockSideA, allowLockSideB, lockClearance, airlockChamberIsSideB: false, DoorAccessMode.Normal) { }
+		: this(allowLockSideA, allowLockSideB, lockClearance, airlockChamberIsSideB: false, DoorAccessMode.Normal, DoorAutoCloseDelay.Off) { }
 
 	/// <summary>Creates a door permission configuration including which side faces inside an airlock chamber.</summary>
 	public DoorPermissionSettings(
@@ -69,21 +90,23 @@ public readonly struct DoorPermissionSettings : IEquatable<DoorPermissionSetting
 		bool allowLockSideB,
 		DoorLockClearance lockClearance,
 		bool airlockChamberIsSideB
-	) : this(allowLockSideA, allowLockSideB, lockClearance, airlockChamberIsSideB, DoorAccessMode.Normal) { }
+	) : this(allowLockSideA, allowLockSideB, lockClearance, airlockChamberIsSideB, DoorAccessMode.Normal, DoorAutoCloseDelay.Off) { }
 
-	/// <summary>Creates a door permission configuration with explicit chamber side and access mode.</summary>
+	/// <summary>Creates a door permission configuration with explicit chamber side, access mode, and auto-close delay.</summary>
 	public DoorPermissionSettings(
 		bool allowLockSideA,
 		bool allowLockSideB,
 		DoorLockClearance lockClearance,
 		bool airlockChamberIsSideB,
-		DoorAccessMode accessMode
+		DoorAccessMode accessMode,
+		DoorAutoCloseDelay autoClose = DoorAutoCloseDelay.Off
 	) {
 		AllowLockSideA = allowLockSideA;
 		AllowLockSideB = allowLockSideB;
 		LockClearance = lockClearance <= DoorLockClearance.AdminOnly ? lockClearance : DoorLockClearance.Public;
 		AirlockChamberIsSideB = airlockChamberIsSideB;
 		AccessMode = accessMode <= DoorAccessMode.Restricted ? accessMode : DoorAccessMode.Normal;
+		AutoClose = autoClose <= DoorAutoCloseDelay.Seconds10 ? autoClose : DoorAutoCloseDelay.Off;
 	}
 
 	/// <summary><c>true</c> when all fields match <see cref="Default"/>.</summary>
@@ -92,7 +115,8 @@ public readonly struct DoorPermissionSettings : IEquatable<DoorPermissionSetting
 		&& AllowLockSideB
 		&& LockClearance == DoorLockClearance.Public
 		&& !AirlockChamberIsSideB
-		&& AccessMode == DoorAccessMode.Normal;
+		&& AccessMode == DoorAccessMode.Normal
+		&& AutoClose == DoorAutoCloseDelay.Off;
 
 	/// <summary>Returns whether locking is enabled on <paramref name="sideIndex"/> (<c>0</c> = Side A, <c>1</c> = Side B).</summary>
 	public bool CanLockFromSide(int sideIndex) => sideIndex == 0 ? AllowLockSideA : AllowLockSideB;
@@ -103,35 +127,41 @@ public readonly struct DoorPermissionSettings : IEquatable<DoorPermissionSetting
 	/// <summary>Returns a copy with the specified side's lock enablement toggled.</summary>
 	public DoorPermissionSettings WithSideToggled(int sideIndex) {
 		return sideIndex == 0
-			? new DoorPermissionSettings(!AllowLockSideA, AllowLockSideB, LockClearance, AirlockChamberIsSideB, AccessMode)
-			: new DoorPermissionSettings(AllowLockSideA, !AllowLockSideB, LockClearance, AirlockChamberIsSideB, AccessMode);
+			? new DoorPermissionSettings(!AllowLockSideA, AllowLockSideB, LockClearance, AirlockChamberIsSideB, AccessMode, AutoClose)
+			: new DoorPermissionSettings(AllowLockSideA, !AllowLockSideB, LockClearance, AirlockChamberIsSideB, AccessMode, AutoClose);
 	}
 
 	/// <summary>Returns a copy with the specified side's lock enablement set explicitly.</summary>
 	public DoorPermissionSettings WithSideLockEnabled(int sideIndex, bool enabled) {
 		return sideIndex == 0
-			? new DoorPermissionSettings(enabled, AllowLockSideB, LockClearance, AirlockChamberIsSideB, AccessMode)
-			: new DoorPermissionSettings(AllowLockSideA, enabled, LockClearance, AirlockChamberIsSideB, AccessMode);
+			? new DoorPermissionSettings(enabled, AllowLockSideB, LockClearance, AirlockChamberIsSideB, AccessMode, AutoClose)
+			: new DoorPermissionSettings(AllowLockSideA, enabled, LockClearance, AirlockChamberIsSideB, AccessMode, AutoClose);
 	}
 
 	/// <summary>Returns a copy with <see cref="AirlockChamberIsSideB"/> set so <paramref name="sideIndex"/> faces inside.</summary>
 	public DoorPermissionSettings WithAirlockChamberSide(int sideIndex) =>
-		new(AllowLockSideA, AllowLockSideB, LockClearance, sideIndex != 0, AccessMode);
+		new(AllowLockSideA, AllowLockSideB, LockClearance, sideIndex != 0, AccessMode, AutoClose);
 
 	/// <summary>Returns a copy with <see cref="AirlockChamberIsSideB"/> flipped between Side A and Side B.</summary>
 	public DoorPermissionSettings WithAirlockChamberSideToggled() =>
-		new(AllowLockSideA, AllowLockSideB, LockClearance, !AirlockChamberIsSideB, AccessMode);
+		new(AllowLockSideA, AllowLockSideB, LockClearance, !AirlockChamberIsSideB, AccessMode, AutoClose);
 
 	/// <summary>Returns a copy with <see cref="AccessMode"/> stepped by <paramref name="delta"/>.</summary>
 	public DoorPermissionSettings WithAccessModeStep(int delta) {
 		int next = (((int)AccessMode + delta) % 2 + 2) % 2;
-		return new DoorPermissionSettings(AllowLockSideA, AllowLockSideB, LockClearance, AirlockChamberIsSideB, (DoorAccessMode)next);
+		return new DoorPermissionSettings(AllowLockSideA, AllowLockSideB, LockClearance, AirlockChamberIsSideB, (DoorAccessMode)next, AutoClose);
+	}
+
+	/// <summary>Returns a copy with <see cref="AutoClose"/> stepped by <paramref name="delta"/>.</summary>
+	public DoorPermissionSettings WithAutoCloseStep(int delta) {
+		int next = (((int)AutoClose + delta) % 4 + 4) % 4;
+		return new DoorPermissionSettings(AllowLockSideA, AllowLockSideB, LockClearance, AirlockChamberIsSideB, AccessMode, (DoorAutoCloseDelay)next);
 	}
 
 	/// <summary>Returns a copy with <see cref="LockClearance"/> stepped by <paramref name="delta"/>.</summary>
 	public DoorPermissionSettings WithClearanceStep(int delta) {
 		int next = (((int)LockClearance + delta) % 3 + 3) % 3;
-		return new DoorPermissionSettings(AllowLockSideA, AllowLockSideB, (DoorLockClearance)next, AirlockChamberIsSideB, AccessMode);
+		return new DoorPermissionSettings(AllowLockSideA, AllowLockSideB, (DoorLockClearance)next, AirlockChamberIsSideB, AccessMode, AutoClose);
 	}
 
 	/// <summary>Returns a copy with <see cref="LockClearance"/> advanced to the next level.</summary>
@@ -143,7 +173,8 @@ public readonly struct DoorPermissionSettings : IEquatable<DoorPermissionSetting
 			| (AllowLockSideB ? 2 : 0)
 			| (((int)LockClearance & 0x3) << 2)
 			| (AirlockChamberIsSideB ? 16 : 0)
-			| (AccessMode == DoorAccessMode.Restricted ? 32 : 0);
+			| (AccessMode == DoorAccessMode.Restricted ? 32 : 0)
+			| (((int)AutoClose & 0x3) << 6);
 		return (byte)bits;
 	}
 
@@ -157,7 +188,8 @@ public readonly struct DoorPermissionSettings : IEquatable<DoorPermissionSetting
 			: DoorLockClearance.Public;
 		bool chamberSideB = (packed & 16) != 0;
 		DoorAccessMode mode = (packed & 32) != 0 ? DoorAccessMode.Restricted : DoorAccessMode.Normal;
-		return new DoorPermissionSettings(sideA, sideB, clearance, chamberSideB, mode);
+		DoorAutoCloseDelay autoClose = (DoorAutoCloseDelay)((packed >> 6) & 0x3);
+		return new DoorPermissionSettings(sideA, sideB, clearance, chamberSideB, mode, autoClose);
 	}
 
 	/// <inheritdoc />
@@ -166,7 +198,8 @@ public readonly struct DoorPermissionSettings : IEquatable<DoorPermissionSetting
 		&& AllowLockSideB == other.AllowLockSideB
 		&& LockClearance == other.LockClearance
 		&& AirlockChamberIsSideB == other.AirlockChamberIsSideB
-		&& AccessMode == other.AccessMode;
+		&& AccessMode == other.AccessMode
+		&& AutoClose == other.AutoClose;
 
 	/// <inheritdoc />
 	public override bool Equals(object obj) => obj is DoorPermissionSettings other && Equals(other);
@@ -322,6 +355,22 @@ public static class DoorPermissionsFormatting {
 	/// <summary>Formats a <see cref="DoorAccessMode"/> value for door settings displays.</summary>
 	public static string FormatDoorAccessMode(DoorAccessMode mode) =>
 		mode == DoorAccessMode.Restricted ? "RESTRICTED" : "NORMAL";
+
+	/// <summary>Formats a <see cref="DoorAutoCloseDelay"/> value for door settings displays.</summary>
+	public static string FormatAutoClose(DoorAutoCloseDelay delay) => delay switch {
+		DoorAutoCloseDelay.Seconds3 => "3S",
+		DoorAutoCloseDelay.Seconds5 => "5S",
+		DoorAutoCloseDelay.Seconds10 => "10S",
+		_ => "OFF"
+	};
+
+	/// <summary>Returns the auto-close timeout in seconds for <paramref name="delay"/>, or <c>0</c> when disabled.</summary>
+	public static float GetAutoCloseSeconds(DoorAutoCloseDelay delay) => delay switch {
+		DoorAutoCloseDelay.Seconds3 => 3f,
+		DoorAutoCloseDelay.Seconds5 => 5f,
+		DoorAutoCloseDelay.Seconds10 => 10f,
+		_ => 0f
+	};
 
 	/// <summary>Formats an <see cref="AirlockLockMode"/> value for airlock displays.</summary>
 	public static string FormatAirlockLockMode(AirlockLockMode mode) {

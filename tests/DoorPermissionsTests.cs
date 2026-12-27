@@ -158,5 +158,45 @@ public sealed class DoorPermissionsTests {
 		Assert.Equal("OUT OF SERVICE", DoorPermissionsFormatting.FormatAirlockLockMode(AirlockLockMode.OutOfService));
 		Assert.Equal("EXIT ONLY", DoorPermissionsFormatting.FormatAirlockLockMode(AirlockLockMode.InteriorOnly));
 		Assert.Equal("ENTRY ONLY", DoorPermissionsFormatting.FormatAirlockLockMode(AirlockLockMode.ExteriorOnly));
+
+		Assert.Equal("OFF", DoorPermissionsFormatting.FormatAutoClose(DoorAutoCloseDelay.Off));
+		Assert.Equal("3S", DoorPermissionsFormatting.FormatAutoClose(DoorAutoCloseDelay.Seconds3));
+		Assert.Equal("5S", DoorPermissionsFormatting.FormatAutoClose(DoorAutoCloseDelay.Seconds5));
+		Assert.Equal("10S", DoorPermissionsFormatting.FormatAutoClose(DoorAutoCloseDelay.Seconds10));
+
+		Assert.Equal(0f, DoorPermissionsFormatting.GetAutoCloseSeconds(DoorAutoCloseDelay.Off));
+		Assert.Equal(3f, DoorPermissionsFormatting.GetAutoCloseSeconds(DoorAutoCloseDelay.Seconds3));
+		Assert.Equal(5f, DoorPermissionsFormatting.GetAutoCloseSeconds(DoorAutoCloseDelay.Seconds5));
+		Assert.Equal(10f, DoorPermissionsFormatting.GetAutoCloseSeconds(DoorAutoCloseDelay.Seconds10));
+	}
+
+	[Fact]
+	public void DoorPermissions_AutoClose_StepsAndRoundTripsWithAllOtherFlags() {
+		DoorPermissionSettings p = new(
+			allowLockSideA: false,
+			allowLockSideB: true,
+			DoorLockClearance.AdminOnly,
+			airlockChamberIsSideB: true,
+			DoorAccessMode.Restricted,
+			DoorAutoCloseDelay.Off
+		);
+
+		p = p.WithAutoCloseStep(1);
+		Assert.Equal(DoorAutoCloseDelay.Seconds3, p.AutoClose);
+		Assert.Equal(p, DoorPermissionSettings.UnpackByte(p.PackByte()));
+
+		p = p.WithAutoCloseStep(1);
+		Assert.Equal(DoorAutoCloseDelay.Seconds5, p.AutoClose);
+		Assert.Equal(p, DoorPermissionSettings.UnpackByte(p.PackByte()));
+
+		p = p.WithAutoCloseStep(1);
+		Assert.Equal(DoorAutoCloseDelay.Seconds10, p.AutoClose);
+		Assert.Equal(p, DoorPermissionSettings.UnpackByte(p.PackByte()));
+
+		p = p.WithAutoCloseStep(1);
+		Assert.Equal(DoorAutoCloseDelay.Off, p.AutoClose);
+		Assert.Equal(p, DoorPermissionSettings.UnpackByte(p.PackByte()));
+
+		Assert.False(DoorPermissionSettings.Default.WithAutoCloseStep(1).IsDefault);
 	}
 }

@@ -19,7 +19,7 @@ namespace DelightfulDiegetics.Tools;
 /// </summary>
 internal sealed class LabellerHardwareHost {
 	private const float InspectTransitionSpeed = 7.5f;
-	private const float FirstPersonZoomDistance = 0.235f;
+	private const float FirstPersonZoomDistance = 0.200f;
 	private const float FirstPersonZoomVerticalOffset = 0.015f;
 
 	private readonly HandheldInspectState _inspect = new(DiegeticsNetwork.SendCartridgeInspect);
@@ -31,6 +31,9 @@ internal sealed class LabellerHardwareHost {
 
 	/// <summary>Current text buffer in the LCD input field.</summary>
 	public string InputText => _lcdInput.Text;
+
+	/// <summary>Mounted monochrome LCD view owned by this hardware host.</summary>
+	public LabellerLcdView LcdView => _lcdView;
 
 	/// <summary><c>true</c> when the LCD canvas has been constructed and is ready to display.</summary>
 	public bool IsLcdReady => _lcdView.IsReady;
@@ -99,15 +102,30 @@ internal sealed class LabellerHardwareHost {
 		bool allowMultiLine
 	) {
 		_bezelButtons.ResetPointers();
+		_lcdView.HideScrewPicker();
 		AcquireInputModal(ownerTransform, getOpenFrame, getAllowMultiLine, onSubmit, onCancel);
 		_lcdInput.Open(_lcdView.SurfaceRoot, validator, initialText, maxLength, allowMultiLine);
 		_bezelButtons.UpdateVisuals();
 	}
 
-	/// <summary>Deactivates the LCD input field, resets bezel pointers, and closes the typing modal.</summary>
+	/// <summary>Acquires modal keyboard/scroll focus and prepares the LCD for the screw picker.</summary>
+	public void BeginScrewPickerModal(
+		Transform ownerTransform,
+		Func<int> getOpenFrame,
+		Action onSubmit,
+		Action onCancel
+	) {
+		_bezelButtons.ResetPointers();
+		_lcdInput.Hide();
+		AcquireInputModal(ownerTransform, getOpenFrame, getAllowMultiLine: () => false, onSubmit, onCancel);
+		_bezelButtons.UpdateVisuals();
+	}
+
+	/// <summary>Deactivates the LCD input field, hides the screw picker, resets bezel pointers, and closes the typing modal.</summary>
 	public void CloseEditSession() {
 		_bezelButtons.ResetPointers();
 		_lcdInput.Deactivate();
+		_lcdView.HideScrewPicker();
 		if (_inputModal != null) {
 			_inputModal.Close();
 		}
@@ -118,6 +136,13 @@ internal sealed class LabellerHardwareHost {
 		BindWorldCameras();
 		_lcdInput.EnsureCaretBehindText();
 		_lcdInput.EnsureFocused(_inputModal != null && _inputModal.IsTopModalActive);
+		_bezelButtons.UpdateVisuals();
+	}
+
+	/// <summary>Polls scroll wheel, arrow keys, and live filter typing while the screw picker is open.</summary>
+	public void TickScrewPicker() {
+		BindWorldCameras();
+		_lcdView.TickScrewPicker();
 		_bezelButtons.UpdateVisuals();
 	}
 
@@ -179,6 +204,7 @@ internal sealed class LabellerHardwareHost {
 			_lcdView.SetHeaderText(editHeader);
 		} else {
 			_lcdInput.Hide();
+			_lcdView.HideScrewPicker();
 			_lcdView.SetIdleBodyActive(true);
 			RefreshIdleContent(labeller, IsHeldLocally(labeller), ref linkedTarget);
 		}

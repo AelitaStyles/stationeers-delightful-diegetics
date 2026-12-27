@@ -10,25 +10,28 @@ using UnityEngine.UI;
 namespace DelightfulDiegetics.Fabricators;
 
 /// <summary>
-/// Glitchy phosphor-terminal firmware-upload overlay mounted on a <see cref="FabricatorScreenView"/>
-/// when an external mod (such as Cozy Living) flashes custom firmware onto a printer.
+/// Phosphor-terminal firmware-flash overlay mounted on a <see cref="FabricatorScreenView"/>
+/// when an external mod writes custom firmware onto a printer.
 /// </summary>
 internal sealed class FabricatorFirmwareOverlay : MonoBehaviour {
+	private const uint FlashBaseAddress = 0x08000000u;
+	private const uint SectorSizeBytes = 0x1000u;
+	private const int TotalSectors = 256;
+
 	private static readonly Color BgColor = new(0.02f, 0.05f, 0.03f, 0.97f);
 	private static readonly Color VerifiedBgColor = new(0.09f, 0.10f, 0.12f, 0.98f);
 	private static readonly Color PhosphorGreen = new(0.28f, 0.96f, 0.48f, 1f);
-	private static readonly Color GlitchAmber = new(0.98f, 0.68f, 0.18f, 1f);
-	private static readonly Color GlitchRed = new(0.95f, 0.25f, 0.22f, 1f);
+	private static readonly Color WarnAmber = new(0.98f, 0.68f, 0.18f, 1f);
+	private static readonly Color FaultRed = new(0.95f, 0.25f, 0.22f, 1f);
 	private static readonly Color TrackColor = new(0.08f, 0.16f, 0.10f, 1f);
 
-	private RectTransform _root;
 	private Image _bgImage;
 	private RectTransform _contentGroup;
-	private RectTransform _glitchBar;
-	private Image _glitchBarImage;
+	private RectTransform _scanBar;
+	private Image _scanBarImage;
 	private TextMeshProUGUI _titleLabel;
 	private TextMeshProUGUI _stageLabel;
-	private TextMeshProUGUI _hexLabel;
+	private TextMeshProUGUI _statusLabel;
 	private RectTransform _barFill;
 	private Image _barFillImage;
 
@@ -36,8 +39,9 @@ internal sealed class FabricatorFirmwareOverlay : MonoBehaviour {
 	private bool _verified;
 	private float _elapsed;
 	private float _duration;
-	private float _nextGlitchTime;
-	private uint _rng = 0xC0DEC0DEu;
+	private float _nextTickTime;
+	private uint _rng = 0x6D2B79F5u;
+	private uint _finalCrc;
 	private Action _onCompleted;
 
 	/// <summary>Creates and attaches a dormant <see cref="FabricatorFirmwareOverlay"/> onto <paramref name="parent"/>.</summary>
@@ -62,11 +66,12 @@ internal sealed class FabricatorFirmwareOverlay : MonoBehaviour {
 		return overlay;
 	}
 
-	/// <summary>Starts the upload animation and invokes <paramref name="onCompleted"/> when finished.</summary>
+	/// <summary>Starts the flash animation and invokes <paramref name="onCompleted"/> when finished.</summary>
 	public void Play(float durationSeconds, string title, Action onCompleted, bool verified = false) {
 		_duration = Mathf.Max(0.5f, durationSeconds);
 		_elapsed = 0f;
-		_nextGlitchTime = 0f;
+		_nextTickTime = 0f;
+		_finalCrc = NextUint();
 		_onCompleted = onCompleted;
 		_verified = verified;
 		_active = true;
@@ -81,10 +86,10 @@ internal sealed class FabricatorFirmwareOverlay : MonoBehaviour {
 		_bgImage.color = verified ? VerifiedBgColor : BgColor;
 		_titleLabel.text = ResolveTitle(title, verified);
 		_titleLabel.color = verified ? ScreenTheme.TextPrimary : PhosphorGreen;
-		_hexLabel.color = verified ? ScreenTheme.TextMuted : new Color(0.24f, 0.76f, 0.40f, 0.9f);
+		_statusLabel.color = verified ? ScreenTheme.TextMuted : new Color(0.24f, 0.76f, 0.40f, 0.9f);
 		if (verified) {
 			_contentGroup.anchoredPosition = Vector2.zero;
-			_glitchBarImage.color = Color.clear;
+			_scanBarImage.color = Color.clear;
 		}
 	}
 
@@ -92,10 +97,10 @@ internal sealed class FabricatorFirmwareOverlay : MonoBehaviour {
 		if (!string.IsNullOrWhiteSpace(title)) {
 			return title.Trim().ToUpperInvariant();
 		}
-		return verified ? "VERIFIED FIRMWARE" : "UNVERIFIED FIRMWARE";
+		return verified ? "VERIFIED FIRMWARE" : "UNSIGNED FIRMWARE";
 	}
 
-	/// <summary>Cancels any active upload overlay without invoking the completion callback.</summary>
+	/// <summary>Cancels any active flash overlay without invoking the completion callback.</summary>
 	public void Cancel() {
 		_active = false;
 		_onCompleted = null;
@@ -122,8 +127,6 @@ internal sealed class FabricatorFirmwareOverlay : MonoBehaviour {
 	}
 
 	private void BuildVisuals(RectTransform root) {
-		_root = root;
-
 		GameObject content = new("Content", typeof(RectTransform));
 		_contentGroup = content.GetComponent<RectTransform>();
 		_contentGroup.SetParent(root, worldPositionStays: false);
@@ -133,11 +136,11 @@ internal sealed class FabricatorFirmwareOverlay : MonoBehaviour {
 		_contentGroup.offsetMax = Vector2.zero;
 
 		_titleLabel = CreateOverlayLabel(_contentGroup, "Title", new Vector2(0f, 0.78f), new Vector2(1f, 0.98f), 16f, PhosphorGreen, FontStyles.Bold);
-		_stageLabel = CreateOverlayLabel(_contentGroup, "Stage", new Vector2(0f, 0.56f), new Vector2(1f, 0.76f), 12f, GlitchAmber, FontStyles.Bold);
-		_hexLabel = CreateOverlayLabel(_contentGroup, "Hex", new Vector2(0f, 0.24f), new Vector2(1f, 0.54f), 10f, new Color(0.24f, 0.76f, 0.40f, 0.9f), FontStyles.Normal);
+		_stageLabel = CreateOverlayLabel(_contentGroup, "Stage", new Vector2(0f, 0.56f), new Vector2(1f, 0.76f), 12f, WarnAmber, FontStyles.Bold);
+		_statusLabel = CreateOverlayLabel(_contentGroup, "Status", new Vector2(0f, 0.24f), new Vector2(1f, 0.54f), 10f, new Color(0.24f, 0.76f, 0.40f, 0.9f), FontStyles.Normal);
 
 		BuildProgressBar(_contentGroup);
-		BuildGlitchBar(root);
+		BuildScanBar(root);
 	}
 
 	private void BuildProgressBar(RectTransform parent) {
@@ -161,17 +164,17 @@ internal sealed class FabricatorFirmwareOverlay : MonoBehaviour {
 		_barFillImage.color = PhosphorGreen;
 	}
 
-	private void BuildGlitchBar(RectTransform parent) {
-		GameObject barGo = new("GlitchBar", typeof(RectTransform), typeof(Image));
-		_glitchBar = barGo.GetComponent<RectTransform>();
-		_glitchBar.SetParent(parent, worldPositionStays: false);
-		_glitchBar.anchorMin = new Vector2(0f, 0.5f);
-		_glitchBar.anchorMax = new Vector2(1f, 0.54f);
-		_glitchBar.offsetMin = Vector2.zero;
-		_glitchBar.offsetMax = Vector2.zero;
-		_glitchBarImage = barGo.GetComponent<Image>();
-		_glitchBarImage.color = new Color(0.28f, 0.96f, 0.48f, 0.22f);
-		_glitchBarImage.raycastTarget = false;
+	private void BuildScanBar(RectTransform parent) {
+		GameObject barGo = new("ScanBar", typeof(RectTransform), typeof(Image));
+		_scanBar = barGo.GetComponent<RectTransform>();
+		_scanBar.SetParent(parent, worldPositionStays: false);
+		_scanBar.anchorMin = new Vector2(0f, 0.5f);
+		_scanBar.anchorMax = new Vector2(1f, 0.54f);
+		_scanBar.offsetMin = Vector2.zero;
+		_scanBar.offsetMax = Vector2.zero;
+		_scanBarImage = barGo.GetComponent<Image>();
+		_scanBarImage.color = new Color(0.28f, 0.96f, 0.48f, 0.22f);
+		_scanBarImage.raycastTarget = false;
 	}
 
 	private void UpdateFrameVisuals(float progress) {
@@ -185,9 +188,9 @@ internal sealed class FabricatorFirmwareOverlay : MonoBehaviour {
 		}
 
 		UpdateStageText(progress);
-		if (Time.unscaledTime >= _nextGlitchTime) {
-			_nextGlitchTime = Time.unscaledTime + 0.065f;
-			TickGlitchVisuals(progress);
+		if (Time.unscaledTime >= _nextTickTime) {
+			_nextTickTime = Time.unscaledTime + 0.065f;
+			TickBootloaderVisuals(progress);
 		}
 	}
 
@@ -197,62 +200,67 @@ internal sealed class FabricatorFirmwareOverlay : MonoBehaviour {
 			_stageLabel.text = $"VERIFYING SIGNATURE... {pct}%";
 			_stageLabel.color = ScreenTheme.TextPrimary;
 		} else if (progress < 0.85f) {
-			_stageLabel.text = $"INSTALLING FIRMWARE... {pct}%";
+			_stageLabel.text = $"WRITING FLASH... {pct}%";
 			_stageLabel.color = ScreenTheme.TextPrimary;
 		} else {
 			_stageLabel.text = "SIGNATURE VERIFIED";
 			_stageLabel.color = UiTheme.TextSuccess;
 		}
 		_barFillImage.color = UiTheme.TextSuccess;
-		if (_hexLabel != null) {
-			int sector = Mathf.Clamp(Mathf.RoundToInt(progress * 256f), 0, 256);
-			_hexLabel.text = $"SIGNED IMAGE  [{sector:D3}/256]";
+		if (_statusLabel != null) {
+			int sector = Mathf.Clamp(Mathf.RoundToInt(progress * TotalSectors), 0, TotalSectors);
+			_statusLabel.text = $"SIGNED IMAGE  SEC {sector:D3}/{TotalSectors}";
 		}
 	}
 
 	private void UpdateStageText(float progress) {
 		int pct = Mathf.RoundToInt(progress * 100f);
 		if (progress < 0.30f) {
-			_stageLabel.text = $"> BYPASSING DRM... {pct}%";
-			_stageLabel.color = (pct & 2) == 0 ? GlitchAmber : GlitchRed;
-			_barFillImage.color = GlitchAmber;
+			_stageLabel.text = $"UNLOCKING FLASH... {pct}%";
+			_stageLabel.color = (pct & 2) == 0 ? WarnAmber : FaultRed;
+			_barFillImage.color = WarnAmber;
 		} else if (progress < 0.84f) {
-			_stageLabel.text = $"> FLASHING FIRMWARE... {pct}%";
+			_stageLabel.text = $"WRITING SECTORS... {pct}%";
 			_stageLabel.color = PhosphorGreen;
 			_barFillImage.color = PhosphorGreen;
 		} else {
-			_stageLabel.text = "> CHECKSUM OK";
+			_stageLabel.text = "CRC32 OK  REBOOTING";
 			_stageLabel.color = PhosphorGreen;
 			_barFillImage.color = PhosphorGreen;
 		}
 	}
 
-	private void TickGlitchVisuals(float progress) {
-		bool isGlitching = progress < 0.84f;
+	private void TickBootloaderVisuals(float progress) {
+		bool isFlashing = progress < 0.84f;
 		if (_contentGroup != null) {
-			float jitterX = isGlitching ? ((NextRandom01() - 0.5f) * 6f) : 0f;
+			float jitterX = isFlashing ? ((NextRandom01() - 0.5f) * 6f) : 0f;
 			_contentGroup.anchoredPosition = new Vector2(jitterX, 0f);
 		}
-		if (_glitchBar != null && _glitchBarImage != null) {
+		if (_scanBar != null && _scanBarImage != null) {
 			float y = NextRandom01() * 0.92f;
 			float h = 0.02f + (NextRandom01() * 0.06f);
-			_glitchBar.anchorMin = new Vector2(0f, y);
-			_glitchBar.anchorMax = new Vector2(1f, Mathf.Min(1f, y + h));
-			_glitchBarImage.color = isGlitching
+			_scanBar.anchorMin = new Vector2(0f, y);
+			_scanBar.anchorMax = new Vector2(1f, Mathf.Min(1f, y + h));
+			_scanBarImage.color = isFlashing
 				? new Color(0.28f, 0.96f, 0.48f, 0.12f + (NextRandom01() * 0.22f))
 				: Color.clear;
 		}
-		if (_hexLabel != null && _root != null) {
-			_hexLabel.text = BuildHexDumpLines();
+		if (_statusLabel != null) {
+			_statusLabel.text = BuildBootloaderStatusLines(progress);
 		}
 	}
 
-	private string BuildHexDumpLines() {
-		uint a = NextUint();
-		uint b = NextUint();
-		uint c = NextUint();
-		uint d = NextUint();
-		return $"0x{a:X8}  0x{b:X8}\n0x{c:X8}  0x{d:X8}";
+	private string BuildBootloaderStatusLines(float progress) {
+		int sector = Mathf.Clamp(Mathf.RoundToInt(progress * TotalSectors), 0, TotalSectors);
+		uint address = FlashBaseAddress + ((uint)sector * SectorSizeBytes);
+		if (progress < 0.30f) {
+			return $"WP_LOCK: CLR  SEC {sector:D3}/{TotalSectors}\nADDR 0x{address:X8}  ERASE";
+		}
+		if (progress < 0.84f) {
+			return $"ADDR 0x{address:X8}  SEC {sector:D3}/{TotalSectors}\nWORD 0x{NextUint():X8}  WRITE";
+		}
+		uint endAddress = FlashBaseAddress + ((uint)TotalSectors * SectorSizeBytes);
+		return $"ADDR 0x{endAddress:X8}  SEC {TotalSectors}/{TotalSectors}\nCRC32 0x{_finalCrc:X8}  OK";
 	}
 
 	private uint NextUint() {

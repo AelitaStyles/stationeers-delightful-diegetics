@@ -199,16 +199,22 @@ internal sealed class ProgrammableChipMotherboardAdapter : ConsoleBoardAdapter {
 	}
 
 	private void OnScriptOpenedFromDialog(string code, string fullTitle, string dirName, bool fromBackup) {
+		string raw = code ?? string.Empty;
 		_currentBufferName = fullTitle;
 		_currentScriptDirName = dirName;
-		_savedBufferSnapshot = code;
-		_lastBoardCode = code;
-		_editorView?.SetBufferCode(code);
+		bool truncated = _editorView != null && _editorView.SetBufferCode(raw);
+		string loaded = _editorView != null ? _editorView.BufferValue : raw;
+		_savedBufferSnapshot = truncated ? raw : loaded;
+		_lastBoardCode = loaded;
 		if (_pcmBoard != null) {
-			_pcmBoard.SetSourceCode(code);
+			_pcmBoard.SetSourceCode(loaded);
 			_pcmBoard.SendUpdate();
 		}
-		_editorView?.SetStatusMessage(fromBackup ? $"Restored {fullTitle}" : $"Opened {fullTitle}", 3f);
+		string status = fromBackup ? $"Restored {fullTitle}" : $"Opened {fullTitle}";
+		if (truncated) {
+			status += " (truncated at 128 KB)";
+		}
+		_editorView?.SetStatusMessage(status, truncated ? 5f : 3f);
 		CloseFilesView();
 	}
 
@@ -242,12 +248,13 @@ internal sealed class ProgrammableChipMotherboardAdapter : ConsoleBoardAdapter {
 			return;
 		}
 		string imported = holder.GetSourceCode() ?? string.Empty;
-		_pcmBoard.SetSourceCode(imported);
-		_pcmBoard.SendUpdate();
-		_lastBoardCode = imported;
 		_currentBufferName = "Buffer";
 		_launcherView?.Refresh(imported);
 		_editorView?.SetBufferCode(imported);
+		string loaded = _editorView != null ? _editorView.BufferValue : imported;
+		_pcmBoard.SetSourceCode(loaded);
+		_pcmBoard.SendUpdate();
+		_lastBoardCode = loaded;
 		_editorView?.SetStatusMessage("Imported from chip", 2.5f);
 		_editorView?.RefreshLive(_currentBufferName, _currentScriptDirName, _savedBufferSnapshot);
 		ConsoleBoardHost.NotifyDirty(_pcmBoard);

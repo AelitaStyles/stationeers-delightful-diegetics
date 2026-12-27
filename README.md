@@ -31,7 +31,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). AI tools are used for C# coding assistan
 
 - Template based on [stationeers-example-mod](https://github.com/aproposmath/stationeers-example-mod) by [aproposmath](https://github.com/aproposmath).
 - IC10 editor concepts and file format compatibility informed by [StationeersIC10Editor](https://github.com/aproposmath/StationeersIC10Editor) by [aproposmath](https://github.com/aproposmath) (MIT).
-- **Visor icons**: Utility icons adapted from [Pictogrammers Material Design Icons](https://pictogrammers.com/library/mdi/) (Apache 2.0); gas, fluid, avionics, and hazard glyphs generated in C# via `Stationeers.UiKit` (MIT).
+- **Visor & medical monitor icons**: Human-made Signage/ISO PNGs and icons adapted from [Pictogrammers Material Design Icons](https://pictogrammers.com/library/mdi/) (Apache 2.0); avionics prograde/retrograde reticles and tiling hazard stripes generated in C# via `Stationeers.UiKit` (MIT).
 - **Sensory audio**:
   - CC-BY 4.0: [Old PC startup / POST beep (#262223)](https://freesound.org/people/magedu/sounds/262223/) by [magedu](https://freesound.org/people/magedu/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), trimmed and faded).
   - CC0 / Public Domain: [*small cough.wav*](https://freesound.org/people/digiella/sounds/701403/) by digiella (CC0 1.0), [FilmCow Recorded SFX](https://filmcow.itch.io/filmcow-sfx) by Jason Steele (CC0), and Freesound Community (*stomach-growl-pish_01*, CC0 / Pixabay License).

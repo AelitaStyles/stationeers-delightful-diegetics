@@ -190,17 +190,19 @@ internal sealed class VisorEffectsUpdater {
 		float suitWearRatio
 	) {
 		if (ui?.Host?.CanvasRect == null) return;
-		if (WorldManager.IsGamePaused || (!exposed && !budgetSuitMode)) {
+		if (WorldManager.IsGamePaused || !SensoryConfig.EffectiveSensoryMotionEffects || (!exposed && !budgetSuitMode)) {
 			ui.Host.CanvasRect.anchoredPosition = Vector2.zero;
 			return;
 		}
 
 		float t = Time.unscaledTime;
-		Vector2 offset = exposed ? ComputeStormJitter(t, windIntensity, emIntensity) : Vector2.zero;
-		if (budgetSuitMode && SensoryConfig.EffectiveSensoryMotionEffects) {
-			offset.x += ComputeBudgetFlybackTick(t, suitWearRatio);
+		Vector2 offsetPx = exposed ? ComputeStormJitter(t, windIntensity, emIntensity) : Vector2.zero;
+		if (budgetSuitMode) {
+			offsetPx.x += ComputeBudgetFlybackTick(t, suitWearRatio);
 		}
-		ui.Host.CanvasRect.anchoredPosition = offset;
+		// CanvasRect sits directly under the 1:1 world-metre Pivot; convert virtual UI pixels to local metres.
+		float pxToMeters = ui.Host.CanvasRect.localScale.x;
+		ui.Host.CanvasRect.anchoredPosition = offsetPx * pxToMeters;
 	}
 
 	/// <summary>

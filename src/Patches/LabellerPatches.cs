@@ -29,23 +29,19 @@ internal static class LabellerPatches {
 		LabellerScreenController.EnsureAttached(__instance);
 	}
 
-	/// <summary>Intercepts Labeller rename actions for inline monochrome LCD editing, yielding to Signage pickers.</summary>
+	/// <summary>Intercepts Labeller rename actions for inline monochrome LCD editing, yielding to Signage and higher-priority patches.</summary>
 	[HarmonyPatch(typeof(Labeller), nameof(Labeller.Rename))]
 	[HarmonyPrefix]
-	[HarmonyPriority(Priority.High)]
-	private static bool LabellerRenamePrefix(Labeller __instance, Thing thing) {
+	[HarmonyPriority(Priority.Low)]
+	private static bool LabellerRenamePrefix(Labeller __instance, Thing thing, bool __runOriginal) {
 		if (!CanInterceptLabeller(__instance) || thing == null) {
-			return true;
+			return __runOriginal;
+		}
+		if (TryYieldToExternalRename(__instance, thing, __runOriginal)) {
+			return false;
 		}
 		if (ModalWindowBase.IsAnyModalOpen || SignageCompat.IsPickerOpenOrRecentlyClosed()) {
 			return false;
-		}
-
-		SignageLabellerTarget signageTarget = SignageCompat.ClassifyTarget(thing);
-		if (signageTarget == SignageLabellerTarget.CustomPicker) {
-			// Yield to Signage's SignPickerUI / PicturePickerUI / DoorLabelUI, and show SIGN LINK / IMG LINK on the LCD.
-			LabellerScreenController.EnsureAttached(__instance)?.NotifyExternalLink(thing);
-			return true;
 		}
 
 		LabellerScreenController controller = LabellerScreenController.EnsureAttached(__instance);
@@ -53,14 +49,18 @@ internal static class LabellerPatches {
 			return true;
 		}
 
-		controller.BeginRename(thing, isPlainSignageSign: signageTarget == SignageLabellerTarget.PlainTextSign);
+		controller.BeginRename(thing);
 		return false;
 	}
 
 	/// <summary>Intercepts Labeller numeric value edits for inline monochrome LCD editing.</summary>
 	[HarmonyPatch(typeof(Labeller), nameof(Labeller.Set))]
 	[HarmonyPrefix]
-	private static bool LabellerSetPrefix(Labeller __instance, ISetable setable, LogicType logicType) {
+	[HarmonyPriority(Priority.Low)]
+	private static bool LabellerSetPrefix(Labeller __instance, ISetable setable, LogicType logicType, bool __runOriginal) {
+		if (!__runOriginal) {
+			return false;
+		}
 		if (!CanInterceptLabeller(__instance) || setable == null) {
 			return true;
 		}
@@ -75,6 +75,16 @@ internal static class LabellerPatches {
 
 		controller.BeginSetValue(setable, logicType);
 		return false;
+	}
+
+	/// <summary>Yields to Signage or any higher-priority rename prefix, updating the idle LCD link state when Signage owns <paramref name="thing"/>.</summary>
+	private static bool TryYieldToExternalRename(Labeller labeller, Thing thing, bool runOriginal) {
+		bool isSignageTarget = SignageCompat.HandlesLabellerRename(thing);
+		if (isSignageTarget) {
+			LabellerScreenController.EnsureAttached(labeller)?.NotifyExternalLink(thing);
+			return true;
+		}
+		return !runOriginal;
 	}
 
 	/// <summary>Returns whether the diegetic Labeller screen is active and the local player has authority over <paramref name="labeller"/>.</summary>

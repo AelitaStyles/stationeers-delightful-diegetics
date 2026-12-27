@@ -363,6 +363,9 @@ internal sealed class LabellerLcdInput {
 				? (text, charIndex, addedChar) => validator(text, charIndex, addedChar)
 				: null;
 			_inputField = LabellerInputFactory.Create(surfaceRoot, tmpValidator, OnTextPreRender);
+			if (_inputField != null) {
+				UiAssets.ApplyCleanFont(_inputField.textComponent);
+			}
 			_caretMovedBehindText = false;
 		}
 		if (_inputField == null) {

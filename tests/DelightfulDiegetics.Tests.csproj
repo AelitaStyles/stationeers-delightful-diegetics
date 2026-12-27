@@ -41,5 +41,6 @@
 		<Compile Include="../src/Doors/DoorPermissions.cs" Link="Source/DoorPermissions.cs" />
 		<Compile Include="../src/Airlocks/LogicAirlockPolicy.cs" Link="Source/LogicAirlockPolicy.cs" />
 		<Compile Include="../src/Boards/Rocket/CrewModuleScreenMaths.cs" Link="Source/CrewModuleScreenMaths.cs" />
+		<Compile Include="../src/Tools/LabellerScrewQuery.cs" Link="Source/LabellerScrewQuery.cs" />
 	</ItemGroup>
 </Project>

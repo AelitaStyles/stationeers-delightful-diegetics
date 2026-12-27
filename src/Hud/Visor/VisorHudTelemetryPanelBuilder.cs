@@ -81,7 +81,7 @@ internal static class VisorHudTelemetryPanelBuilder {
 		ui.SuitStripRow = suitStrip;
 		ui.BatteryItem = VisorHudUiPrimitives.AddInlineMetric(suitStrip.transform, "Battery", VisorIconSprites.Battery, opticalHeight: 15.5f, pipWidth: 4f, pipHeight: 10f, rowHeight: 20f, valueFontSize: VisorHudBuilder.FontSecondary);
 		VisorHudUiPrimitives.AddFlexibleSpacer(suitStrip.transform);
-		ui.AirItem = VisorHudUiPrimitives.AddInlineMetric(suitStrip.transform, "Air", VisorIconSprites.AirO2, opticalHeight: 15.5f, pipWidth: 4f, pipHeight: 10f, rowHeight: 20f, valueFontSize: VisorHudBuilder.FontSecondary);
+		ui.AirItem = VisorHudUiPrimitives.AddInlineMetric(suitStrip.transform, "Air", VisorIconSprites.AirO2, opticalHeight: 16.5f, pipWidth: 4f, pipHeight: 10f, rowHeight: 20f, valueFontSize: VisorHudBuilder.FontSecondary);
 		VisorHudUiPrimitives.AddFlexibleSpacer(suitStrip.transform);
 		ui.WasteItem = VisorHudUiPrimitives.AddInlineMetric(suitStrip.transform, "Waste", VisorIconSprites.WasteCO2, opticalHeight: 16.5f, pipWidth: 4f, pipHeight: 10f, rowHeight: 20f, valueFontSize: VisorHudBuilder.FontSecondary);
 	}
@@ -184,7 +184,7 @@ internal static class VisorHudTelemetryPanelBuilder {
 		stackVlg.childAlignment = TextAnchor.MiddleRight;
 
 		ui.FoodItem = VisorHudUiPrimitives.AddInlineMetric(vitalsStack.transform, "Food", VisorIconSprites.Food, opticalHeight: 15.0f, minSlotWidth: 13.0f, pipWidth: 4f, pipHeight: 8.5f, rowHeight: 15f);
-		ui.WaterItem = VisorHudUiPrimitives.AddInlineMetric(vitalsStack.transform, "Water", VisorIconSprites.Water, opticalHeight: 13.0f, minSlotWidth: 13.0f, pipWidth: 4f, pipHeight: 8.5f, rowHeight: 14f);
+		ui.WaterItem = VisorHudUiPrimitives.AddInlineMetric(vitalsStack.transform, "Water", VisorIconSprites.Water, opticalHeight: 14.5f, minSlotWidth: 13.0f, pipWidth: 4f, pipHeight: 8.5f, rowHeight: 14f);
 	}
 
 	/// <summary>Creates a preferred-width primary visor text readout.</summary>

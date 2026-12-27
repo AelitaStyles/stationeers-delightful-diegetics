@@ -6,7 +6,7 @@
 	<ModID>stationeers-delightful-diegetics</ModID>
 	<Name>Delightful Diegetics</Name>
 	<Author>Snowy</Author>
-	<Version>1.2.9</Version>
+	<Version>1.3.0</Version>
 	<Description>[h1]Delightful Diegetics[/h1]
 
 		Replaces 2D HUD panels and popups with in-world displays and sensory health cues.
@@ -45,6 +45,16 @@
 		[b]AI Disclosure:[/b] Designed and tested by me with human-made assets; AI is only used for C# coding assistance and every line is reviewed. If it breaks, yell at me and I'll fix it.
 	</Description>
 	<ChangeLog>
+		[h3]Version 1.3.0:[/h3]
+		[list]
+		[*]Added an in-world Labeller LCD screw picker for selecting devices on logic screws, sorted by distance (with Modular Consoles support and a mod config toggle; yields to ImprovedLabeller)
+		[*]Added an optional Auto-Close setting (Off / 3s / 5s / 10s) to standalone diegetic door settings
+		[*]Refreshed and virtualised the Atmos Analyser and Network Analyser tablet cartridge screens for smoother performance and cleaner readouts on large bases
+		[*]Updated Signage compatibility so the diegetic Labeller yields cleanly to Signage's editor modals while showing a live SIGN LINK / IMG LINK status indicator
+		[*]Fixed the in-world IC10 editor truncating raw scripts at 16 KB even when minification would fit them within the target chip limit (raised raw editor buffer to 128 KB)
+		[*]Fixed visor HUD storm and Emergency Suit jitter offsetting the WorldSpace canvas in metres instead of UI pixels (and respected the motion-effects toggle for storm jitter)
+		[/list]
+
 		[h3]Version 1.2.9:[/h3]
 		[list]
 		[*]Improved compatibility between diegetic door panels and third-party door and airlock mods

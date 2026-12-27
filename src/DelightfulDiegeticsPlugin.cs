@@ -57,6 +57,8 @@ public sealed class DelightfulDiegeticsPlugin : BaseUnityPlugin {
 
 			HarmonyInstance = new Harmony(PluginGuid);
 			HarmonyInstance.PatchAll();
+			ModularConsoleLabellerCompat.TryPatch(HarmonyInstance);
+			Lifecycle.OnPrefabsLoaded(() => ModularConsoleLabellerCompat.TryPatch(HarmonyInstance));
 			Lifecycle.Patch(HarmonyInstance, ex => Log?.LogError($"Error during lifecycle reset: {ex}"));
 			DeviceScreenInputHooks.Patch(HarmonyInstance);
 		} catch (Exception ex) {

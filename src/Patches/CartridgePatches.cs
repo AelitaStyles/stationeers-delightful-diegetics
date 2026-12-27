@@ -57,8 +57,58 @@ internal static class CartridgePatches {
 				}
 				return false;
 			}
-			return true;
+			return !CartridgeScreenHost.IsOverlayActiveOrAttach(__instance);
 		}
+	}
+
+	/// <summary>
+	/// Skips vanilla <see cref="NetworkAnalyser.OnPreScreenUpdate"/> string concatenation when
+	/// our UIKit overlay is active, keeping only <c>_scannedNetwork</c> up to date.
+	/// </summary>
+	[HarmonyPatch(typeof(NetworkAnalyser), nameof(NetworkAnalyser.OnPreScreenUpdate))]
+	private static class NetworkAnalyserPreScreenUpdatePatch {
+		/// <summary>Updates <c>_scannedNetwork</c> without building the unused vanilla rich-text device dump.</summary>
+		[HarmonyPrefix]
+		private static bool Prefix(NetworkAnalyser __instance) {
+			if (GameManager.IsBatchMode || ReferenceEquals(__instance, null)) {
+				return true;
+			}
+			if (!CartridgeScreenHost.TryGet(__instance, out CartridgeScreenHost host)
+				|| ReferenceEquals(host, null)
+				|| !host.IsOverlayActive) {
+				return true;
+			}
+			if (__instance._isActiveHand) {
+				Tablet tablet = __instance.Tablet;
+				__instance._scannedNetwork = !ReferenceEquals(tablet, null) && ReferenceEquals(tablet.Cartridge, __instance)
+					? __instance.GetScannedNetwork()
+					: null;
+			}
+			return false;
+		}
+	}
+
+	/// <summary>
+	/// Skips hidden vanilla <see cref="NetworkAnalyser.OnScreenUpdate"/> TMP layout rebuilds while our overlay is active.
+	/// </summary>
+	[HarmonyPatch(typeof(NetworkAnalyser), nameof(NetworkAnalyser.OnScreenUpdate))]
+	private static class NetworkAnalyserScreenUpdatePatch {
+		/// <summary>Returns <c>false</c> when our UIKit overlay handles rendering.</summary>
+		[HarmonyPrefix]
+		private static bool Prefix(NetworkAnalyser __instance) =>
+			!CartridgeScreenHost.IsOverlayActiveOrAttach(__instance);
+	}
+
+	/// <summary>
+	/// Skips hidden vanilla <see cref="AtmosAnalyser.OnScreenUpdate"/> (<c>PrepareText</c>, per-gas
+	/// async symbol updates, and <c>MoleGrid</c> layout rebuilds) while our overlay is active.
+	/// </summary>
+	[HarmonyPatch(typeof(AtmosAnalyser), nameof(AtmosAnalyser.OnScreenUpdate))]
+	private static class AtmosAnalyserScreenUpdatePatch {
+		/// <summary>Returns <c>false</c> when our UIKit overlay handles rendering.</summary>
+		[HarmonyPrefix]
+		private static bool Prefix(AtmosAnalyser __instance) =>
+			!CartridgeScreenHost.IsOverlayActiveOrAttach(__instance);
 	}
 
 	/// <summary>
@@ -200,26 +250,21 @@ internal static class CartridgePatches {
 	}
 
 	/// <summary>
-	/// Ensures utility cartridge overlays attach and refresh when <see cref="Cartridge.OnScreenUpdate"/> runs.
+	/// Lazily attaches utility cartridge overlays when <see cref="Cartridge.OnScreenUpdate"/> runs
+	/// without bypassing <see cref="CartridgeScreenAdapter.RefreshInterval"/>.
 	/// </summary>
 	[HarmonyPatch(typeof(Cartridge), nameof(Cartridge.OnScreenUpdate))]
 	private static class CartridgeScreenUpdatePatch {
-		/// <summary>Marks an attached utility cartridge host dirty, or attaches one on the main thread.</summary>
+		/// <summary>Attaches a missing utility cartridge host on the main thread.</summary>
 		[HarmonyPostfix]
 		private static void Postfix(Cartridge __instance) {
-			if (GameManager.IsBatchMode || ReferenceEquals(__instance, null)) {
+			if (GameManager.IsBatchMode || !GameManager.IsMainThread || __instance == null) {
 				return;
 			}
-			if (!GameManager.IsMainThread) {
-				CartridgeScreenHost.NotifyDirty(__instance);
+			if (StationpediaCartridgeBehaviour.TryGet(__instance, out _)) {
 				return;
 			}
-			if (__instance == null || StationpediaCartridgeBehaviour.TryGet(__instance, out _)) {
-				return;
-			}
-			if (CartridgeScreenHost.TryGet(__instance, out CartridgeScreenHost host)) {
-				host.MarkDirty();
-			} else if (__instance.Tablet != null) {
+			if (!CartridgeScreenHost.TryGet(__instance, out _) && __instance.Tablet != null) {
 				CartridgeScreenHost.EnsureAttached(__instance);
 			}
 		}

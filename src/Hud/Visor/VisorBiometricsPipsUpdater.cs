@@ -63,11 +63,8 @@ internal static class VisorBiometricsPipsUpdater {
 	}
 
 	private static void ApplyGasTankIcons(VisorHudBuilder.HudElements ui, bool isZrilian) {
-		ui.AirItem?.SetIcon(isZrilian ? VisorIconSprites.AirH2 : VisorIconSprites.AirO2, opticalHeight: 15.5f);
-		ui.WasteItem?.SetIcon(
-			isZrilian ? VisorIconSprites.WasteN2O : VisorIconSprites.WasteCO2,
-			opticalHeight: isZrilian ? 15.0f : 16.5f
-		);
+		ui.AirItem?.SetIcon(isZrilian ? VisorIconSprites.AirH2 : VisorIconSprites.AirO2, opticalHeight: 16.5f);
+		ui.WasteItem?.SetIcon(isZrilian ? VisorIconSprites.WasteN2O : VisorIconSprites.WasteCO2, opticalHeight: 16.5f);
 	}
 
 	private static void ApplyBiometricsRowIcons(VisorHudBuilder.HudElements ui, bool isRobot) {
@@ -76,7 +73,7 @@ internal static class VisorBiometricsPipsUpdater {
 			ui.WaterItem?.SetIcon(VisorIconSprites.LogicChip, opticalHeight: 15.5f, minSlotWidth: 15.5f);
 		} else {
 			ui.FoodItem?.SetIcon(VisorIconSprites.Food, opticalHeight: 15.0f, minSlotWidth: 13.0f);
-			ui.WaterItem?.SetIcon(VisorIconSprites.Water, opticalHeight: 13.0f, minSlotWidth: 13.0f);
+			ui.WaterItem?.SetIcon(VisorIconSprites.Water, opticalHeight: 14.5f, minSlotWidth: 13.0f);
 		}
 	}
 

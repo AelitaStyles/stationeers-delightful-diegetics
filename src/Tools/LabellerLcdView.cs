@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using Assets.Scripts;
 using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Items;
@@ -193,7 +194,7 @@ internal static class LabellerLcdCanvasBuilder {
 		canvasRect.sizeDelta = new Vector2(refWidth, refHeight);
 
 		Transform surfaceRoot = MonochromeLcdBuilder.CreateSurface(
-			canvasGo.transform, "LcdSurface", spacing: 2f, padding: new RectOffset(10, 10, 8, 8)).transform;
+			canvasGo.transform, "LcdSurface", spacing: 2f, padding: new RectOffset(10, 10, 6, 6)).transform;
 
 		BuildStatusHeaderBar(surfaceRoot, out TextMeshProUGUI headerLabel, out TextMeshProUGUI batteryLabel, out Image[] batterySegments);
 		BuildIdleBody(surfaceRoot, out GameObject idleBodyRoot, out TextMeshProUGUI idlePrimaryLabel, out TextMeshProUGUI idleSecondaryLabel);
@@ -223,17 +224,17 @@ internal static class LabellerLcdCanvasBuilder {
 			parent, "StatusHeader", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
 		UiPrimitives.ConfigureHorizontalLayout(
 			barGo.GetComponent<HorizontalLayoutGroup>(), spacing: 6f, alignment: TextAnchor.MiddleLeft);
-		UiPrimitives.SetFixedHeight(barGo.GetComponent<LayoutElement>(), 26f, flexibleWidth: 1f);
+		UiPrimitives.SetFixedHeight(barGo.GetComponent<LayoutElement>(), 24f, flexibleWidth: 1f);
 
-		headerLabel = MonochromeLcdBuilder.CreateLabel(barGo.transform, string.Empty, 17f, muted: true);
+		headerLabel = MonochromeLcdBuilder.CreateLabel(barGo.transform, string.Empty, 18f);
 		LayoutElement headerLe = headerLabel.gameObject.AddComponent<LayoutElement>();
 		headerLe.flexibleWidth = 1f;
-		headerLe.preferredHeight = 26f;
+		headerLe.preferredHeight = 24f;
 
 		batteryLabel = MonochromeLcdBuilder.CreateLabel(
 			barGo.transform, "100%", 18f, alignment: TextAlignmentOptions.MidlineRight);
 		LayoutElement batTextLe = batteryLabel.gameObject.AddComponent<LayoutElement>();
-		batTextLe.preferredHeight = 26f;
+		batTextLe.preferredHeight = 24f;
 
 		(_, batterySegments) = MonochromeLcdBuilder.CreateSegmentedBattery(barGo.transform);
 	}
@@ -274,9 +275,30 @@ internal static class LabellerLcdCanvasBuilder {
 /// </summary>
 internal sealed class LabellerLcdView {
 	private LabellerLcdWidgets _widgets;
+	private readonly LabellerScrewPickerView _screwPicker = new();
 
 	/// <summary>Local rotation aligning canvases flush with the Labeller's tilted LCD face.</summary>
 	public static Quaternion PanelRotation => LabellerLcdCanvasBuilder.PanelRotation;
+
+	/// <summary>Current header string for the monochrome screw picker.</summary>
+	public string ScrewPickerHeader => _screwPicker.FormatHeader();
+
+	/// <summary>Opens the monochrome screw picker inside the LCD body.</summary>
+	public void OpenScrewPicker(string screwLabel, List<ScrewDeviceOption> options, Action<long> onRowConfirmed) =>
+		_screwPicker.Open(_widgets.SurfaceRoot, screwLabel, options, onRowConfirmed);
+
+	/// <summary>Hides the monochrome screw picker.</summary>
+	public void HideScrewPicker() => _screwPicker.Hide();
+
+	/// <summary>Returns the currently highlighted screw device ReferenceId (<c>0</c> = clear), if any.</summary>
+	public bool TryGetSelectedScrewDevice(out long referenceId) => _screwPicker.TryGetSelectedReferenceId(out referenceId);
+
+	/// <summary>Polls screw picker navigation/filter input and updates the status header if changed.</summary>
+	public void TickScrewPicker() {
+		if (_screwPicker.PollInput()) {
+			SetHeaderText(_screwPicker.FormatHeader());
+		}
+	}
 
 	/// <summary>WorldSpace LCD canvas transform used for arm-IK aiming and thumb relaxation.</summary>
 	public Transform ScreenTransform => _widgets.ScreenTransform;

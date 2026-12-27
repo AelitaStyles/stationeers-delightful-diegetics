@@ -287,9 +287,17 @@ public sealed class DiegeticIc10EditorEmbed {
 
 	/// <summary>Replaces the editor buffer text and marks it clean against <paramref name="savedSnapshot"/>.</summary>
 	public void SetBufferCode(string code, string savedSnapshot = null) {
+		if (SetBufferCodeInternal(code, savedSnapshot)) {
+			SetStatusMessage("Truncated at 128 KB editor limit", 5f);
+		}
+	}
+
+	private bool SetBufferCodeInternal(string code, string savedSnapshot) {
 		string text = code ?? string.Empty;
-		_savedSnapshot = savedSnapshot ?? text;
-		_editor?.SetBufferCode(text);
+		bool truncated = _editor != null && _editor.SetBufferCode(text);
+		string loaded = _editor != null ? _editor.BufferValue : text;
+		_savedSnapshot = savedSnapshot ?? (truncated ? text : loaded);
+		return truncated;
 	}
 
 	/// <summary>Displays a transient status toast in the editor status bar.</summary>
@@ -413,10 +421,14 @@ public sealed class DiegeticIc10EditorEmbed {
 
 	private void OnLibraryScriptOpened(string code, string fullTitle, string dirName, bool fromBackup) {
 		_libraryDirName = dirName;
-		SetBufferCode(code);
-		_host.OnBufferChanged?.Invoke(code);
+		bool truncated = SetBufferCodeInternal(code, savedSnapshot: null);
+		_host.OnBufferChanged?.Invoke(BufferValue);
 		CloseLibraryDialog();
-		SetStatusMessage(fromBackup ? $"Restored {fullTitle}" : $"Imported {fullTitle}", 2.5f);
+		string status = fromBackup ? $"Restored {fullTitle}" : $"Imported {fullTitle}";
+		if (truncated) {
+			status += " (truncated at 128 KB)";
+		}
+		SetStatusMessage(status, truncated ? 5f : 2.5f);
 	}
 
 	private void OnLibraryScriptSaved(string fullTitle, string dirName, string code, string leafName) {

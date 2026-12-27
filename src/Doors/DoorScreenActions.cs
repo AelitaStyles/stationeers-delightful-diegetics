@@ -198,6 +198,17 @@ internal static class DoorScreenActions {
 		}
 	}
 
+	/// <summary>Steps the standalone door auto-close delay by <paramref name="delta"/> when permitted.</summary>
+	public static void StepAutoClose(Door door, int delta) {
+		if (!ThingLifetime.IsAlive(door)
+			|| DiegeticAirlockLookup.Resolve(door, out _) != null
+			|| !DiegeticAccessApi.CanAdminister(door, InventoryManager.ParentHuman)) {
+			return;
+		}
+		DoorPermissionSettings updated = DoorPermissionsStore.GetDoor(door.ReferenceId).WithAutoCloseStep(delta);
+		DoorPermissionsStore.SetDoor(door.ReferenceId, updated);
+	}
+
 	/// <summary>Steps the lock clearance level by <paramref name="delta"/> when an admin system is active.</summary>
 	public static void StepLockClearance(Door door, int delta) {
 		if (!ThingLifetime.IsAlive(door) || !DiegeticAccessApi.HasAdminSystem) {
@@ -347,6 +358,7 @@ internal static class DoorScreenActions {
 				thisSideInside: false,
 				doorMode: doorPerms.AccessMode,
 				airlockMode: AirlockLockMode.Open,
+				autoClose: doorPerms.AutoClose,
 				canToggleMode: canAdmin,
 				canAdmin: canAdmin,
 				showClearance: hasAdmin,
@@ -364,6 +376,7 @@ internal static class DoorScreenActions {
 			thisSideInside: doorPerms.IsInsideAirlockChamber(sideIndex),
 			doorMode: DoorAccessMode.Normal,
 			airlockMode: airPerms.LockMode,
+			autoClose: DoorAutoCloseDelay.Off,
 			canToggleMode: canToggleLock,
 			canAdmin: canAdminAirlock,
 			showClearance: hasAdmin,
@@ -380,6 +393,7 @@ internal readonly struct DoorSettingsSnapshot {
 	public readonly bool ThisSideInside;
 	public readonly DoorAccessMode DoorMode;
 	public readonly AirlockLockMode AirlockMode;
+	public readonly DoorAutoCloseDelay AutoClose;
 	public readonly bool CanToggleMode;
 	public readonly bool CanAdmin;
 	public readonly bool ShowClearance;
@@ -392,6 +406,7 @@ internal readonly struct DoorSettingsSnapshot {
 		bool thisSideInside,
 		DoorAccessMode doorMode,
 		AirlockLockMode airlockMode,
+		DoorAutoCloseDelay autoClose,
 		bool canToggleMode,
 		bool canAdmin,
 		bool showClearance,
@@ -403,6 +418,7 @@ internal readonly struct DoorSettingsSnapshot {
 		ThisSideInside = thisSideInside;
 		DoorMode = doorMode;
 		AirlockMode = airlockMode;
+		AutoClose = autoClose;
 		CanToggleMode = canToggleMode;
 		CanAdmin = canAdmin;
 		ShowClearance = showClearance;

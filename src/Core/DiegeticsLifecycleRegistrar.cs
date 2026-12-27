@@ -109,6 +109,7 @@ internal static class DeviceLifecycleRegistrar {
 	public static void EnsureInitialised() {
 		FabricatorScreenManager.EnsureInitialized();
 		DoorScreenManager.EnsureInitialized();
+		DoorAutoCloseManager.EnsureInitialized();
 		AirlockAutoReturnManager.EnsureInitialized();
 		AnalyserScreenManager.EnsureInitialized();
 	}
@@ -122,6 +123,7 @@ internal static class DeviceLifecycleRegistrar {
 		lifecycle.OnClearWorld(StationpediaDataAdapter.ClearCaches);
 		lifecycle.OnClearWorld(FabricatorScreenManager.ClearSessionState);
 		lifecycle.OnClearWorld(DoorScreenManager.ClearSessionState);
+		lifecycle.OnClearWorld(DoorAutoCloseManager.ClearSessionState);
 		lifecycle.OnClearWorld(AirlockAutoReturnManager.ClearSessionState);
 		lifecycle.OnClearWorld(DoorPermissionsStore.Clear);
 		lifecycle.OnClearWorld(DiegeticAirlockLookup.Clear);
@@ -156,6 +158,7 @@ internal static class DeviceLifecycleRegistrar {
 		lifecycle.OnShutdown(StationpediaCartridgeBehaviour.ClearSessionState);
 		lifecycle.OnShutdown(FabricatorScreenManager.Shutdown);
 		lifecycle.OnShutdown(DoorScreenManager.Shutdown);
+		lifecycle.OnShutdown(DoorAutoCloseManager.Shutdown);
 		lifecycle.OnShutdown(AirlockAutoReturnManager.Shutdown);
 		lifecycle.OnShutdown(AnalyserScreenManager.Shutdown);
 	}
@@ -200,6 +203,7 @@ internal static class PrefabAndCompatLifecycleRegistrar {
 		lifecycle.OnShutdown(Ic10ChipLimitsApi.Clear);
 		lifecycle.OnShutdown(CommsModCompat.Reset);
 		lifecycle.OnShutdown(MaydayMedicalCompat.Reset);
+		lifecycle.OnShutdown(ModularConsoleLabellerCompat.Reset);
 		lifecycle.OnShutdown(BiometricsSensorPrefabBuilder.Reset);
 		lifecycle.OnShutdown(AirlockControllerKitPrefabBuilder.Reset);
 		lifecycle.OnShutdown(StationpediaCartridgePrefabBuilder.Reset);

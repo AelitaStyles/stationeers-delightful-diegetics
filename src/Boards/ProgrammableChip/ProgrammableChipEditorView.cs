@@ -123,11 +123,16 @@ internal sealed class ProgrammableChipEditorView {
 	/// <summary>Stores the source map from the latest compile for error line lookups.</summary>
 	public void SetLastCompiledMap(Ic10SourceMap map) => _status.SetLastCompiledMap(map);
 
-	/// <summary>Replaces the code input text without raising change notifications.</summary>
-	public void SetBufferCode(string code) {
-		_codeInput?.SetValue(code ?? string.Empty, notify: false);
+	/// <summary>Replaces the code input text without raising change notifications and returns whether it exceeded the editor buffer limit.</summary>
+	public bool SetBufferCode(string code) {
+		string raw = code ?? string.Empty;
+		_codeInput?.SetValue(raw, notify: false);
 		RefreshLineNumbers();
 		_status.InvalidateBudget();
+		return _codeInput != null
+			&& _codeInput.MaxLength > 0
+			&& raw.Length > _codeInput.MaxLength
+			&& ScreenInlineTextOps.Sanitise(raw, 0, allowNewlines: true).Length > BufferValue.Length;
 	}
 
 	/// <summary>Closes any open menu and removes focus from the code input.</summary>

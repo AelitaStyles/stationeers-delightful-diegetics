@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using Assets.Scripts;
 using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Items;
@@ -30,6 +32,7 @@ internal sealed class LabellerScreenController : MonoBehaviour {
 	private Thing _linkedTarget;
 	private ISetable _targetSetable;
 	private LogicType _targetLogicType;
+	private Action<long> _onSelectDeviceCommit;
 	private int _maxLength = 32;
 	private bool _allowMultiLine;
 	private bool _allowRichText;
@@ -99,19 +102,20 @@ internal sealed class LabellerScreenController : MonoBehaviour {
 	}
 
 	/// <summary>Starts a diegetic rename session on the monochrome LCD.</summary>
-	public void BeginRename(Thing thing, bool isPlainSignageSign) {
+	public void BeginRename(Thing thing) {
 		if (GameManager.IsBatchMode || _labeller == null || thing == null) {
 			return;
 		}
 
 		CancelEdit(playSound: false);
 
-		_editMode = isPlainSignageSign ? LabellerEditMode.SignText : LabellerEditMode.Rename;
+		bool isSign = thing is Sign;
+		_editMode = isSign ? LabellerEditMode.SignText : LabellerEditMode.Rename;
 		_targetThing = thing;
 		_targetSetable = null;
-		_allowMultiLine = isPlainSignageSign;
-		_allowRichText = LabellerEditActions.AllowsRichText(thing, isPlainSignageSign);
-		_maxLength = isPlainSignageSign ? 128 : 32;
+		_allowMultiLine = isSign;
+		_allowRichText = LabellerEditActions.AllowsRichText(thing);
+		_maxLength = isSign ? 128 : 32;
 		_fallbackName = LabellerEditActions.ResolveFallbackName(thing);
 
 		OpenEditSession(LabellerEditActions.Truncate(thing.DisplayName, _maxLength));
@@ -137,9 +141,45 @@ internal sealed class LabellerScreenController : MonoBehaviour {
 		OpenEditSession(LabellerEditActions.FormatInitialLogicValue(setable, logicType));
 	}
 
-	/// <summary>Commits the current edit text and lowers the Labeller.</summary>
+	/// <summary>Starts a diegetic device screw selection session on the monochrome LCD.</summary>
+	public void BeginSelectDevice(string screwLabel, List<ScrewDeviceOption> options, Action<long> onCommit) {
+		if (GameManager.IsBatchMode || _labeller == null || options == null || options.Count == 0) {
+			return;
+		}
+
+		CancelEdit(playSound: false);
+
+		_editMode = LabellerEditMode.SelectDevice;
+		_targetThing = null;
+		_targetSetable = null;
+		_onSelectDeviceCommit = onCommit;
+		_allowMultiLine = false;
+		_allowRichText = false;
+		_openFrame = Time.frameCount;
+
+		SetActiveEditor(this);
+		_labeller.PlaySound(Animator.StringToHash("Label"));
+		_hardware.BeginScrewPickerModal(
+			transform,
+			getOpenFrame: () => _openFrame,
+			onSubmit: SubmitEdit,
+			onCancel: () => CancelEdit(playSound: true)
+		);
+		_hardware.LcdView.OpenScrewPicker(screwLabel, options, CommitScrewSelection);
+		RefreshDisplay();
+	}
+
+	/// <summary>Commits the current edit text or highlighted screw device and lowers the Labeller.</summary>
 	internal void SubmitEdit() {
 		if (_editMode == LabellerEditMode.None) {
+			return;
+		}
+		if (_editMode == LabellerEditMode.SelectDevice) {
+			if (_hardware.LcdView.TryGetSelectedScrewDevice(out long chosenId)) {
+				CommitScrewSelection(chosenId);
+			} else {
+				CancelEdit(playSound: true);
+			}
 			return;
 		}
 
@@ -160,6 +200,14 @@ internal sealed class LabellerScreenController : MonoBehaviour {
 		if (committed) {
 			RefreshDisplay();
 		}
+	}
+
+	/// <summary>Commits a chosen screw device ReferenceId and lowers the Labeller.</summary>
+	private void CommitScrewSelection(long chosenReferenceId) {
+		Action<long> onCommit = _onSelectDeviceCommit;
+		CloseEditState();
+		onCommit?.Invoke(chosenReferenceId);
+		RefreshDisplay();
 	}
 
 	/// <summary>Cancels the active edit session and lowers the Labeller.</summary>
@@ -277,7 +325,7 @@ internal sealed class LabellerScreenController : MonoBehaviour {
 		}
 
 		bool isEditing = _editMode != LabellerEditMode.None;
-		if (isEditing) {
+		if (isEditing && _editMode != LabellerEditMode.SelectDevice) {
 			_hardware.SyncActiveEditScroll(_allowMultiLine);
 		}
 		_hardware.ApplyInspectAndThumbIk(_labeller, wantLocalInspect: isEditing);
@@ -290,7 +338,11 @@ internal sealed class LabellerScreenController : MonoBehaviour {
 			return;
 		}
 
-		_hardware.TickActiveEdit();
+		if (_editMode == LabellerEditMode.SelectDevice) {
+			_hardware.TickScrewPicker();
+		} else {
+			_hardware.TickActiveEdit();
+		}
 		if (Time.unscaledTime >= _nextIdlePollTime) {
 			_nextIdlePollTime = Time.unscaledTime + IdlePollIntervalSeconds;
 			_hardware.RefreshBatteryReadout(_labeller);
@@ -317,7 +369,7 @@ internal sealed class LabellerScreenController : MonoBehaviour {
 
 	/// <summary>Refreshes inverted selection ink and single-line viewport scroll before canvas render.</summary>
 	private void OnWillRenderCanvases() {
-		if (_editMode != LabellerEditMode.None) {
+		if (_editMode != LabellerEditMode.None && _editMode != LabellerEditMode.SelectDevice) {
 			_hardware.OnWillRenderCanvases(_allowMultiLine);
 		}
 	}
@@ -348,6 +400,7 @@ internal sealed class LabellerScreenController : MonoBehaviour {
 		_editMode = LabellerEditMode.None;
 		_targetThing = null;
 		_targetSetable = null;
+		_onSelectDeviceCommit = null;
 		_hardware.CloseEditSession();
 		RefreshDisplay();
 	}
@@ -364,8 +417,19 @@ internal sealed class LabellerScreenController : MonoBehaviour {
 		bool enabled = DiegeticsConfig.IsDiegeticLabellerScreenEnabled;
 		bool showScreen = enabled && poweredOn;
 		bool isEditing = showScreen && _editMode != LabellerEditMode.None;
-		string editHeader = isEditing ? LabellerEditActions.FormatEditHeader(_editMode, _targetLogicType) : string.Empty;
+		string editHeader = ResolveEditHeader(isEditing);
 
 		_hardware.RefreshDisplay(_labeller, enabled, showScreen, isEditing, editHeader, ref _linkedTarget);
+	}
+
+	/// <summary>Returns the monochrome header text for the currently active edit mode.</summary>
+	private string ResolveEditHeader(bool isEditing) {
+		if (!isEditing) {
+			return string.Empty;
+		}
+		if (_editMode == LabellerEditMode.SelectDevice) {
+			return _hardware.LcdView.ScrewPickerHeader;
+		}
+		return LabellerEditActions.FormatEditHeader(_editMode, _targetLogicType);
 	}
 }
