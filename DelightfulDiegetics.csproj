@@ -6,16 +6,21 @@
 -->
 <Project Sdk="Microsoft.NET.Sdk">
 	<Import Project="DelightfulDiegetics.props" />
-	<Import Project="Template/Template.props" />
-	<Import Project="Template/FindStationeers.props" />
+	<PropertyGroup>
+		<StationeersBuildKitDir Condition="'$(StationeersBuildKitDir)' == ''">../stationeers-buildkit</StationeersBuildKitDir>
+	</PropertyGroup>
+	<Import Project="$(StationeersBuildKitDir)/StationeersBuildKit.Mod.props" />
 	<PropertyGroup>
 		<StationeersUiKitDir Condition="'$(StationeersUiKitDir)' == ''">../stationeers-uikit</StationeersUiKitDir>
+		<StationeersScreenKitDir Condition="'$(StationeersScreenKitDir)' == ''">../stationeers-screenkit</StationeersScreenKitDir>
 		<StationeersPrefabKitDir Condition="'$(StationeersPrefabKitDir)' == ''">../stationeers-prefabkit</StationeersPrefabKitDir>
+		<StationeersPrefabKitLogicUnits>true</StationeersPrefabKitLogicUnits>
 		<StationeersModKitDir Condition="'$(StationeersModKitDir)' == ''">../stationeers-modkit</StationeersModKitDir>
 		<StationeersSensoryKitDir Condition="'$(StationeersSensoryKitDir)' == ''">../stationeers-sensorykit</StationeersSensoryKitDir>
 		<StationeersCompilerDir Condition="'$(StationeersCompilerDir)' == ''">../stationeers-compiler</StationeersCompilerDir>
 	</PropertyGroup>
 	<Import Project="$(StationeersUiKitDir)/StationeersUiKit.props" Condition="Exists('$(StationeersUiKitDir)/StationeersUiKit.props')" />
+	<Import Project="$(StationeersScreenKitDir)/StationeersScreenKit.props" Condition="Exists('$(StationeersScreenKitDir)/StationeersScreenKit.props')" />
 	<Import Project="$(StationeersPrefabKitDir)/StationeersPrefabKit.props" Condition="Exists('$(StationeersPrefabKitDir)/StationeersPrefabKit.props')" />
 	<Import Project="$(StationeersModKitDir)/StationeersModKit.props" Condition="Exists('$(StationeersModKitDir)/StationeersModKit.props')" />
 	<Import Project="$(StationeersSensoryKitDir)/StationeersSensoryKit.props" Condition="Exists('$(StationeersSensoryKitDir)/StationeersSensoryKit.props')" />

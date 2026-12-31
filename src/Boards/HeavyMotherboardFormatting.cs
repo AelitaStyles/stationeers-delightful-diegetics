@@ -29,22 +29,6 @@ internal static class HeavyMotherboardFormatting {
 		return mins.ToString(CultureInfo.InvariantCulture) + ":" + secs.ToString("00", CultureInfo.InvariantCulture);
 	}
 
-	/// <summary>Formats compact landing pad requirements for a trader contact row.</summary>
-	public static string FormatTraderRequirements(string padSize, int runwayLength, bool requiresRunway, bool requiresO2) {
-		string size = string.IsNullOrWhiteSpace(padSize) ? string.Empty : padSize.Trim().ToUpperInvariant();
-		string runway = requiresRunway && runwayLength > 0 ? $"RWY {runwayLength}m" : string.Empty;
-		string o2 = requiresO2 ? "O2" : string.Empty;
-
-		string result = size;
-		if (runway.Length > 0) {
-			result = result.Length > 0 ? result + "  " + runway : runway;
-		}
-		if (o2.Length > 0) {
-			result = result.Length > 0 ? result + "  " + o2 : o2;
-		}
-		return result;
-	}
-
 	/// <summary>Clamps map zoom scale to the supported range and formats it as a percentage label.</summary>
 	public static float ClampMapZoom(float zoom, float minZoom = 0.9f, float maxZoom = 3.0f) =>
 		ThingLifetime.SanitizeFloat(zoom, 1f, minZoom, maxZoom);

@@ -5,21 +5,10 @@
 -->
 <Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
-		<TargetFramework>net10.0</TargetFramework>
-		<RollForward>Major</RollForward>
-		<LangVersion>latest</LangVersion>
-		<IsPackable>false</IsPackable>
-		<IsTestProject>true</IsTestProject>
+		<TestKitUnityCore>true</TestKitUnityCore>
 	</PropertyGroup>
 
-	<ItemGroup>
-		<PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
-		<PackageReference Include="xunit" Version="2.9.3" />
-		<PackageReference Include="xunit.runner.visualstudio" Version="2.8.2">
-			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-			<PrivateAssets>all</PrivateAssets>
-		</PackageReference>
-	</ItemGroup>
+	<Import Project="../../stationeers-testkit/StationeersTestKit.props" />
 
 	<ItemGroup>
 		<Compile Include="../src/Hud/CommsTextFormatter.cs" Link="Source/CommsTextFormatter.cs" />
@@ -33,7 +22,8 @@
 		<Compile Include="../../stationeers-modkit/src/Core/ThingLifetime.Pure.cs" Link="Source/ThingLifetime.Pure.cs" />
 		<Compile Include="../../stationeers-modkit/src/Core/UnitFormatting.cs" Link="Source/UnitFormatting.cs" />
 		<Compile Include="../../stationeers-uikit/src/Core/UiTextFormatter.NoParse.cs" Link="Source/UiTextFormatter.NoParse.cs" />
-		<Compile Include="../../stationeers-uikit/src/Screens/Core/ScreenAspectLayout.cs" Link="Source/ScreenAspectLayout.cs" />
+		<Compile Include="../../stationeers-uikit/src/Core/UiMediaLayout.cs" Link="Source/UiMediaLayout.cs" />
+		<Compile Include="../../stationeers-screenkit/src/Core/ScreenAspectLayout.cs" Link="Source/ScreenAspectLayout.cs" />
 		<Compile Include="../src/Cartridges/CartridgeFormatting.cs" Link="Source/CartridgeFormatting.cs" />
 		<Compile Include="../src/Analysers/AnalyserFormatting.cs" Link="Source/AnalyserFormatting.cs" />
 		<Compile Include="../src/Cartridges/MedicalFormatting.cs" Link="Source/MedicalFormatting.cs" />
@@ -42,5 +32,7 @@
 		<Compile Include="../src/Airlocks/LogicAirlockPolicy.cs" Link="Source/LogicAirlockPolicy.cs" />
 		<Compile Include="../src/Boards/Rocket/CrewModuleScreenMaths.cs" Link="Source/CrewModuleScreenMaths.cs" />
 		<Compile Include="../src/Tools/LabellerScrewQuery.cs" Link="Source/LabellerScrewQuery.cs" />
+		<Compile Include="../src/UI/InlineTextEditorState.cs" Link="Source/InlineTextEditorState.cs" />
+		<Compile Include="../../stationeers-uikit/src/Core/InlineTextOps.cs" Link="Source/InlineTextOps.cs" />
 	</ItemGroup>
 </Project>

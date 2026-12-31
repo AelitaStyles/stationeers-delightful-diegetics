@@ -165,13 +165,18 @@ internal static class DoorScreenActions {
 		DoorPermissionsStore.SetDoor(door.ReferenceId, updated);
 	}
 
-	/// <summary>Sets whether <paramref name="sideIndex"/> faces inside the airlock chamber.</summary>
+	/// <summary>Sets whether <paramref name="sideIndex"/> faces inside the airlock or custom checkpoint chamber.</summary>
 	public static void SetAirlockChamberSide(Door door, int sideIndex, bool thisSideInside) {
 		if (!ThingLifetime.IsAlive(door)) {
 			return;
 		}
 		IDiegeticAirlockController airlock = DiegeticAirlockLookup.Resolve(door, out _);
-		if (airlock == null || !CanAdministerAirlock(door, airlock, InventoryManager.ParentHuman)) {
+		if (airlock != null) {
+			if (!CanAdministerAirlock(door, airlock, InventoryManager.ParentHuman)) {
+				return;
+			}
+		} else if (DiegeticDoorApi.ResolveCustomController(door) == null
+			|| !DiegeticAccessApi.CanAdminister(door, InventoryManager.ParentHuman)) {
 			return;
 		}
 		int insideSide = thisSideInside ? sideIndex : (1 - sideIndex);
@@ -227,8 +232,25 @@ internal static class DoorScreenActions {
 		}
 	}
 
+	/// <summary>Describes the primary open/close pad for a standalone door.</summary>
+	public static DoorPrimaryPadState DescribeNormalOpenPad(Door door, bool hasPower) {
+		if (!hasPower) {
+			return new("OFF", Stationeers.ScreenKit.ScreenVariant.Neutral, interactable: false);
+		}
+		if (door.IsLocked) {
+			return new("LOCKED", Stationeers.ScreenKit.ScreenVariant.Neutral, interactable: true, DoorIconKind.Locked);
+		}
+		if (door.IsOpen) {
+			return new("CLOSE", Stationeers.ScreenKit.ScreenVariant.Neutral, interactable: true);
+		}
+		if (DoorPermissionsStore.GetDoor(door.ReferenceId).AccessMode == DoorAccessMode.Restricted) {
+			return new("RESTRICTED", Stationeers.ScreenKit.ScreenVariant.Accent, interactable: true, DoorIconKind.Locked);
+		}
+		return new("OPEN", Stationeers.ScreenKit.ScreenVariant.Light, interactable: true);
+	}
+
 	/// <summary>Describes the primary action pad for an airlock-controlled door side.</summary>
-	public static (string Title, Stationeers.UiKit.ScreenVariant Variant, bool Interactable, DoorIconKind? Icon) DescribeAirlockPrimaryPad(
+	public static DoorPrimaryPadState DescribeAirlockPrimaryPad(
 		Door door,
 		int sideIndex,
 		IDiegeticAirlockController airlock,
@@ -237,23 +259,23 @@ internal static class DoorScreenActions {
 		bool hasPower
 	) {
 		if (!hasPower) {
-			return ("OFF", Stationeers.UiKit.ScreenVariant.Neutral, false, null);
+			return new("OFF", Stationeers.ScreenKit.ScreenVariant.Neutral, interactable: false);
 		}
 		if (airlock.IsInTransit) {
-			return ("CANCEL", Stationeers.UiKit.ScreenVariant.Warning, DiegeticsConfig.IsSafeAirlockCancelEnabled, null);
+			return new("CANCEL", Stationeers.ScreenKit.ScreenVariant.Warning, DiegeticsConfig.IsSafeAirlockCancelEnabled);
 		}
 		if (!airlock.IsOperable) {
-			return ("NOT\nSET UP", Stationeers.UiKit.ScreenVariant.Neutral, false, null);
+			return new("NOT\nSET UP", Stationeers.ScreenKit.ScreenVariant.Neutral, interactable: false);
 		}
 		if (perms.LockMode == AirlockLockMode.OutOfService) {
-			return ("OUT OF\nSERVICE", Stationeers.UiKit.ScreenVariant.Danger, false, DoorIconKind.Override);
+			return new("OUT OF\nSERVICE", Stationeers.ScreenKit.ScreenVariant.Danger, interactable: false, DoorIconKind.Override);
 		}
 
 		bool isInsideChamber = DoorPermissionsStore.GetDoor(door.ReferenceId).IsInsideAirlockChamber(sideIndex);
 		return DescribeIdleAirlockDoorPad(door, airlock, perms, isExteriorDoor, isInsideChamber);
 	}
 
-	private static (string Title, Stationeers.UiKit.ScreenVariant Variant, bool Interactable, DoorIconKind? Icon) DescribeIdleAirlockDoorPad(
+	private static DoorPrimaryPadState DescribeIdleAirlockDoorPad(
 		Door door,
 		IDiegeticAirlockController airlock,
 		AirlockPermissionSettings perms,
@@ -262,35 +284,42 @@ internal static class DoorScreenActions {
 	) {
 		bool restricted = perms.LockMode == AirlockLockMode.Restricted;
 		if (isInsideChamber) {
-			Stationeers.UiKit.ScreenVariant variant = restricted ? Stationeers.UiKit.ScreenVariant.Accent : airlock.CycleActionVariant;
-			return (airlock.CycleActionLabel, variant, airlock.CanStartCycle, restricted ? DoorIconKind.Locked : null);
+			Stationeers.ScreenKit.ScreenVariant variant = restricted ? Stationeers.ScreenKit.ScreenVariant.Accent : airlock.CycleActionVariant;
+			return new(
+				airlock.CycleActionLabel,
+				variant,
+				airlock.CanStartCycle,
+				restricted ? DoorIconKind.Locked : null,
+				DoorIconKind.Airlock
+			);
 		}
 		if (door.IsOpen) {
-			return ("AIRLOCK", Stationeers.UiKit.ScreenVariant.Neutral, false, DoorIconKind.ArrowIn);
+			return new("AIRLOCK", Stationeers.ScreenKit.ScreenVariant.Neutral, interactable: false, DoorIconKind.ArrowIn, DoorIconKind.Airlock);
 		}
 		if (perms.IsCycleBlockedFromDoor(isExteriorDoor)) {
-			return (
+			return new(
 				DoorPermissionsFormatting.FormatDoorAirlockBlockLabel(perms.LockMode),
-				Stationeers.UiKit.ScreenVariant.Warning,
-				false,
+				Stationeers.ScreenKit.ScreenVariant.Warning,
+				interactable: false,
 				DoorIconKind.Forbidden
 			);
 		}
-		return (
+		return new(
 			"CYCLE\nAIRLOCK",
-			restricted ? Stationeers.UiKit.ScreenVariant.Accent : Stationeers.UiKit.ScreenVariant.Light,
+			restricted ? Stationeers.ScreenKit.ScreenVariant.Accent : Stationeers.ScreenKit.ScreenVariant.Light,
 			airlock.CanStartCycle,
-			restricted ? DoorIconKind.Locked : null
+			restricted ? DoorIconKind.Locked : null,
+			DoorIconKind.Airlock
 		);
 	}
 
 	/// <summary>Describes the access-control button (MkII codes or vanilla colour keys) for <see cref="DoorPermissionsSubView"/>.</summary>
-	public static (bool Visible, string Label, Stationeers.UiKit.ScreenVariant Variant, bool Interactable) DescribeAccessButton(
+	public static (bool Visible, string Label, Stationeers.ScreenKit.ScreenVariant Variant, bool Interactable) DescribeAccessButton(
 		Door door,
 		IDiegeticAirlockController airlock
 	) {
 		if (!ThingLifetime.IsAlive(door) || !door.HasAccessState) {
-			return (false, string.Empty, Stationeers.UiKit.ScreenVariant.Neutral, false);
+			return (false, string.Empty, Stationeers.ScreenKit.ScreenVariant.Neutral, false);
 		}
 		Human actor = InventoryManager.ParentHuman;
 		bool canAdmin = airlock == null
@@ -301,12 +330,12 @@ internal static class DoorScreenActions {
 			string summary = DiegeticAccessApi.DescribeAccessSummary(door);
 			bool hasLock = DiegeticAccessApi.HasAdminLock(door);
 			string label = hasLock && !string.IsNullOrEmpty(summary) ? summary : "ACCESS";
-			return (true, label, Stationeers.UiKit.ScreenVariant.Neutral, canAdmin);
+			return (true, label, Stationeers.ScreenKit.ScreenVariant.Neutral, canAdmin);
 		}
 
 		int granted = DoorAccessColourSubView.CountGrantedKeys(door);
 		string keyLabel = granted > 0 ? $"KEYS ({granted})" : "KEYS";
-		return (true, keyLabel, Stationeers.UiKit.ScreenVariant.Neutral, canAdmin);
+		return (true, keyLabel, Stationeers.ScreenKit.ScreenVariant.Neutral, canAdmin);
 	}
 
 	/// <summary>Returns whether the local player can open the diegetic access editor on <paramref name="door"/>.</summary>
@@ -345,7 +374,7 @@ internal static class DoorScreenActions {
 	}
 
 	/// <summary>Describes the live state for <see cref="DoorPermissionsSubView"/>.</summary>
-	public static DoorSettingsSnapshot DescribeSettings(Door door, int sideIndex, IDiegeticAirlockController airlock) {
+	public static DoorSettingsSnapshot DescribeSettings(Door door, int sideIndex, IDiegeticAirlockController airlock, bool isCustomControlled = false) {
 		Human actor = InventoryManager.ParentHuman;
 		DoorPermissionSettings doorPerms = DoorPermissionsStore.GetDoor(door.ReferenceId);
 		bool hasAdmin = DiegeticAccessApi.HasAdminSystem;
@@ -353,9 +382,10 @@ internal static class DoorScreenActions {
 			bool canAdmin = DiegeticAccessApi.CanAdminister(door, actor);
 			return new DoorSettingsSnapshot(
 				isAirlock: false,
+				isCustomControlled: isCustomControlled,
 				lockThisSide: doorPerms.CanLockFromSide(sideIndex),
 				lockOtherSide: doorPerms.CanLockFromSide(1 - sideIndex),
-				thisSideInside: false,
+				thisSideInside: doorPerms.IsInsideAirlockChamber(sideIndex),
 				doorMode: doorPerms.AccessMode,
 				airlockMode: AirlockLockMode.Open,
 				autoClose: doorPerms.AutoClose,
@@ -371,6 +401,7 @@ internal static class DoorScreenActions {
 		bool canToggleLock = canAdminAirlock || CanUseAirlockLock(door, airlock, actor, airPerms.LockClearance);
 		return new DoorSettingsSnapshot(
 			isAirlock: true,
+			isCustomControlled: false,
 			lockThisSide: false,
 			lockOtherSide: false,
 			thisSideInside: doorPerms.IsInsideAirlockChamber(sideIndex),
@@ -388,6 +419,7 @@ internal static class DoorScreenActions {
 /// <summary>Snapshot of settings state for <see cref="DoorPermissionsSubView"/>.</summary>
 internal readonly struct DoorSettingsSnapshot {
 	public readonly bool IsAirlock;
+	public readonly bool IsCustomControlled;
 	public readonly bool LockThisSide;
 	public readonly bool LockOtherSide;
 	public readonly bool ThisSideInside;
@@ -401,6 +433,7 @@ internal readonly struct DoorSettingsSnapshot {
 
 	public DoorSettingsSnapshot(
 		bool isAirlock,
+		bool isCustomControlled,
 		bool lockThisSide,
 		bool lockOtherSide,
 		bool thisSideInside,
@@ -413,6 +446,7 @@ internal readonly struct DoorSettingsSnapshot {
 		string clearanceText
 	) {
 		IsAirlock = isAirlock;
+		IsCustomControlled = isCustomControlled;
 		LockThisSide = lockThisSide;
 		LockOtherSide = lockOtherSide;
 		ThisSideInside = thisSideInside;

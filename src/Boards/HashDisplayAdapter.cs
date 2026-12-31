@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using Assets.Scripts.Objects.Motherboards;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;

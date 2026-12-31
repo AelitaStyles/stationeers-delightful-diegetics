@@ -6,10 +6,11 @@ using System.Linq;
 using Assets.Scripts;
 using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Items;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using UnityEngine;
 using UnityEngine.UI;
-using DelightfulDiegetics.StationpediaUi;
+using DelightfulDiegetics.StationpediaUI;
 
 namespace DelightfulDiegetics.Cartridges;
 
@@ -111,9 +112,8 @@ internal sealed class StationpediaCartridgeBehaviour : MonoBehaviour {
 			return;
 		}
 
-		bool searchLatched = _ui != null && _ui.IsSearchFocused;
 		bool localInspect = IsLocalActiveHeldTablet()
-			&& (HandheldInspectState.IsLocalInspectInputActive() || searchLatched);
+			&& HandheldInspectState.IsLocalInspectInputActive(_cartridge.RectTransform);
 
 		_inspect.SyncLocalInspect(_cartridge, localInspect);
 
@@ -142,7 +142,7 @@ internal sealed class StationpediaCartridgeBehaviour : MonoBehaviour {
 			return;
 		}
 
-		bool wantLocal = HandheldInspectState.IsLocalInspectInputActive() || _ui.IsSearchFocused;
+		bool wantLocal = HandheldInspectState.IsLocalInspectInputActive(_cartridge.RectTransform);
 		_inspect.ApplyHeldItemIk(tablet, tablet.Screen.transform, wantLocal, InspectTransitionSpeed);
 	}
 

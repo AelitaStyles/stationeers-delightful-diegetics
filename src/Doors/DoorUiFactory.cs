@@ -3,6 +3,7 @@
 
 using Assets.Scripts.Objects.Structures;
 using DelightfulDiegetics.Compat;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;

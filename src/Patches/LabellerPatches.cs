@@ -8,6 +8,7 @@ using Assets.Scripts.Objects.Motherboards;
 using DelightfulDiegetics.Compat;
 using DelightfulDiegetics.Tools;
 using HarmonyLib;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 
 namespace DelightfulDiegetics.Patches;

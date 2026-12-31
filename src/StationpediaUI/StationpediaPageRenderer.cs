@@ -6,12 +6,13 @@ using System.Collections.Generic;
 using Assets.Scripts.UI;
 using DelightfulDiegetics.Cartridges;
 using DelightfulDiegetics.Compat;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace DelightfulDiegetics.StationpediaUi;
+namespace DelightfulDiegetics.StationpediaUI;
 
 /// <summary>
 /// Renders full <see cref="StationpediaPage"/> detail views (hero header, properties grid,

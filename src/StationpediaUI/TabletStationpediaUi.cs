@@ -5,13 +5,14 @@ using System;
 using System.Collections.Generic;
 using Assets.Scripts.Objects;
 using Assets.Scripts.UI;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
-namespace DelightfulDiegetics.StationpediaUi;
+namespace DelightfulDiegetics.StationpediaUI;
 
 /// <summary>Builds the top navigation toolbar and title header for <see cref="StationpediaShellChrome"/>.</summary>
 internal static class StationpediaToolbarBuilder {

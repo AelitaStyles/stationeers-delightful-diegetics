@@ -29,13 +29,13 @@ public sealed class DoorPermissionsTests {
 	}
 
 	[Fact]
-	public void DoorPermissions_SideToggle_SupportsBathroomDoorOneSidedLock() {
-		DoorPermissionSettings perms = DoorPermissionSettings.Default.WithSideToggled(1);
+	public void DoorPermissions_SideLockEnabled_SupportsOneSidedLock() {
+		DoorPermissionSettings perms = DoorPermissionSettings.Default.WithSideLockEnabled(1, false);
 		Assert.False(perms.IsDefault);
 		Assert.True(perms.CanLockFromSide(0));
 		Assert.False(perms.CanLockFromSide(1));
 
-		DoorPermissionSettings bothOff = perms.WithSideToggled(0);
+		DoorPermissionSettings bothOff = perms.WithSideLockEnabled(0, false);
 		Assert.False(bothOff.CanLockFromSide(0));
 		Assert.False(bothOff.CanLockFromSide(1));
 	}
@@ -96,12 +96,12 @@ public sealed class DoorPermissionsTests {
 	}
 
 	[Fact]
-	public void DoorPermissions_AirlockChamberSide_TogglesAndRoundTrips() {
+	public void DoorPermissions_AirlockChamberSide_SetsAndRoundTrips() {
 		DoorPermissionSettings def = DoorPermissionSettings.Default;
 		Assert.True(def.IsInsideAirlockChamber(0));
 		Assert.False(def.IsInsideAirlockChamber(1));
 
-		DoorPermissionSettings flipped = def.WithAirlockChamberSideToggled();
+		DoorPermissionSettings flipped = def.WithAirlockChamberSide(1);
 		Assert.False(flipped.IsDefault);
 		Assert.False(flipped.IsInsideAirlockChamber(0));
 		Assert.True(flipped.IsInsideAirlockChamber(1));

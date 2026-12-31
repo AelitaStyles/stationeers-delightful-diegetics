@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Stationeers.PrefabKit;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using UnityEngine;
 using UnityEngine.UI;
@@ -35,57 +36,42 @@ internal enum DoorIconKind {
 	ArrowIn,
 
 	/// <summary>ISO left directional arrow.</summary>
-	ArrowLeft
+	ArrowLeft,
+
+	/// <summary>Airlock chamber symbol with opposing directional arrows.</summary>
+	Airlock
 }
 
 /// <summary>
 /// Lazily loads and caches embedded ISO and MDI icon textures for <see cref="DoorIconGraphic"/>.
 /// </summary>
 internal static class DoorIsoIconTextures {
-	private const string ResourcePrefix = "DelightfulDiegetics.Assets.Icons.";
-	private static readonly Dictionary<string, Texture2D> Cache = new();
+	private static EmbeddedAssetPack _assets;
 
 	/// <summary>Returns the embedded monochrome icon texture for <paramref name="kind"/>.</summary>
 	public static Texture2D Get(DoorIconKind kind) {
 		return kind switch {
-			DoorIconKind.Unlocked => Load("Icon_MdiLockOpen.png"),
-			DoorIconKind.Locked => Load("Icon_MdiLock.png"),
-			DoorIconKind.Permissions => Load("Icon_MdiCog.png"),
-			DoorIconKind.Override => Load("Icon_IsoW001.png"),
-			DoorIconKind.Forbidden => Load("Icon_IsoP001.png"),
-			DoorIconKind.ArrowIn => Load("Arrow_Right.png"),
-			DoorIconKind.ArrowLeft => Load("Arrow_Left.png"),
+			DoorIconKind.Unlocked => Load("Icon_MdiLockOpen"),
+			DoorIconKind.Locked => Load("Icon_MdiLock"),
+			DoorIconKind.Permissions => Load("Icon_MdiCog"),
+			DoorIconKind.Override => Load("Icon_IsoW001"),
+			DoorIconKind.Forbidden => Load("Icon_IsoP001"),
+			DoorIconKind.ArrowIn => Load("Arrow_Right"),
+			DoorIconKind.ArrowLeft => Load("Arrow_Left"),
+			DoorIconKind.Airlock => Load("Icon_Airlock"),
 			_ => null
 		};
 	}
 
 	/// <summary>Destroys cached icon textures on prefab clear or shutdown.</summary>
-	public static void Reset() {
-		foreach (Texture2D tex in Cache.Values.Where(t => t != null)) {
-			Object.Destroy(tex);
-		}
-		Cache.Clear();
-	}
+	public static void Reset() => _assets?.Unload();
 
-	private static Texture2D Load(string fileName) {
-		if (Cache.TryGetValue(fileName, out Texture2D existing) && existing != null) {
-			return existing;
-		}
-		byte[] bytes = EmbeddedAssetPack.ReadEmbeddedResource(typeof(DoorIsoIconTextures).Assembly, ResourcePrefix + fileName);
-		if (bytes == null) {
+	private static Texture2D Load(string stem) {
+		if (PrefabRegistryHelper.IsHeadless) {
 			return null;
 		}
-		Texture2D tex = new(2, 2, TextureFormat.RGBA32, mipChain: true) {
-			name = $"DD_DoorIcon_{fileName}",
-			wrapMode = TextureWrapMode.Clamp,
-			filterMode = FilterMode.Trilinear
-		};
-		if (!ImageConversion.LoadImage(tex, bytes, markNonReadable: true)) {
-			Object.Destroy(tex);
-			return null;
-		}
-		Cache[fileName] = tex;
-		return tex;
+		_assets ??= new EmbeddedAssetPack(typeof(DoorIsoIconTextures).Assembly, "DelightfulDiegetics.Assets.Icons.");
+		return _assets.LoadTexture(stem);
 	}
 }
 

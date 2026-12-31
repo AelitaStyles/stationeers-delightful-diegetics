@@ -13,6 +13,7 @@ using Assets.Scripts.Objects.Pipes;
 using Assets.Scripts.Objects.Structures;
 using Cysharp.Threading.Tasks;
 using DelightfulDiegetics.Boards;
+using Stationeers.ModKit;
 
 namespace DelightfulDiegetics.Airlocks;
 
@@ -502,29 +503,17 @@ internal static class AirlockVentController {
 	}
 
 	/// <summary>Closes either the interior or exterior airlock door when present.</summary>
-	public static void CloseAirlockDoor(AirlockControlBase board, bool closeInterior) {
-		Door door = closeInterior ? board.InteriorAirlock : board.ExteriorAirlock;
-		if (door != null && door.IsOpen) {
-			OnServer.Interact(door.InteractOpen, 0);
-		}
-	}
+	public static void CloseAirlockDoor(AirlockControlBase board, bool closeInterior) =>
+		DoorControlHelper.SetOpen(closeInterior ? board.InteriorAirlock : board.ExteriorAirlock, open: false);
 
 	/// <summary>Opens either the interior or exterior airlock door when present.</summary>
-	public static void OpenAirlockDoor(AirlockControlBase board, bool openInterior) {
-		Door door = openInterior ? board.InteriorAirlock : board.ExteriorAirlock;
-		if (door != null) {
-			OnServer.Interact(door.InteractOpen, 1);
-		}
-	}
+	public static void OpenAirlockDoor(AirlockControlBase board, bool openInterior) =>
+		DoorControlHelper.SetOpen(openInterior ? board.InteriorAirlock : board.ExteriorAirlock, open: true);
 
 	/// <summary>Issues close commands to both airlock doors if present.</summary>
 	public static void CloseBothDoors(AirlockControlBase board) {
-		if (board.ExteriorAirlock != null) {
-			OnServer.Interact(board.ExteriorAirlock.InteractOpen, 0);
-		}
-		if (board.InteriorAirlock != null) {
-			OnServer.Interact(board.InteriorAirlock.InteractOpen, 0);
-		}
+		DoorControlHelper.SetOpen(board.ExteriorAirlock, open: false);
+		DoorControlHelper.SetOpen(board.InteriorAirlock, open: false);
 	}
 
 	/// <summary>Turns off all linked powered vents and resets their pressure targets to safe defaults.</summary>

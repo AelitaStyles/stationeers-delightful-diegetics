@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 
 namespace DelightfulDiegetics.Hud;

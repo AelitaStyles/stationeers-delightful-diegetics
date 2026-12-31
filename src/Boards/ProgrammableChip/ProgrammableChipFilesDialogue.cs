@@ -3,10 +3,8 @@
 
 using System;
 using System.Collections.Generic;
-using Assets.Scripts.Objects.Items;
-using Assets.Scripts.Objects.Motherboards;
 using DelightfulDiegetics.Boards.Ic10;
-using Stationeers.UiKit;
+using Stationeers.ScreenKit;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -39,8 +37,8 @@ internal sealed class ProgrammableChipFilesDialogue {
 	private const float BrowserDoubleClickWindow = 0.35f;
 	private const float FolderTransitionGuardWindow = 0.30f;
 
-	private readonly Motherboard _pcmBoard;
 	private readonly FilesDialogueCallbacks _callbacks;
+	private readonly ScreenDialogOverlay _dialog;
 
 	private readonly GameObject _root;
 	private readonly Button _upFolderBtn;
@@ -78,12 +76,11 @@ internal sealed class ProgrammableChipFilesDialogue {
 	private string _lastBreadcrumbSig = string.Empty;
 
 	public ProgrammableChipFilesDialogue(
-		Motherboard pcmBoard,
 		RectTransform parent,
 		FilesDialogueCallbacks callbacks
 	) {
-		_pcmBoard = pcmBoard;
 		_callbacks = callbacks;
+		_dialog = ScreenDialogOverlay.Create(parent);
 
 		var built = ProgrammableChipFilesBuilder.Build(parent, this, callbacks.OnClosed);
 		_root = built.Root;
@@ -107,8 +104,9 @@ internal sealed class ProgrammableChipFilesDialogue {
 	/// <summary>Shows or hides the file browser dialogue overlay.</summary>
 	public void SetActive(bool active) => _root?.SetActive(active);
 
-	/// <summary>Blurs search and Save As text inputs without committing changes.</summary>
+	/// <summary>Blurs search and Save As text inputs and dismisses any active dialog without committing changes.</summary>
 	public void BlurInputs() {
+		_dialog?.Dismiss();
 		_fileSearchInput?.Blur();
 		_saveNameInput?.Blur();
 	}
@@ -182,13 +180,20 @@ internal sealed class ProgrammableChipFilesDialogue {
 		if (_mode == Ic10FileDialogueMode.Backups) {
 			return;
 		}
-		ProgrammableChipFileModals.PromptNewFolder(_pcmBoard, rawName => {
-			if (!Ic10ScriptLibrary.CreateFolder(_currentFolder, rawName, out string createdPath, out string err)) {
-				SetNotice(err);
-				return;
-			}
-			NavigateToFolder(createdPath);
-		});
+		_dialog?.ShowPrompt(
+			"New Folder",
+			"Folder name...",
+			string.Empty,
+			rawName => {
+				if (!Ic10ScriptLibrary.CreateFolder(_currentFolder, rawName, out string createdPath, out string err)) {
+					SetNotice(err);
+					return;
+				}
+				NavigateToFolder(createdPath);
+			},
+			confirmLabel: "CREATE",
+			characterLimit: 36
+		);
 	}
 
 	/// <summary>Toggles the browser between saved scripts and automatic backups.</summary>
@@ -223,7 +228,13 @@ internal sealed class ProgrammableChipFilesDialogue {
 		}
 
 		if (existing != null) {
-			ProgrammableChipFileModals.ConfirmOverwrite(existing.DisplayName, () => ExecuteSaveAs(fullTitle, existing));
+			_dialog?.ShowConfirm(
+				"Replace Script",
+				$"Replace '{existing.DisplayName}'? A backup copy is saved automatically.",
+				"REPLACE",
+				() => ExecuteSaveAs(fullTitle, existing),
+				ScreenVariant.Light
+			);
 			return;
 		}
 
@@ -236,7 +247,14 @@ internal sealed class ProgrammableChipFilesDialogue {
 			return;
 		}
 		Ic10ScriptEntry target = _selectedScript;
-		ProgrammableChipFileModals.PromptRename(_pcmBoard, target.FullTitle, rawNew => ExecuteRename(target, rawNew));
+		_dialog?.ShowPrompt(
+			"Rename Script",
+			"Folder/Script name...",
+			target.FullTitle,
+			rawNew => ExecuteRename(target, rawNew),
+			confirmLabel: "RENAME",
+			characterLimit: 48
+		);
 	}
 
 	/// <summary>Prompts to confirm deleting the currently selected library script.</summary>
@@ -245,7 +263,13 @@ internal sealed class ProgrammableChipFilesDialogue {
 			return;
 		}
 		Ic10ScriptEntry target = _selectedScript;
-		ProgrammableChipFileModals.ConfirmDelete(target.DisplayName, () => ExecuteDelete(target));
+		_dialog?.ShowConfirm(
+			"Delete Script",
+			$"Delete '{target.DisplayName}'? A copy will remain in Backups.",
+			"DELETE",
+			() => ExecuteDelete(target),
+			ScreenVariant.Danger
+		);
 	}
 
 	private void SyncSelectionWithActiveBuffer(bool populateSaveInput) {

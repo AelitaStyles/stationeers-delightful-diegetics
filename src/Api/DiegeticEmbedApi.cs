@@ -10,9 +10,10 @@ using DelightfulDiegetics.Boards;
 using DelightfulDiegetics.Boards.Ic10;
 using Stationeers.Compiler;
 using DelightfulDiegetics.Cartridges;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using UnityEngine;
-using DelightfulDiegetics.StationpediaUi;
+using DelightfulDiegetics.StationpediaUI;
 
 namespace DelightfulDiegetics.Api;
 
@@ -124,6 +125,10 @@ public static class DiegeticEmbedApi {
 		);
 		return new DiegeticStationpediaEmbed(ui);
 	}
+
+	/// <summary>Highlights IC10 source code into safe TextMeshPro rich text for preview panes.</summary>
+	public static string HighlightIc10(string source) =>
+		Ic10SyntaxHighlighter.Highlight(source ?? string.Empty);
 
 	/// <summary>Embeds the diegetic IC10 code editor and local scripts library inside <paramref name="parent"/>.</summary>
 	public static DiegeticIc10EditorEmbed CreateIc10EditorEmbed(
@@ -276,7 +281,7 @@ public sealed class DiegeticIc10EditorEmbed {
 		_owner = owner;
 		_host = host;
 		_editor = new ProgrammableChipEditorView(owner, parent, BuildEditorCallbacks());
-		_libraryDialog = new ProgrammableChipFilesDialogue(owner, parent, BuildLibraryCallbacks());
+		_libraryDialog = new ProgrammableChipFilesDialogue(parent, BuildLibraryCallbacks());
 	}
 
 	/// <summary>Current IC10 source text in the editor buffer.</summary>

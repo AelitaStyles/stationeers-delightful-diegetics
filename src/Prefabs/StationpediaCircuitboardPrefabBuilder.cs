@@ -2,11 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Items;
 using DelightfulDiegetics.Boards;
 using Stationeers.PrefabKit;
-using UnityEngine;
 
 namespace DelightfulDiegetics.Prefabs;
 
@@ -18,63 +16,35 @@ internal static class StationpediaCircuitboardPrefabBuilder {
 	public const string PrefabName = "CircuitboardStationpedia";
 	public const string DisplayName = "Circuitboard (Stationpedia)";
 
-	private const string SourceBoardName = "CircuitboardGasDisplay";
-	private const float TargetAccentHue = 0.062f; // Matches CartridgeStationpedia orange PCB solder-mask
-
-	private static readonly int PrefabHash = Animator.StringToHash(PrefabName);
-	private static Sprite _generatedThumbnail;
+	private static readonly ClonePrefabRegistrar<Circuitboard> Registrar = new(
+		sourceName: "CircuitboardGasDisplay",
+		prefabName: PrefabName,
+		displayName: DisplayName,
+		description: "Displays the in-game Stationpedia reference inside a Console.",
+		accentHue: 0.062f,
+		thumbnailName: "CircuitboardStationpedia_Thumb"
+	);
 
 	static StationpediaCircuitboardPrefabBuilder() {
 		StandaloneCircuitboardHelper.Register(PrefabName, blockConfigMode: true);
 	}
 
-	/// <summary>
-	/// Thread-safe check identifying <c>CircuitboardStationpedia</c> instances without calling Unity APIs.
-	/// </summary>
+	/// <summary>Thread-safe check identifying <c>CircuitboardStationpedia</c> instances without calling Unity APIs.</summary>
 	public static bool IsStationpediaBoard(Motherboard board) =>
 		!ReferenceEquals(board, null) && string.Equals(board.PrefabName, PrefabName, StringComparison.Ordinal);
 
-	/// <summary>
-	/// Registers <c>CircuitboardStationpedia</c> once vanilla prefabs are available.
-	/// Safe to call repeatedly before or after <see cref="Assets.Scripts.UI.InputPrefabs.PopulateList"/>.
-	/// </summary>
+	/// <summary>Registers <c>CircuitboardStationpedia</c> once vanilla prefabs are available.</summary>
 	public static void EnsureRegistered() {
 		StandaloneCircuitboardHelper.Register(PrefabName, blockConfigMode: true);
-		Circuitboard existing = Prefab.Find<Circuitboard>(PrefabName);
-		if (existing != null) {
-			PrefabCloneHelper.EnsureInputPrefabsEntry(existing, _generatedThumbnail);
-			return;
-		}
-
-		PrefabLocalization.RegisterThing(
-			PrefabHash,
-			DisplayName,
-			"Displays the in-game Stationpedia reference inside a Console."
-		);
-
-		PrefabCloneHelper.CloneAndRegister<Circuitboard>(
-			SourceBoardName,
-			PrefabName,
-			PrefabHash,
-			DisplayName,
-			TargetAccentHue,
-			"CircuitboardStationpedia_Thumb",
-			out _generatedThumbnail
-		);
+		Registrar.Register();
 	}
 
-	/// <summary>
-	/// Syncs the generated thumbnail onto <see cref="Assets.Scripts.UI.InputPrefabs.PrefabReferences"/> if already populated.
-	/// </summary>
-	public static void SyncThumbnail() {
-		PrefabCloneHelper.SyncThumbnail(PrefabHash, _generatedThumbnail);
-	}
+	/// <summary>Syncs the generated thumbnail onto <see cref="Assets.Scripts.UI.InputPrefabs.PrefabReferences"/>.</summary>
+	public static void SyncThumbnail() => Registrar.SyncThumbnail();
 
-	/// <summary>
-	/// Clears cached thumbnail references on <see cref="Prefab.Clear"/>.
-	/// </summary>
+	/// <summary>Clears cached thumbnail references on <see cref="Assets.Scripts.Objects.Prefab.Clear"/>.</summary>
 	public static void Reset() {
-		_generatedThumbnail = null;
+		Registrar.Reset();
 		StationpediaBoardAdapter.ResetAssets();
 	}
 }

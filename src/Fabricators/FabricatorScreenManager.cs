@@ -512,7 +512,7 @@ internal static class FabricatorScreenDisplayPolicy {
 
 		FabricatorMeshOverrides.EnforceHiddenButtons(fab);
 		slot.RestoreMonitorOverrides();
-		Stationeers.UiKit.ScreenSurfacePose pose = FabricatorScreenGeometry.Resolve(fab);
+		Stationeers.ScreenKit.ScreenSurfacePose pose = FabricatorScreenGeometry.Resolve(fab);
 		if (!pose.IsValid) {
 			return false;
 		}
@@ -526,7 +526,7 @@ internal static class FabricatorScreenDisplayPolicy {
 
 	/// <summary>Returns the squared show/hide range threshold based on ScreenLOD availability and current visibility.</summary>
 	private static float GetMaxDisplayRangeSqr(bool isCurrentlyVisible) {
-		if (Stationeers.UiKit.ScreenLodBridge.IsActive) {
+		if (Stationeers.ScreenKit.ScreenLodBridge.IsActive) {
 			return isCurrentlyVisible ? LodMountHideRangeSqr : LodMountShowRangeSqr;
 		}
 		return isCurrentlyVisible ? ActiveScreenHideRangeSqr : ActiveScreenShowRangeSqr;

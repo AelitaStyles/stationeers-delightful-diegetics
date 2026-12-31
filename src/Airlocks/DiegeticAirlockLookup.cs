@@ -9,6 +9,7 @@ using Assets.Scripts.Objects.Structures;
 using DelightfulDiegetics.Boards;
 using DelightfulDiegetics.Doors;
 using Stationeers.ModKit;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 
 namespace DelightfulDiegetics.Airlocks;
@@ -113,9 +114,7 @@ internal static class DiegeticAirlockLookup {
 		}
 		door.AirlockController = null;
 		if (Assets.Scripts.GameManager.RunSimulation) {
-			if (door.IsLocked) {
-				global::OnServer.Interact(door.InteractLock, 0);
-			}
+			DoorControlHelper.SetLocked(door, locked: false);
 			if (!door.OnOff) {
 				global::OnServer.Interact(door.InteractOnOff, 1);
 			}

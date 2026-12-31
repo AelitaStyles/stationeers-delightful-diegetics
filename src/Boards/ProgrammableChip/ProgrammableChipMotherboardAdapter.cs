@@ -10,6 +10,7 @@ using Assets.Scripts.Objects.Pipes;
 using DelightfulDiegetics.Boards.Ic10;
 using Stationeers.Compiler;
 using DelightfulDiegetics.Compat;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
@@ -91,7 +92,7 @@ internal sealed class ProgrammableChipMotherboardAdapter : ConsoleBoardAdapter {
 			GetBufferName = () => _currentBufferName
 		});
 
-		_filesDialog = new ProgrammableChipFilesDialogue(_pcmBoard, content, new FilesDialogueCallbacks {
+		_filesDialog = new ProgrammableChipFilesDialogue(content, new FilesDialogueCallbacks {
 			GetBufferCode = () => _editorView.BufferValue,
 			GetBufferName = () => _currentBufferName,
 			GetScriptDirName = () => _currentScriptDirName,
@@ -299,7 +300,7 @@ internal sealed class ProgrammableChipMotherboardAdapter : ConsoleBoardAdapter {
 			OnClearClicked();
 			return;
 		}
-		ProgrammableChipHolderHelper.PushClearConfirm(OnClearClicked);
+		_editorView.ShowClearConfirm(OnClearClicked);
 	}
 
 	private void OnClearClicked() {

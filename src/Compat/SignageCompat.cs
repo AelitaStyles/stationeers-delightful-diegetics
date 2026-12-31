@@ -17,50 +17,44 @@ namespace DelightfulDiegetics.Compat;
 /// Zero compile-time references or hard <c>BepInDependency</c>.
 /// </summary>
 internal static class SignageCompat {
-	private static readonly AssemblyProbe _assemblyProbe = new();
-	private static Type _signControllerType;
-	private static Func<object, bool> _isTwoSidedDoor;
+	private sealed class SignageHandles {
+		public Type SignControllerType;
+		public Func<object, bool> CheckTwoSidedDoor;
+		public PropertyInfo PicturePickerIsOpenProp;
+		public PropertyInfo SignageAnyModalOpenProp;
+		public MethodInfo DoorSideLabelsGetMethod;
+		public PropertyInfo DoorStateBackProp;
+		public PropertyInfo DoorStateFrontKindProp;
+		public PropertyInfo DoorStateBackKindProp;
+	}
+
+	private static readonly SoftApiBridge<SignageHandles> Bridge = new(
+		"Signage.Signs.SignController",
+		BindHandles
+	);
 	private static float _lastPickerOpenTime = float.NegativeInfinity;
-
-	private static FieldInfo _picturePickerInstanceField;
-	private static FieldInfo _picturePickerRootField;
-	private static FieldInfo _signPickerInstanceField;
-	private static FieldInfo _signPickerRootField;
-	private static FieldInfo _doorLabelInstanceField;
-	private static FieldInfo _doorLabelRootField;
-	private static PropertyInfo _signageAnyModalOpenProp;
-
-	private static MethodInfo _doorSideLabelsGetMethod;
-	private static PropertyInfo _doorStateBackProp;
-	private static PropertyInfo _doorStateFrontKindProp;
-	private static PropertyInfo _doorStateBackKindProp;
 
 	/// <summary>
 	/// Returns <c>true</c> when <paramref name="thing"/> is handled by one of Signage's own
 	/// Labeller modals (any sign, label, decal, picture frame, or two-sided door).
 	/// </summary>
 	public static bool HandlesLabellerRename(Thing thing) {
-		if (thing == null) {
+		if (thing == null || !Bridge.TryGet(out SignageHandles handles)) {
 			return false;
 		}
-
-		EnsureResolved();
-		if (IsTwoSidedDoor(thing)) {
+		if (IsTwoSidedDoor(handles, thing)) {
 			return true;
 		}
-		if (_signControllerType == null) {
-			return false;
-		}
-		return thing is PictureFrame || thing.GetComponent(_signControllerType) != null;
+		return thing is PictureFrame || thing.GetComponent(handles.SignControllerType) != null;
 	}
 
 	/// <summary>Returns whether <paramref name="thing"/> is a Signage two-sided door label target.</summary>
-	private static bool IsTwoSidedDoor(Thing thing) {
-		if (_isTwoSidedDoor == null) {
+	private static bool IsTwoSidedDoor(SignageHandles handles, Thing thing) {
+		if (handles.CheckTwoSidedDoor == null) {
 			return false;
 		}
 		try {
-			return _isTwoSidedDoor(thing);
+			return handles.CheckTwoSidedDoor(thing);
 		} catch {
 			return false;
 		}
@@ -71,14 +65,14 @@ internal static class SignageCompat {
 	/// Signage's modals is open, or <c>null</c> when none is active.
 	/// </summary>
 	public static string GetActivePickerLink() {
-		EnsureResolved();
-		if (IsModalOpen(_picturePickerInstanceField, _picturePickerRootField)) {
+		if (!Bridge.TryGet(out SignageHandles handles)) {
+			return null;
+		}
+		if (ReadStaticBool(handles.PicturePickerIsOpenProp)) {
 			_lastPickerOpenTime = Time.unscaledTime;
 			return "IMG LINK";
 		}
-		if (IsModalOpen(_signPickerInstanceField, _signPickerRootField)
-			|| IsModalOpen(_doorLabelInstanceField, _doorLabelRootField)
-			|| ReadStaticBool(_signageAnyModalOpenProp)) {
+		if (ReadStaticBool(handles.SignageAnyModalOpenProp)) {
 			_lastPickerOpenTime = Time.unscaledTime;
 			return "SIGN LINK";
 		}
@@ -104,27 +98,22 @@ internal static class SignageCompat {
 	public static bool TryGetDoorSideLabel(Door door, bool isBackSide, out string label, out bool isBlank) {
 		label = null;
 		isBlank = false;
-		if (door == null) {
-			return false;
-		}
-
-		EnsureResolved();
-		if (_doorSideLabelsGetMethod == null) {
+		if (door == null || !Bridge.TryGet(out SignageHandles handles) || handles.DoorSideLabelsGetMethod == null) {
 			return false;
 		}
 
 		try {
-			object state = _doorSideLabelsGetMethod.Invoke(null, new object[] { door });
+			object state = handles.DoorSideLabelsGetMethod.Invoke(null, new object[] { door });
 			if (state == null) {
 				return false;
 			}
-			int kind = ReadEnumByte(isBackSide ? _doorStateBackKindProp : _doorStateFrontKindProp, state);
+			int kind = ReadEnumByte(isBackSide ? handles.DoorStateBackKindProp : handles.DoorStateFrontKindProp, state);
 			if (kind == 2) {
 				isBlank = true;
 				label = string.Empty;
 				return true;
 			}
-			if (isBackSide && _doorStateBackProp?.GetValue(state) is string backText && !string.IsNullOrEmpty(backText)) {
+			if (isBackSide && handles.DoorStateBackProp?.GetValue(state) is string backText && !string.IsNullOrEmpty(backText)) {
 				label = backText;
 				return true;
 			}
@@ -137,56 +126,35 @@ internal static class SignageCompat {
 
 	/// <summary>Clears cached reflection handles on prefab reload or plugin shutdown.</summary>
 	public static void Reset() {
-		_assemblyProbe.Reset();
-		_signControllerType = null;
-		_isTwoSidedDoor = null;
+		Bridge.Reset();
 		_lastPickerOpenTime = float.NegativeInfinity;
-		_picturePickerInstanceField = null;
-		_picturePickerRootField = null;
-		_signPickerInstanceField = null;
-		_signPickerRootField = null;
-		_doorLabelInstanceField = null;
-		_doorLabelRootField = null;
-		_signageAnyModalOpenProp = null;
-		_doorSideLabelsGetMethod = null;
-		_doorStateBackProp = null;
-		_doorStateFrontKindProp = null;
-		_doorStateBackKindProp = null;
 	}
 
-	/// <summary>Lazily resolves Signage reflection handles once the Signage assembly is loaded.</summary>
-	private static void EnsureResolved() {
-		if (_signControllerType != null || !_assemblyProbe.ShouldProbe()) {
-			return;
+	private static SignageHandles BindHandles(Type signControllerType) {
+		Assembly asm = signControllerType.Assembly;
+		SignageHandles handles = new() { SignControllerType = signControllerType };
+
+		Type doorLabelTextType = asm.GetType("Signage.Doors.DoorLabelText", throwOnError: false);
+		if (doorLabelTextType != null) {
+			CompatUtils.TryMakeDelegate(doorLabelTextType, "IsTwoSided", out handles.CheckTwoSidedDoor);
 		}
 
-		SoftModCompat.TryFindType("Signage.Signs.SignController", out _signControllerType);
-		if (SoftModCompat.TryFindType("Signage.Doors.DoorLabelText", out Type doorLabelTextType)) {
-			CompatUtils.TryMakeDelegate(doorLabelTextType, "IsTwoSided", out _isTwoSidedDoor);
-		}
+		Type uiKitModalBase = asm.GetType("Stationeers.UiKit.ModalWindowBase", throwOnError: false);
+		handles.SignageAnyModalOpenProp = uiKitModalBase != null ? AccessTools.Property(uiKitModalBase, "IsAnyModalOpen") : null;
 
-		if (_signControllerType != null) {
-			Type uiKitModalBase = _signControllerType.Assembly.GetType("Stationeers.UiKit.ModalWindowBase", throwOnError: false);
-			_signageAnyModalOpenProp = uiKitModalBase != null ? AccessTools.Property(uiKitModalBase, "IsAnyModalOpen") : null;
-		}
+		Type picturePickerType = asm.GetType("Signage.UI.PicturePickerUI", throwOnError: false);
+		handles.PicturePickerIsOpenProp = picturePickerType != null ? AccessTools.Property(picturePickerType, "IsOpen") : null;
 
-		ResolveModalFields("Signage.UI.PicturePickerUI", out _picturePickerInstanceField, out _picturePickerRootField);
-		ResolveModalFields("Signage.UI.SignPickerUI", out _signPickerInstanceField, out _signPickerRootField);
-		ResolveModalFields("Signage.UI.DoorLabelUI", out _doorLabelInstanceField, out _doorLabelRootField);
-		ResolveDoorSideLabels();
-	}
+		Type sideLabelsType = asm.GetType("Signage.Doors.DoorSideLabels", throwOnError: false);
+		handles.DoorSideLabelsGetMethod = sideLabelsType != null ? AccessTools.Method(sideLabelsType, "Get", new[] { typeof(Door) }) : null;
 
-	/// <summary>Resolves Signage's <c>DoorSideLabels.Get(Door)</c> method and <c>DoorLabelState</c> properties.</summary>
-	private static void ResolveDoorSideLabels() {
-		if (!SoftModCompat.TryFindType("Signage.Doors.DoorSideLabels", out Type sideLabelsType)) {
-			return;
+		Type stateType = asm.GetType("Signage.Doors.DoorLabelState", throwOnError: false);
+		if (stateType != null) {
+			handles.DoorStateBackProp = AccessTools.Property(stateType, "Back");
+			handles.DoorStateFrontKindProp = AccessTools.Property(stateType, "FrontKind");
+			handles.DoorStateBackKindProp = AccessTools.Property(stateType, "BackKind");
 		}
-		_doorSideLabelsGetMethod = AccessTools.Method(sideLabelsType, "Get", new[] { typeof(Door) });
-		if (SoftModCompat.TryFindType("Signage.Doors.DoorLabelState", out Type stateType)) {
-			_doorStateBackProp = AccessTools.Property(stateType, "Back");
-			_doorStateFrontKindProp = AccessTools.Property(stateType, "FrontKind");
-			_doorStateBackKindProp = AccessTools.Property(stateType, "BackKind");
-		}
+		return handles;
 	}
 
 	/// <summary>Reads an enum property as an integer code, returning <c>0</c> on failure.</summary>
@@ -196,33 +164,6 @@ internal static class SignageCompat {
 		}
 		object val = prop.GetValue(instance);
 		return val != null ? Convert.ToInt32(val) : 0;
-	}
-
-	/// <summary>Resolves <c>_instance</c> and <c>_modalRoot</c> fields on a Signage picker modal type.</summary>
-	private static void ResolveModalFields(string typeName, out FieldInfo instanceField, out FieldInfo rootField) {
-		if (!SoftModCompat.TryFindType(typeName, out Type type)) {
-			instanceField = null;
-			rootField = null;
-			return;
-		}
-		instanceField = AccessTools.Field(type, "_instance");
-		rootField = AccessTools.Field(type, "_modalRoot");
-	}
-
-	/// <summary>Returns <c>true</c> if the reflected Signage modal's root GameObject is currently active.</summary>
-	private static bool IsModalOpen(FieldInfo instanceField, FieldInfo rootField) {
-		if (instanceField == null || rootField == null) {
-			return false;
-		}
-		try {
-			object instance = instanceField.GetValue(null);
-			if (instance == null) {
-				return false;
-			}
-			return rootField.GetValue(instance) is GameObject root && root != null && root.activeSelf;
-		} catch {
-			return false;
-		}
 	}
 
 	/// <summary>Safely reads a static boolean property via reflection, returning <c>false</c> on failure.</summary>

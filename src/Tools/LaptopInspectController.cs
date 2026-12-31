@@ -7,6 +7,7 @@ using Assets.Scripts;
 using Assets.Scripts.Objects.Electrical;
 using DelightfulDiegetics.Networking;
 using Stationeers.ModKit;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using UnityEngine;
 using UnityEngine.UI;
@@ -83,8 +84,7 @@ internal sealed class LaptopInspectController : MonoBehaviour {
 		}
 
 		GameObject screenGo = _laptop.ComputerScreen;
-		bool inputLatched = screenGo != null && ScreenInlineInput.IsAnyFocusedUnder(screenGo.transform);
-		bool wantLocal = HandheldInspectState.IsLocalInspectInputActive() || inputLatched;
+		bool wantLocal = HandheldInspectState.IsLocalInspectInputActive(screenGo != null ? screenGo.transform : null);
 		bool localInspect = IsInspectableHeldLaptop(_laptop) && wantLocal;
 
 		_inspect.SyncLocalInspect(_laptop, localInspect);
@@ -107,8 +107,7 @@ internal sealed class LaptopInspectController : MonoBehaviour {
 			return;
 		}
 
-		bool wantLocal = HandheldInspectState.IsLocalInspectInputActive()
-			|| ScreenInlineInput.IsAnyFocusedUnder(screenGo.transform);
+		bool wantLocal = HandheldInspectState.IsLocalInspectInputActive(screenGo.transform);
 		_inspect.ApplyHeldItemIk(
 			_laptop,
 			screenGo.transform,

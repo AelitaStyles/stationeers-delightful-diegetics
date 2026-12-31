@@ -4,6 +4,7 @@
 using System;
 using Assets.Scripts.Objects.Structures;
 using DelightfulDiegetics.Boards;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
@@ -150,10 +151,10 @@ internal sealed class DoorAirlockSubView {
 			DoorButtonFactory.SetPrimaryActionPadState(_cycleBtn, ScreenVariant.Danger, feedback, DoorIconKind.Forbidden);
 			return;
 		}
-		var (title, variant, interactable, icon) = DoorScreenActions.DescribeAirlockPrimaryPad(
+		DoorPrimaryPadState state = DoorScreenActions.DescribeAirlockPrimaryPad(
 			_door, _sideIndex, airlock, perms, isExteriorDoor, hasPower);
-		_cycleBtn.interactable = interactable;
-		DoorButtonFactory.SetPrimaryActionPadState(_cycleBtn, variant, title, icon);
+		_cycleBtn.interactable = state.Interactable;
+		DoorButtonFactory.SetPrimaryActionPadState(_cycleBtn, state);
 	}
 
 	/// <summary>Updates the horizontal icon row (Lock Mode or Emergency Override + Permissions).</summary>

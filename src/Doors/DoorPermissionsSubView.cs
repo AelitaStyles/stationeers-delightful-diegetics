@@ -4,6 +4,7 @@
 using System;
 using Assets.Scripts.Objects.Structures;
 using DelightfulDiegetics.Api;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using UnityEngine;
 using UnityEngine.UI;
@@ -118,8 +119,8 @@ internal sealed class DoorPermissionsSubView {
 		_codeSubView.SetActive(active && _showingCodes);
 	}
 
-	/// <summary>Refreshes all settings widgets for either a standalone door or an airlock door.</summary>
-	public void Refresh(IDiegeticAirlockController airlock) {
+	/// <summary>Refreshes all settings widgets for a standalone, airlock, or custom-controlled door.</summary>
+	public void Refresh(IDiegeticAirlockController airlock, bool isCustomControlled = false) {
 		if (_showingColors) {
 			_colorSubView.Refresh();
 			return;
@@ -128,16 +129,17 @@ internal sealed class DoorPermissionsSubView {
 			return;
 		}
 
-		DoorSettingsSnapshot snap = DoorScreenActions.DescribeSettings(_door, _sideIndex, airlock);
+		DoorSettingsSnapshot snap = DoorScreenActions.DescribeSettings(_door, _sideIndex, airlock, isCustomControlled);
 		RefreshStandaloneSection(snap);
 		RefreshAirlockSections(snap);
 		RefreshSharedSections(snap, airlock);
 	}
 
 	private void RefreshStandaloneSection(DoorSettingsSnapshot snap) {
-		_w.StandaloneLockSection.SetActive(!snap.IsAirlock);
-		_w.AutoCloseSection.SetActive(!snap.IsAirlock);
-		if (snap.IsAirlock) {
+		bool isStandalone = !snap.IsAirlock && !snap.IsCustomControlled;
+		_w.StandaloneLockSection.SetActive(isStandalone);
+		_w.AutoCloseSection.SetActive(isStandalone);
+		if (!isStandalone) {
 			return;
 		}
 		_w.LockThisSideToggle.SetIsOnWithoutNotify(snap.LockThisSide);
@@ -156,15 +158,19 @@ internal sealed class DoorPermissionsSubView {
 	}
 
 	private void RefreshAirlockSections(DoorSettingsSnapshot snap) {
-		_w.PanelSideSection.SetActive(snap.IsAirlock);
-		if (snap.IsAirlock) {
+		bool showPanelSide = snap.IsAirlock || snap.IsCustomControlled;
+		_w.PanelSideSection.SetActive(showPanelSide);
+		if (showPanelSide) {
 			DoorButtonFactory.SetCompactButton(
 				_w.InsideBtn, "INSIDE", snap.ThisSideInside ? ScreenVariant.Light : ScreenVariant.Neutral, snap.CanAdmin);
 			DoorButtonFactory.SetCompactButton(
 				_w.OutsideBtn, "OUTSIDE", !snap.ThisSideInside ? ScreenVariant.Light : ScreenVariant.Neutral, snap.CanAdmin);
 		}
 
-		_w.ModeSection.SetActive(true);
+		_w.ModeSection.SetActive(!snap.IsCustomControlled);
+		if (snap.IsCustomControlled) {
+			return;
+		}
 		string modeLabel = snap.IsAirlock
 			? DoorPermissionsFormatting.FormatAirlockLockMode(snap.AirlockMode)
 			: DoorPermissionsFormatting.FormatDoorAccessMode(snap.DoorMode);
@@ -175,14 +181,15 @@ internal sealed class DoorPermissionsSubView {
 	}
 
 	private void RefreshSharedSections(DoorSettingsSnapshot snap, IDiegeticAirlockController airlock) {
-		_w.ClearanceSection.SetActive(snap.ShowClearance);
-		if (snap.ShowClearance) {
+		_w.ClearanceSection.SetActive(snap.ShowClearance && !snap.IsCustomControlled);
+		if (snap.ShowClearance && !snap.IsCustomControlled) {
 			_w.ClearanceStepper.SetState(snap.ClearanceText, ScreenTheme.TextPrimary, snap.CanAdmin);
 		}
 
 		var access = DoorScreenActions.DescribeAccessButton(_door, airlock);
-		_w.SecuritySection.SetActive(access.Visible);
-		if (access.Visible) {
+		bool showAccess = access.Visible && !snap.IsCustomControlled;
+		_w.SecuritySection.SetActive(showAccess);
+		if (showAccess) {
 			_w.AccessNavBtn.SetState(access.Label, access.Variant, access.Interactable);
 		}
 	}

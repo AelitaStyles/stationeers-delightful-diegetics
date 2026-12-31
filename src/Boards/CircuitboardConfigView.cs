@@ -7,6 +7,7 @@ using System.Text;
 using Assets.Scripts.Objects.Electrical;
 using Assets.Scripts.Objects.Items;
 using Assets.Scripts.Objects.Pipes;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
@@ -165,14 +166,15 @@ internal sealed class CircuitboardConfigView {
 
 	private void PopulateDeviceRows(IReadOnlyList<Device> candidates, bool isEnslaved) {
 		if (_isWideLayout) {
-			ScreenListBuilder.PopulateTwoColumn(
+			ScreenListBuilder.CreateMultiColumnGrid(
 				_listContent,
 				candidates,
-				(parent, device) => CreateDeviceRow(parent, device, isEnslaved, trackObject: false),
-				_rowObjects,
+				columns: 2,
+				rowPrefix: "DevicePair",
 				rowHeight: 32f,
 				spacing: 6f,
-				rowPrefix: "DevicePair"
+				renderCell: (parent, device) => CreateDeviceRow(parent, device, isEnslaved, trackObject: false),
+				createdRows: _rowObjects
 			);
 			return;
 		}

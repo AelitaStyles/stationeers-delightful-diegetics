@@ -9,6 +9,7 @@ using DelightfulDiegetics.Api;
 using DelightfulDiegetics.Doors;
 using LaunchPadBooster.Networking;
 using Stationeers.ModKit;
+using Stationeers.ModKit.Networking;
 
 namespace DelightfulDiegetics.Networking.Messages;
 
@@ -43,13 +44,13 @@ public sealed class DoorPermissionsMessage : INetworkMessage {
 			if (!ThingLifetime.TryFindAlive(DoorId, out Door door)) {
 				return;
 			}
-			Human sender = Client.Find(clientId)?.RegisteredHuman;
-			if (!DiegeticAccessApi.CanAdminister(door, sender)) {
+			if (!HeldItemValidation.TryResolveAliveSender(clientId, out Human sender)
+				|| !DiegeticAccessApi.CanAdminister(door, sender)) {
 				// Resync authoritative settings so the rejected client snaps back cleanly.
 				new DoorPermissionsMessage {
 					DoorId = DoorId,
 					PackedSettings = DoorPermissionsStore.GetDoor(DoorId).PackByte()
-				}.SendAll(-1);
+				}.SendToClientId(clientId);
 				return;
 			}
 		}

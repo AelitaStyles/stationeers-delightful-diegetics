@@ -71,15 +71,6 @@ public sealed class MedicalFormattingTests {
 	}
 
 	[Fact]
-	public void FormatHeartRateBpm_AndDroidBusHz_HandleNormalAndDeadStates() {
-		Assert.Equal("72 BPM", MedicalFormatting.FormatHeartRateBpm(71.8f));
-		Assert.Equal("0 BPM", MedicalFormatting.FormatHeartRateBpm(0f));
-		Assert.Equal("60.0 Hz", MedicalFormatting.FormatDroidBusHz(1f, isDead: false));
-		Assert.Equal("55.0 Hz", MedicalFormatting.FormatDroidBusHz(0.5f, isDead: false));
-		Assert.Equal("0 Hz", MedicalFormatting.FormatDroidBusHz(1f, isDead: true));
-	}
-
-	[Fact]
 	public void ClassifyVitalRatio_FollowsDescendingThresholds() {
 		Assert.Equal(MedicalSeverity.Nominal, MedicalFormatting.ClassifyVitalRatio(0.95f));
 		Assert.Equal(MedicalSeverity.Minor, MedicalFormatting.ClassifyVitalRatio(0.55f));

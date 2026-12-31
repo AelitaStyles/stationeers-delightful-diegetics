@@ -99,7 +99,7 @@ internal static class StationpediaAscendedCompat {
 
 		try {
 			object entry = ResolveRawEntry(pageKey);
-			return entry == null ? null : AscendedReflectionReader.BuildDeviceInfo(entry);
+			return entry == null ? null : StationpediaAscendedReader.BuildDeviceInfo(entry);
 		} catch (Exception ex) {
 			LogErrorOnce("GetDeviceInfo", ex);
 			return null;
@@ -115,7 +115,7 @@ internal static class StationpediaAscendedCompat {
 			return null;
 		}
 
-		string specific = AscendedReflectionReader.TryGetSpecificFieldDetail(deviceInfo, kind, name);
+		string specific = StationpediaAscendedReader.TryGetSpecificFieldDetail(deviceInfo, kind, name);
 		if (!string.IsNullOrWhiteSpace(specific)) {
 			return specific;
 		}
@@ -126,7 +126,7 @@ internal static class StationpediaAscendedCompat {
 
 		try {
 			object generic = _genericDescriptionsProp.GetValue(null);
-			return generic == null ? null : AscendedReflectionReader.ResolveGenericFieldDetail(generic, kind, name);
+			return generic == null ? null : StationpediaAscendedReader.ResolveGenericFieldDetail(generic, kind, name);
 		} catch (Exception ex) {
 			LogErrorOnce("ResolveFieldDetail", ex);
 			return null;
@@ -246,9 +246,9 @@ internal static class StationpediaAscendedCompat {
 		if (_deviceDatabaseProp?.GetValue(null) is not IDictionary dict || dict.Count == 0) {
 			return null;
 		}
-		object entry = AscendedReflectionReader.TryGetDictValue(dict, pageKey);
+		object entry = StationpediaAscendedReader.TryGetDictValue(dict, pageKey);
 		if (entry == null && pageKey.StartsWith("Thing", StringComparison.Ordinal)) {
-			entry = AscendedReflectionReader.TryGetDictValue(dict, pageKey.Substring(5));
+			entry = StationpediaAscendedReader.TryGetDictValue(dict, pageKey.Substring(5));
 		}
 		return entry;
 	}
@@ -326,16 +326,7 @@ internal static class AscendedImageCache {
 
 	/// <summary>Destroys cached sprites and textures on prefab clear or shutdown.</summary>
 	public static void Reset() {
-		foreach (Sprite sprite in _imageSpriteCache.Values.Where(s => s != null)) {
-			Object.Destroy(sprite);
-		}
-		_imageSpriteCache.Clear();
-
-		for (int i = 0; i < _loadedTextures.Count; i++) {
-			if (_loadedTextures[i] != null) {
-				Object.Destroy(_loadedTextures[i]);
-			}
-		}
-		_loadedTextures.Clear();
+		Stationeers.PrefabKit.PrefabCacheCleanup.DestroyAndClear(_imageSpriteCache, destroyTextures: false);
+		Stationeers.PrefabKit.PrefabCacheCleanup.DestroyAndClear(_loadedTextures);
 	}
 }

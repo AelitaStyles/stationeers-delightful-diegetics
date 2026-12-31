@@ -48,23 +48,6 @@ public sealed class LabellerScrewQueryTests {
 	}
 
 	[Fact]
-	public void FindInitialSelectionIndex_HighlightsCurrentDeviceOrDefaultsToFirst() {
-		ScrewDeviceOption[] withCurrent = {
-			new(1L, 1, "Nearest", "Light", 1.0f),
-			new(2L, 2, "Current", "Sensor", 12.0f, isCurrent: true),
-			new(3L, 3, "Farthest", "Vent", 20.0f)
-		};
-		ScrewDeviceOption[] withoutCurrent = {
-			new(1L, 1, "Nearest", "Light", 1.0f),
-			new(2L, 2, "Other", "Sensor", 12.0f)
-		};
-
-		Assert.Equal(1, LabellerScrewQuery.FindInitialSelectionIndex(withCurrent));
-		Assert.Equal(0, LabellerScrewQuery.FindInitialSelectionIndex(withoutCurrent));
-		Assert.Equal(-1, LabellerScrewQuery.FindInitialSelectionIndex(System.Array.Empty<ScrewDeviceOption>()));
-	}
-
-	[Fact]
 	public void BuildSortedOptions_DisambiguatesDuplicateNamesUsingPrefabName() {
 		ScrewDeviceOption[] raw = {
 			new(1L, 10, "Lobby", "Gas Sensor", 2.4f),

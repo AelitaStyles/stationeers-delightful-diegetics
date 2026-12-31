@@ -9,7 +9,7 @@ using Assets.Scripts.UI;
 using DelightfulDiegetics.Compat;
 using UnityEngine;
 
-namespace DelightfulDiegetics.StationpediaUi;
+namespace DelightfulDiegetics.StationpediaUI;
 
 /// <summary>
 /// Regex-based rich-text stripping and clickable link extraction for Stationpedia content.

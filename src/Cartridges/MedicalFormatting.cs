@@ -78,24 +78,6 @@ internal static class MedicalFormatting {
 		return $"{pct.ToString(CultureInfo.InvariantCulture)}%";
 	}
 
-	/// <summary>Formats an organic cardiac rate in BPM, or <c>0 BPM</c> when flatlined.</summary>
-	public static string FormatHeartRateBpm(float bpm) {
-		if (float.IsNaN(bpm) || float.IsInfinity(bpm) || bpm <= 0.5f) {
-			return "0 BPM";
-		}
-		int rounded = (int)Math.Round(bpm);
-		return $"{rounded.ToString(CultureInfo.InvariantCulture)} BPM";
-	}
-
-	/// <summary>Formats a Droid bus frequency in Hz based on battery/health state.</summary>
-	public static string FormatDroidBusHz(float batteryRatio, bool isDead) {
-		if (isDead || float.IsNaN(batteryRatio) || batteryRatio <= 0.001f) {
-			return "0 Hz";
-		}
-		float hz = 50f + Clamp01(batteryRatio) * 10f;
-		return $"{hz.ToString("0.0", CultureInfo.InvariantCulture)} Hz";
-	}
-
 	/// <summary>Classifies an injury ratio (0 = uninjured, 1 = lethal) into a severity band.</summary>
 	public static MedicalSeverity ClassifyInjuryRatio(float ratio) {
 		if (float.IsNaN(ratio) || ratio < InjuryDisplayThreshold) return MedicalSeverity.Nominal;

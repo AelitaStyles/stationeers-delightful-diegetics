@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
@@ -10,15 +11,41 @@ using UnityEngine.UI;
 namespace DelightfulDiegetics.Doors;
 
 /// <summary>
+/// Resolved presentation state for a portrait door display's primary action pad.
+/// </summary>
+internal readonly struct DoorPrimaryPadState {
+	public readonly string Title;
+	public readonly ScreenVariant Variant;
+	public readonly bool Interactable;
+	public readonly DoorIconKind? Icon;
+	public readonly DoorIconKind? SecondaryIcon;
+
+	public DoorPrimaryPadState(
+		string title,
+		ScreenVariant variant,
+		bool interactable,
+		DoorIconKind? icon = null,
+		DoorIconKind? secondaryIcon = null
+	) {
+		Title = title;
+		Variant = variant;
+		Interactable = interactable;
+		Icon = icon;
+		SecondaryIcon = secondaryIcon;
+	}
+}
+
+/// <summary>
 /// Button and action-pad factory helpers for portrait WorldSpace door displays.
 /// </summary>
 internal static class DoorButtonFactory {
 	private const string PrimaryTitleName = "PrimaryTitle";
 	private const string PrimaryIconName = "PrimaryIcon";
+	private const string SecondaryIconName = "SecondaryIcon";
 
 	/// <summary>
 	/// Creates a flat <see cref="ScreenTheme"/> primary action pad with bold top-left title typography
-	/// and an optional vector status glyph in the lower area.
+	/// and optional vector status glyphs in the lower-right corner.
 	/// </summary>
 	public static Button CreatePrimaryActionPad(
 		Transform parent,
@@ -40,23 +67,24 @@ internal static class DoorButtonFactory {
 			offsetMin: new Vector2(10f, 10f), offsetMax: new Vector2(-10f, -10f), wrap: true);
 		title.lineSpacing = -8f;
 
-		GameObject iconGo = UiPrimitives.CreateChild(child.transform, PrimaryIconName, typeof(RectTransform), typeof(DoorIconGraphic));
-		RectTransform iconRt = iconGo.GetComponent<RectTransform>();
-		iconRt.anchorMin = new Vector2(1f, 0f);
-		iconRt.anchorMax = new Vector2(1f, 0f);
-		iconRt.pivot = new Vector2(1f, 0f);
-		iconRt.anchoredPosition = new Vector2(-12f, 12f);
-		iconRt.sizeDelta = new Vector2(46f, 46f);
-		DoorIconGraphic icon = iconGo.GetComponent<DoorIconGraphic>();
-		icon.color = textCol;
-		icon.raycastTarget = false;
-		iconGo.SetActive(false);
+		CreatePadIcon(child.transform, PrimaryIconName, textCol);
+		CreatePadIcon(child.transform, SecondaryIconName, textCol);
 
 		return btn;
 	}
 
-	/// <summary>Updates the colour variant, top-left title, and optional status glyph on a primary action pad.</summary>
-	public static void SetPrimaryActionPadState(Button pad, ScreenVariant variant, string title, DoorIconKind? iconKind = null) {
+	/// <summary>Updates a primary action pad from a resolved <see cref="DoorPrimaryPadState"/>.</summary>
+	public static void SetPrimaryActionPadState(Button pad, DoorPrimaryPadState state) =>
+		SetPrimaryActionPadState(pad, state.Variant, state.Title, state.Icon, state.SecondaryIcon);
+
+	/// <summary>Updates the colour variant, top-left title, and optional primary/secondary status glyphs on a primary action pad.</summary>
+	public static void SetPrimaryActionPadState(
+		Button pad,
+		ScreenVariant variant,
+		string title,
+		DoorIconKind? iconKind = null,
+		DoorIconKind? secondaryIconKind = null
+	) {
 		if (pad == null) {
 			return;
 		}
@@ -69,17 +97,39 @@ internal static class DoorButtonFactory {
 			titleLabel.color = textCol;
 		}
 
-		Transform iconTf = pad.transform.Find(PrimaryIconName);
-		if (iconTf != null && iconTf.TryGetComponent(out DoorIconGraphic icon)) {
-			bool showIcon = iconKind.HasValue;
-			if (iconTf.gameObject.activeSelf != showIcon) {
-				iconTf.gameObject.SetActive(showIcon);
-			}
-			if (showIcon) {
-				icon.Kind = iconKind.Value;
-				icon.color = textCol;
-			}
+		ApplyPadIcon(pad.transform.Find(PrimaryIconName), iconKind, textCol, new Vector2(-12f, 12f));
+		Vector2 secondaryPos = iconKind.HasValue ? new Vector2(-66f, 12f) : new Vector2(-12f, 12f);
+		ApplyPadIcon(pad.transform.Find(SecondaryIconName), secondaryIconKind, textCol, secondaryPos);
+	}
+
+	private static void CreatePadIcon(Transform parent, string name, Color color) {
+		GameObject iconGo = UiPrimitives.CreateChild(parent, name, typeof(RectTransform), typeof(DoorIconGraphic));
+		RectTransform iconRt = iconGo.GetComponent<RectTransform>();
+		iconRt.anchorMin = new Vector2(1f, 0f);
+		iconRt.anchorMax = new Vector2(1f, 0f);
+		iconRt.pivot = new Vector2(1f, 0f);
+		iconRt.anchoredPosition = new Vector2(-12f, 12f);
+		iconRt.sizeDelta = new Vector2(46f, 46f);
+		DoorIconGraphic icon = iconGo.GetComponent<DoorIconGraphic>();
+		icon.color = color;
+		icon.raycastTarget = false;
+		iconGo.SetActive(false);
+	}
+
+	private static void ApplyPadIcon(Transform iconTf, DoorIconKind? kind, Color color, Vector2 position) {
+		if (iconTf == null || !iconTf.TryGetComponent(out DoorIconGraphic icon)) {
+			return;
 		}
+		bool show = kind.HasValue;
+		if (iconTf.gameObject.activeSelf != show) {
+			iconTf.gameObject.SetActive(show);
+		}
+		if (!show) {
+			return;
+		}
+		icon.Kind = kind.Value;
+		icon.color = color;
+		icon.rectTransform.anchoredPosition = position;
 	}
 
 	/// <summary>Applies label, visual variant, and interactable state to a compact portrait button.</summary>

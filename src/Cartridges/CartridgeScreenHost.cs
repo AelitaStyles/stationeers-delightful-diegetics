@@ -5,6 +5,7 @@ using System;
 using Assets.Scripts;
 using Assets.Scripts.Objects.Items;
 using DelightfulDiegetics.Prefabs;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using UnityEngine;
 
@@ -195,7 +196,7 @@ internal sealed class CartridgeScreenHost : MonoBehaviour {
 		_inspect.ApplyHeldItemIk(
 			tablet,
 			tablet.Screen.transform,
-			HandheldInspectState.IsLocalInspectInputActive(),
+			HandheldInspectState.IsLocalInspectInputActive(cartridge.RectTransform),
 			InspectTransitionSpeed
 		);
 	}
@@ -212,7 +213,7 @@ internal sealed class CartridgeScreenHost : MonoBehaviour {
 
 	private void UpdateInspectAndRaycaster(Cartridge cartridge) {
 		bool localInspect = HandheldInspectState.IsLocalActiveHeldTablet(cartridge)
-			&& HandheldInspectState.IsLocalInspectInputActive();
+			&& HandheldInspectState.IsLocalInspectInputActive(cartridge.RectTransform);
 		_inspect.SyncLocalInspect(cartridge, localInspect);
 		_inspect.SetCrosshairHidden(localInspect);
 		_overlay.UpdateRaycaster(cartridge.Tablet, localInspect);

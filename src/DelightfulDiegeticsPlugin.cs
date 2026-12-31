@@ -12,6 +12,7 @@ using HarmonyLib;
 using LaunchPadBooster;
 using Stationeers.ModKit;
 using Stationeers.SensoryKit;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using StationeersMods.Interface;
 

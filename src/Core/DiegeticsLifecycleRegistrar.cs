@@ -17,8 +17,9 @@ using DelightfulDiegetics.Tools;
 using Stationeers.ModKit;
 using Stationeers.PrefabKit;
 using Stationeers.SensoryKit;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
-using DelightfulDiegetics.StationpediaUi;
+using DelightfulDiegetics.StationpediaUI;
 
 namespace DelightfulDiegetics.Core;
 
@@ -35,6 +36,7 @@ internal static class DiegeticsLifecycleRegistrar {
 		lifecycle.OnBeforePopulateInputPrefabs(PrefabPatches.EnsureAllPrefabsRegistered);
 		lifecycle.OnInputPrefabsPopulated(PrefabPatches.SyncAllThumbnails);
 		lifecycle.OnBeforeStationpediaInitialize(PrefabPatches.EnsureAllPrefabsRegistered);
+		lifecycle.OnGenerateRecipeList(PrefabPatches.HandleGenerateRecipeList);
 
 		DeviceLifecycleRegistrar.RegisterClearWorld(lifecycle);
 		HudLifecycleRegistrar.RegisterClearWorld(lifecycle);
@@ -227,19 +229,15 @@ internal static class PrefabAndCompatLifecycleRegistrar {
 /// Registers shared Stationeers.UiKit asset and hook lifecycle callbacks.
 /// </summary>
 internal static class UiKitLifecycleRegistrar {
-	/// <summary>Registers prefab-clear hooks for UIKit assets and device screen hosts.</summary>
+	/// <summary>Registers prefab-clear hooks for UIKit and ScreenKit assets and device screen hosts.</summary>
 	public static void RegisterClearPrefabs(ModLifecycle lifecycle) {
-		lifecycle.OnClearPrefabs(UiAssets.Reset);
-		lifecycle.OnClearPrefabs(ScreenAssets.Reset);
-		lifecycle.OnClearPrefabs(DeviceScreenHost.Reset);
+		lifecycle.OnClearPrefabs(UiKit.ResetSession);
+		lifecycle.OnClearPrefabs(ScreenKit.ResetSession);
 	}
 
-	/// <summary>Registers shutdown hooks for UIKit assets, LOD bridge, and modal static hooks.</summary>
+	/// <summary>Registers shutdown hooks for UIKit and ScreenKit assets, LOD bridge, and modal hooks.</summary>
 	public static void RegisterShutdown(ModLifecycle lifecycle) {
-		lifecycle.OnShutdown(UiAssets.Reset);
-		lifecycle.OnShutdown(ScreenAssets.Reset);
-		lifecycle.OnShutdown(DeviceScreenHost.Reset);
-		lifecycle.OnShutdown(ScreenLodBridge.Reset);
-		lifecycle.OnShutdown(ModalWindowBase.ShutdownStaticHooks);
+		lifecycle.OnShutdown(ScreenKit.Shutdown);
+		lifecycle.OnShutdown(UiKit.Shutdown);
 	}
 }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using DelightfulDiegetics.Boards;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using Xunit;
 

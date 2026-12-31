@@ -5,11 +5,12 @@ using DelightfulDiegetics.Compat;
 using System;
 using System.Collections.Generic;
 using Assets.Scripts.UI;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace DelightfulDiegetics.StationpediaUi;
+namespace DelightfulDiegetics.StationpediaUI;
 
 /// <summary>
 /// Stationpedia-specific UI widget helpers (page grids, rich-link blocks, link chips, and bundled images)

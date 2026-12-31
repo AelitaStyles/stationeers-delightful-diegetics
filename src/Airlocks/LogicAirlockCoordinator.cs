@@ -132,12 +132,8 @@ internal static class LogicAirlockCoordinator {
 		SetWarningsServer(ctrl, false);
 		Door target = openInterior ? ctrl.InteriorDoor : ctrl.ExteriorDoor;
 		Door other = openInterior ? ctrl.ExteriorDoor : ctrl.InteriorDoor;
-		if (ThingLifetime.IsAlive(other)) {
-			OnServer.Interact(other.InteractOpen, 0);
-		}
-		if (ThingLifetime.IsAlive(target)) {
-			OnServer.Interact(target.InteractOpen, 1);
-		}
+		LogicAirlockRuntime.SetDoorOpen(other, open: false);
+		LogicAirlockRuntime.SetDoorOpen(target, open: true);
 		SetStateServer(ctrl, endState);
 	}
 
@@ -172,11 +168,7 @@ internal static class LogicAirlockCoordinator {
 		LogicAirlockCycleStore.Complete(controllerId, cts);
 
 	/// <summary>Locks <paramref name="door"/> on the server so manual door controls yield to the airlock controller.</summary>
-	public static void LockDoor(Door door) {
-		if (GameManager.RunSimulation && ThingLifetime.IsAlive(door) && !door.IsLocked) {
-			OnServer.Interact(door.InteractLock, 1);
-		}
-	}
+	public static void LockDoor(Door door) => LogicAirlockRuntime.LockDoor(door);
 
 	/// <summary>Updates a door slot on <paramref name="ctrl"/>, refreshing <see cref="DiegeticAirlockLookup"/> and both old and new door displays.</summary>
 	public static void RebindDoor(LogicAirlockControllerBase ctrl, ref Door field, Door next) {

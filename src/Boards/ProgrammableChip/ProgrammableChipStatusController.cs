@@ -6,6 +6,7 @@ using Assets.Scripts.Objects.Electrical;
 using Assets.Scripts.Objects.Motherboards;
 using DelightfulDiegetics.Boards.Ic10;
 using Stationeers.Compiler;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
@@ -43,10 +44,8 @@ internal sealed class ProgrammableChipStatusController {
 	private bool _showPinLegend;
 	/// <summary>Signature of the last evaluated buffer, used to skip unchanged recalculations.</summary>
 	private string _lastBudgetSig = string.Empty;
-	/// <summary>Text of the current status message.</summary>
-	private string _statusMessage = string.Empty;
-	/// <summary>Unscaled time at which the status message disappears.</summary>
-	private float _statusMessageExpireTime;
+	/// <summary>Transient status toast controller.</summary>
+	private readonly TimedStatusMessage _statusToast = new();
 	/// <summary>Source map from the latest successful compile.</summary>
 	private Ic10SourceMap _lastCompiledMap;
 	/// <summary>Source location of the chip error most recently reported.</summary>
@@ -110,8 +109,7 @@ internal sealed class ProgrammableChipStatusController {
 
 	/// <summary>Shows a status message for the given number of seconds.</summary>
 	public void SetStatusMessage(string message, float durationSeconds) {
-		_statusMessage = message ?? string.Empty;
-		_statusMessageExpireTime = Time.unscaledTime + durationSeconds;
+		_statusToast.Set(message, Time.unscaledTime, durationSeconds);
 		RefreshStatusToast();
 	}
 
@@ -291,9 +289,7 @@ internal sealed class ProgrammableChipStatusController {
 		if (_statusMessageLabel == null) {
 			return;
 		}
-		string visible = Time.unscaledTime <= _statusMessageExpireTime ? _statusMessage : string.Empty;
-		if (_statusMessageLabel.text != visible) {
-			_statusMessageLabel.text = visible;
-		}
+		string visible = _statusToast.TryGetActive(Time.unscaledTime, out string active, out _) ? active : string.Empty;
+		UiPrimitives.SetTextIfChanged(_statusMessageLabel, visible);
 	}
 }

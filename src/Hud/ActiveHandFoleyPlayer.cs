@@ -7,6 +7,7 @@ using Assets.Scripts.Objects.Entities;
 using Assets.Scripts.Sound;
 using Assets.Scripts.UI;
 using Assets.Scripts.Util;
+using Stationeers.ModKit;
 using Stationeers.SensoryKit;
 using UnityEngine;
 using UnityEngine.Audio;
@@ -62,9 +63,9 @@ internal sealed class ActiveHandFoleyPlayer {
 	}
 
 	private void ApplyMixerGroup(bool muffled) {
-		AudioMixerGroup targetGroup = muffled && SensoryAudioMixers.Occluded != null
-			? SensoryAudioMixers.Occluded
-			: SensoryAudioMixers.Sfx;
+		AudioMixerGroup targetGroup = muffled && AudioMixerHelper.Occluded != null
+			? AudioMixerHelper.Occluded
+			: AudioMixerHelper.Sfx;
 		if (targetGroup != null) {
 			_foleySource.outputAudioMixerGroup = targetGroup;
 		}

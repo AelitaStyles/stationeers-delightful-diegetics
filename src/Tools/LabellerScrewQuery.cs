@@ -113,22 +113,6 @@ internal static class LabellerScrewQuery {
 		return filtered;
 	}
 
-	/// <summary>
-	/// Returns the initial highlight index for <paramref name="options"/>: the currently assigned
-	/// option when present, <c>0</c> otherwise, or <c>-1</c> if the list is empty.
-	/// </summary>
-	public static int FindInitialSelectionIndex(IReadOnlyList<ScrewDeviceOption> options) {
-		if (options == null || options.Count == 0) {
-			return -1;
-		}
-		for (int i = 0; i < options.Count; i++) {
-			if (options[i].IsCurrent) {
-				return i;
-			}
-		}
-		return 0;
-	}
-
 	/// <summary>Formats a distance in metres into a compact metric readout (e.g. <c>2.4m</c>, <c>18m</c>, <c>1.2km</c>).</summary>
 	public static string FormatDistance(float metres) => UnitFormatting.FormatDistanceCompact(metres);
 

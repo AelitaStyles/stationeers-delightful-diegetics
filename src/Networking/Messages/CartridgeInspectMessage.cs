@@ -11,6 +11,7 @@ using DelightfulDiegetics.Cartridges;
 using DelightfulDiegetics.Tools;
 using LaunchPadBooster.Networking;
 using Stationeers.ModKit;
+using Stationeers.ModKit.Networking;
 
 namespace DelightfulDiegetics.Networking.Messages;
 
@@ -80,14 +81,11 @@ public sealed class CartridgeInspectMessage : INetworkMessage {
 		if (!NetworkManager.IsServer) {
 			return true;
 		}
-		Human senderHuman = Client.Find(clientId)?.RegisteredHuman;
-		if (!senderHuman.IsAlive() || !heldItem.IsAlive()) {
+		if (!HeldItemValidation.TryResolveAliveSender(clientId, out Human senderHuman) || !heldItem.IsAlive()) {
 			return false;
 		}
 		if (isInspecting) {
-			return heldItem.RootParentHuman == senderHuman
-				&& heldItem.ParentSlot != null
-				&& heldItem.ParentSlot.IsHandSlot;
+			return HeldItemValidation.IsHeldInHand(senderHuman, heldItem);
 		}
 		return heldItem.RootParentHuman == senderHuman || heldItem.RootParentHuman == null;
 	}

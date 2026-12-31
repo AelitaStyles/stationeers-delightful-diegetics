@@ -11,6 +11,7 @@ using DelightfulDiegetics.Api;
 using DelightfulDiegetics.Doors;
 using LaunchPadBooster.Networking;
 using Stationeers.ModKit;
+using Stationeers.ModKit.Networking;
 
 namespace DelightfulDiegetics.Networking.Messages;
 
@@ -46,15 +47,15 @@ public sealed class AirlockPermissionsMessage : INetworkMessage {
 				|| controller is not (AirlockControlBase { MasterMotherboard: null } or LogicAirlockControllerBase)) {
 				return;
 			}
-			Human sender = Client.Find(clientId)?.RegisteredHuman;
 			AirlockPermissionSettings current = DoorPermissionsStore.GetAirlock(ControllerId);
 			AirlockPermissionSettings next = AirlockPermissionSettings.UnpackByte(PackedSettings);
-			if (!IsSenderAuthorised(controller, sender, current, next)) {
+			if (!HeldItemValidation.TryResolveAliveSender(clientId, out Human sender)
+				|| !IsSenderAuthorised(controller, sender, current, next)) {
 				// Resync authoritative settings so the rejected client snaps back cleanly.
 				new AirlockPermissionsMessage {
 					ControllerId = ControllerId,
 					PackedSettings = current.PackByte()
-				}.SendAll(-1);
+				}.SendToClientId(clientId);
 				return;
 			}
 		}

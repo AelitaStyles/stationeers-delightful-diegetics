@@ -5,6 +5,7 @@ using System;
 using System.Collections.Concurrent;
 using Assets.Scripts.Objects.Electrical;
 using Assets.Scripts.UI;
+using Stationeers.Compiler;
 using UnityEngine;
 
 namespace DelightfulDiegetics;
@@ -182,6 +183,14 @@ public static class Ic10ChipLimitsApi {
 			return code;
 		}
 		return "IC10";
+	}
+
+	/// <summary>
+	/// Returns a shared <see cref="Ic10ChipProfile"/> populated from the effective limits for <paramref name="chip"/>.
+	/// </summary>
+	internal static Ic10ChipProfile GetChipProfile(ProgrammableChip chip) {
+		GetChipLimits(chip, out int maxLines, out int maxBytes, out int stackSize, out int opsPerTick);
+		return new Ic10ChipProfile(GetShortCode(chip), maxLines, maxBytes, opsPerTick, stackSize);
 	}
 
 	/// <summary>Clears all registered chip limits on plugin shutdown.</summary>

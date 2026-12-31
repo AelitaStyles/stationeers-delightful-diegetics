@@ -12,6 +12,7 @@ using DelightfulDiegetics.Boards;
 using DelightfulDiegetics.Doors;
 using DelightfulDiegetics.Networking.Messages;
 using Stationeers.PrefabKit;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using UnityEngine;
 

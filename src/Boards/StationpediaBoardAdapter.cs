@@ -4,10 +4,11 @@
 using System;
 using Assets.Scripts.Objects.Items;
 using DelightfulDiegetics.Cartridges;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using UnityEngine;
 using UnityEngine.UI;
-using DelightfulDiegetics.StationpediaUi;
+using DelightfulDiegetics.StationpediaUI;
 
 namespace DelightfulDiegetics.Boards;
 

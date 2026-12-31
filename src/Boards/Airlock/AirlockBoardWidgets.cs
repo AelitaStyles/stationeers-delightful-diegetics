@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
+using DelightfulDiegetics.UI;
 using System;
 using Assets.Scripts.Atmospherics;
 using Assets.Scripts.Objects.Electrical;
@@ -8,6 +9,7 @@ using Assets.Scripts.Objects.Motherboards;
 using Assets.Scripts.Objects.Pipes;
 using Assets.Scripts.Objects.Structures;
 using DelightfulDiegetics.Patches;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;

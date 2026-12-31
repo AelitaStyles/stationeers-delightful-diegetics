@@ -5,12 +5,13 @@ using System;
 using System.Collections.Generic;
 using Assets.Scripts.UI;
 using DelightfulDiegetics.Compat;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace DelightfulDiegetics.StationpediaUi;
+namespace DelightfulDiegetics.StationpediaUI;
 
 /// <summary>Active page or index view displayed in the Stationpedia browser.</summary>
 internal enum StationpediaViewKind {

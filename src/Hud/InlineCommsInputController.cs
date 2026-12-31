@@ -1,11 +1,13 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
+using DelightfulDiegetics.UI;
 using System;
 using Assets.Scripts;
 using Assets.Scripts.GridSystem;
 using Assets.Scripts.Inventory;
 using DelightfulDiegetics.Compat;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using UnityEngine;
 

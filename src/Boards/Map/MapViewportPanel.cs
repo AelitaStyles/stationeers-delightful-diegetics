@@ -8,6 +8,7 @@ using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Electrical;
 using Assets.Scripts.Objects.Items;
 using Stationeers.ModKit;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using TerrainSystem;
 using TMPro;
@@ -537,12 +538,17 @@ internal static class MapViewportBuilder {
 		Action onFocusHome
 	) {
 		GameObject navRow = ScreenBuilder.CreateRow(leftPanel, "MapNavRow", height: 24f, spacing: 4f);
-		ScreenButtonBuilder.CreateCompactButton(navRow.transform, "-", () => onZoomStep(-1f), width: 28f, height: 22f);
-		TextMeshProUGUI zoomLabel = UiPrimitives.CreateLabel(navRow.transform, "100%", 11f, ScreenTheme.TextMuted, FontStyles.Bold);
-		zoomLabel.alignment = TextAlignmentOptions.Center;
-		zoomLabel.raycastTarget = false;
-		UiPrimitives.SetFixedWidth(zoomLabel.gameObject.AddComponent<LayoutElement>(), 42f);
-		ScreenButtonBuilder.CreateCompactButton(navRow.transform, "+", () => onZoomStep(1f), width: 28f, height: 22f);
+		(_, _, TextMeshProUGUI zoomLabel, _) = ScreenStepper.CreateInline(
+			navRow.transform,
+			"100%",
+			() => onZoomStep(-1f),
+			() => onZoomStep(1f),
+			buttonWidth: 28f,
+			height: 22f,
+			fontSize: 11f,
+			valueWidth: 42f
+		);
+		zoomLabel.color = ScreenTheme.TextMuted;
 		UiPrimitives.AddFlexSpacer(navRow.transform, "NavSpacer");
 		ScreenButtonBuilder.CreateCompactButton(navRow.transform, "RESET", onResetView, width: 56f, height: 22f);
 		ScreenButtonBuilder.CreateCompactButton(navRow.transform, "BASE", onFocusHome, width: 52f, height: 22f);

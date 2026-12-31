@@ -15,7 +15,7 @@ namespace DelightfulDiegetics.Compat;
 /// <summary>
 /// Reflected field/property reader and model converter for Stationpedia Ascended records.
 /// </summary>
-internal static class AscendedReflectionReader {
+internal static class StationpediaAscendedReader {
 	private static FieldInfo _ddDisplayName;
 	private static FieldInfo _ddPageDescription;
 	private static FieldInfo _ddPageDescriptionPrepend;

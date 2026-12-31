@@ -5,6 +5,7 @@ using Assets.Scripts;
 using Assets.Scripts.GridSystem;
 using Assets.Scripts.Inventory;
 using Stationeers.SensoryKit;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using UnityEngine;
 
@@ -215,14 +216,12 @@ internal sealed class DiegeticWelcomeModal : ModalWindowBase {
 		_working.SensoryPreset = preset;
 
 		if (preset != SensoryPreset.Custom) {
-			SensoryConfig.GetPresetFlags(
-				preset,
-				out _working.SensoryAudio,
-				out _working.SensoryVisuals,
-				out _working.SensoryTinnitus,
-				out _working.SensoryMotion,
-				out _working.SensoryFlashes
-			);
+			SensoryPresetFlags flags = SensoryConfig.GetPresetFlags(preset);
+			_working.SensoryAudio = flags.Audio;
+			_working.SensoryVisuals = flags.Visuals;
+			_working.SensoryTinnitus = flags.Tinnitus;
+			_working.SensoryMotion = flags.Motion;
+			_working.SensoryFlashes = flags.Flashes;
 		}
 
 		if (SensoryConfig.ActiveSensoryPreset != null) {

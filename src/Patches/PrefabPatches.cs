@@ -5,7 +5,6 @@ using Assets.Scripts.Objects.Electrical;
 using Assets.Scripts.UI;
 using Assets.Scripts.Util;
 using DelightfulDiegetics.Prefabs;
-using HarmonyLib;
 using Reagents;
 using Stationeers.PrefabKit;
 
@@ -43,64 +42,57 @@ internal static class PrefabPatches {
 	/// <summary>
 	/// Injects Tier 1 Electronics Printer recipes for all Delightful Diegetics craftable prefabs.
 	/// </summary>
-	[HarmonyPatch(typeof(DynamicThingRecipeComparable), nameof(DynamicThingRecipeComparable.GenerateRecipieList))]
-	private static class RecipeInjectionPatch {
-		/// <summary>
-		/// Adds custom Electronics Printer recipes to <see cref="ElectronicsPrinter.RecipeComparable"/>.
-		/// </summary>
-		[HarmonyPrefix]
-		private static void Prefix(DynamicThingRecipeComparable __instance) {
-			EnsureAllPrefabsRegistered();
+	internal static void HandleGenerateRecipeList(DynamicThingRecipeComparable target) {
+		EnsureAllPrefabsRegistered();
 
-			if (__instance != ElectronicsPrinter.RecipeComparable) {
-				return;
-			}
-
-			PrefabRecipeHelper.InjectRecipe(__instance, StationpediaCartridgePrefabBuilder.StationpediaCartridgeName, new Recipe {
-				Iron = 1,
-				Copper = 1,
-				Time = 5f,
-				Energy = 100f
-			});
-
-			PrefabRecipeHelper.InjectRecipe(__instance, MedicalCartridgePrefabBuilder.PrefabName, new Recipe {
-				Iron = 1,
-				Copper = 1,
-				Gold = 1,
-				Time = 5f,
-				Energy = 100f
-			});
-
-			PrefabRecipeHelper.InjectRecipe(__instance, LinkCartridgePrefabBuilder.PrefabName, new Recipe {
-				Iron = 1,
-				Copper = 1,
-				Gold = 1,
-				Time = 5f,
-				Energy = 100f
-			});
-
-			PrefabRecipeHelper.InjectRecipe(__instance, StationpediaCircuitboardPrefabBuilder.PrefabName, new Recipe {
-				Iron = 1,
-				Copper = 1,
-				Time = 5f,
-				Energy = 100f
-			});
-
-			PrefabRecipeHelper.InjectRecipe(__instance, BiometricsSensorPrefabBuilder.PrefabName, new Recipe {
-				Iron = 2,
-				Copper = 2,
-				Gold = 1,
-				Time = 5f,
-				Energy = 500f
-			});
-
-			PrefabRecipeHelper.InjectRecipe(__instance, AirlockControllerKitPrefabBuilder.KitPrefabName, new Recipe {
-				Iron = 2,
-				Copper = 2,
-				Gold = 1,
-				Time = 5f,
-				Energy = 250f
-			});
+		if (target != ElectronicsPrinter.RecipeComparable) {
+			return;
 		}
+
+		PrefabRecipeHelper.InjectRecipe(target, StationpediaCartridgePrefabBuilder.StationpediaCartridgeName, new Recipe {
+			Iron = 1,
+			Copper = 1,
+			Time = 5f,
+			Energy = 100f
+		});
+
+		PrefabRecipeHelper.InjectRecipe(target, MedicalCartridgePrefabBuilder.PrefabName, new Recipe {
+			Iron = 1,
+			Copper = 1,
+			Gold = 1,
+			Time = 5f,
+			Energy = 100f
+		});
+
+		PrefabRecipeHelper.InjectRecipe(target, LinkCartridgePrefabBuilder.PrefabName, new Recipe {
+			Iron = 1,
+			Copper = 1,
+			Gold = 1,
+			Time = 5f,
+			Energy = 100f
+		});
+
+		PrefabRecipeHelper.InjectRecipe(target, StationpediaCircuitboardPrefabBuilder.PrefabName, new Recipe {
+			Iron = 1,
+			Copper = 1,
+			Time = 5f,
+			Energy = 100f
+		});
+
+		PrefabRecipeHelper.InjectRecipe(target, BiometricsSensorPrefabBuilder.PrefabName, new Recipe {
+			Iron = 2,
+			Copper = 2,
+			Gold = 1,
+			Time = 5f,
+			Energy = 500f
+		});
+
+		PrefabRecipeHelper.InjectRecipe(target, AirlockControllerKitPrefabBuilder.KitPrefabName, new Recipe {
+			Iron = 2,
+			Copper = 2,
+			Gold = 1,
+			Time = 5f,
+			Energy = 250f
+		});
 	}
 }

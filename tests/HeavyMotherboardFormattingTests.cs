@@ -30,13 +30,6 @@ public sealed class HeavyMotherboardFormattingTests {
 	}
 
 	[Fact]
-	public void FormatTraderRequirements_CombinesActiveTagsOnly() {
-		Assert.Equal("MED  RWY 20m  O2", HeavyMotherboardFormatting.FormatTraderRequirements("med", 20, true, true));
-		Assert.Equal("SMALL", HeavyMotherboardFormatting.FormatTraderRequirements("Small", 0, false, false));
-		Assert.Equal("O2", HeavyMotherboardFormatting.FormatTraderRequirements("", 10, false, true));
-	}
-
-	[Fact]
 	public void ClampMapZoomAndPan_StayWithinBounds() {
 		Assert.Equal(0.9f, HeavyMotherboardFormatting.ClampMapZoom(0.2f));
 		Assert.Equal(3.0f, HeavyMotherboardFormatting.ClampMapZoom(9.0f));

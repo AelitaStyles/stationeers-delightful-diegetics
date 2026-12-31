@@ -1,12 +1,21 @@
 # Build outputs
 bin/
 obj/
+TestResults/
 
 # Auto-generated version file
 VersionInfo.g.cs
 
-# Licensed source assets (not redistributed in source control)
-Assets/Source/
+# Game-derived & licensed assets, dumps, and built outputs (not redistributed in source control)
+Assets/Raw/
+Assets/Source/*
+!Assets/Source/.gitkeep
+Assets/Build/*
+!Assets/Build/.gitkeep
+
+# Python bytecode
+__pycache__/
+*.pyc
 
 # NuGet
 packages/
@@ -27,14 +36,6 @@ packages/
 # OS files
 .DS_Store
 Thumbs.db
-
-# Dumped reference assets
-Assets/Raw/
-
-# Python bytecode
-__pycache__/
-*.pyc
-Assets/Build/
 
 # Unity metadata
 *.meta

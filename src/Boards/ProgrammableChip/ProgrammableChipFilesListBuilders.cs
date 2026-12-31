@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using Assets.Scripts.Objects.Items;
 using Assets.Scripts.Objects.Motherboards;
 using DelightfulDiegetics.Boards.Ic10;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
@@ -99,17 +100,7 @@ internal static class ProgrammableChipAddressBarBuilder {
 		GameObject navBar = ScreenBuilder.CreateRow(parent, "AddressBar", height: 24f, spacing: 4f);
 		Button upBtn = ScreenButtonBuilder.CreateIconButton(navBar.transform, "ParentFolderBtn", ScreenAssets.ArrowUp, dialog.OnFolderUpClicked, size: 24f);
 
-		GameObject addressWell = UiPrimitives.CreateChild(
-			navBar.transform, "BreadcrumbWell", typeof(RectTransform), typeof(Image), typeof(RectMask2D), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
-		UiPrimitives.ConfigureSlicedImage(addressWell.GetComponent<Image>(), ScreenAssets.FramedWell, Color.white);
-		HorizontalLayoutGroup bcLayout = addressWell.GetComponent<HorizontalLayoutGroup>();
-		UiPrimitives.ConfigureHorizontalLayout(bcLayout, spacing: 1f, padding: new RectOffset(6, 6, 2, 2));
-		bcLayout.childAlignment = TextAnchor.MiddleLeft;
-		bcLayout.childForceExpandWidth = false;
-		LayoutElement bcWellLe = addressWell.GetComponent<LayoutElement>();
-		bcWellLe.minWidth = 100f;
-		bcWellLe.flexibleWidth = 1f;
-		bcWellLe.preferredHeight = 24f;
+		ScreenBreadcrumbBar breadcrumbBar = ScreenBreadcrumbBar.Create(navBar.transform, height: 24f, minWidth: 100f);
 
 		Button newFolderBtn = ScreenButtonBuilder.CreateCompactButton(navBar.transform, "NEW FOLDER", dialog.OnNewFolderClicked, width: 84f, height: 24f);
 
@@ -122,7 +113,7 @@ internal static class ProgrammableChipAddressBarBuilder {
 		searchLe.preferredWidth = 132f;
 		searchLe.flexibleWidth = 0f;
 
-		return (upBtn, addressWell.GetComponent<RectTransform>(), newFolderBtn, searchInput);
+		return (upBtn, breadcrumbBar.Root, newFolderBtn, searchInput);
 	}
 }
 
@@ -357,61 +348,5 @@ internal static class ProgrammableChipFilesRowBuilder {
 		metaRt.anchorMax = new Vector2(1f, 1f);
 		metaRt.offsetMin = new Vector2(-56f, 1f);
 		metaRt.offsetMax = new Vector2(-6f, -1f);
-	}
-}
-
-/// <summary>Modal prompt and confirmation helpers for <see cref="ProgrammableChipFilesDialogue"/>.</summary>
-internal static class ProgrammableChipFileModals {
-	/// <summary>Shows a modal text prompt for naming a new virtual script folder.</summary>
-	public static void PromptNewFolder(Motherboard owner, Action<string> onSubmit) {
-		TextPromptModal.Show(
-			"New Folder",
-			string.Empty,
-			onSubmit,
-			placeholder: "Folder name...",
-			characterLimit: 36,
-			owner: owner
-		);
-	}
-
-	/// <summary>Shows a modal text prompt for renaming or moving an existing script.</summary>
-	public static void PromptRename(Motherboard owner, string currentTitle, Action<string> onSubmit) {
-		TextPromptModal.Show(
-			"Rename Script",
-			currentTitle,
-			onSubmit,
-			placeholder: "Folder/Script name...",
-			characterLimit: 48,
-			owner: owner,
-			selectAll: true
-		);
-	}
-
-	/// <summary>Shows a confirmation modal before overwriting an existing saved script.</summary>
-	public static void ConfirmOverwrite(string displayName, Action onConfirm) {
-		ConfirmModal.Push(new ConfirmModal.Request {
-			Title = "REPLACE SCRIPT",
-			Message = $"Replace '{displayName}'? A backup copy is saved automatically.",
-			Button1Text = "REPLACE",
-			Button1Style = ButtonStyle.Primary,
-			Button1Action = onConfirm,
-			Button2Text = "CANCEL",
-			Button2Style = ButtonStyle.Default,
-			CloseOnEscape = true
-		});
-	}
-
-	/// <summary>Shows a confirmation modal before deleting a saved script.</summary>
-	public static void ConfirmDelete(string displayName, Action onConfirm) {
-		ConfirmModal.Push(new ConfirmModal.Request {
-			Title = "DELETE SCRIPT",
-			Message = $"Delete '{displayName}'? A copy will remain in Backups.",
-			Button1Text = "DELETE",
-			Button1Style = ButtonStyle.Primary,
-			Button1Action = onConfirm,
-			Button2Text = "CANCEL",
-			Button2Style = ButtonStyle.Default,
-			CloseOnEscape = true
-		});
 	}
 }

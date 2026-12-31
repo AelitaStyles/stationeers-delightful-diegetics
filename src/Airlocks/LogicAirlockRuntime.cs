@@ -191,12 +191,14 @@ internal static class LogicAirlockRuntime {
 		(ThingLifetime.IsAlive(ctrl.InteriorDoor) && ctrl.InteriorDoor.IsDeviceActive)
 		|| (ThingLifetime.IsAlive(ctrl.ExteriorDoor) && ctrl.ExteriorDoor.IsDeviceActive);
 
+	/// <summary>Opens or closes <paramref name="door"/> on the server if it is still alive.</summary>
+	internal static void SetDoorOpen(Door door, bool open) => DoorControlHelper.SetOpen(door, open);
+
+	/// <summary>Locks <paramref name="door"/> on the server so manual door controls yield to the airlock controller.</summary>
+	internal static void LockDoor(Door door) => DoorControlHelper.SetLocked(door, locked: true);
+
 	/// <summary>Closes <paramref name="door"/> on the server if it is still alive.</summary>
-	private static void CloseDoor(Door door) {
-		if (ThingLifetime.IsAlive(door)) {
-			OnServer.Interact(door.InteractOpen, 0);
-		}
-	}
+	private static void CloseDoor(Door door) => DoorControlHelper.SetOpen(door, open: false);
 
 	/// <summary>Runs <paramref name="vent"/> inward until the chamber reaches vacuum or the cycle is interrupted.</summary>
 	private static async UniTask DepressurizeChamberAsync(LogicAirlockControllerBase ctrl, IPoweredVent vent, CancellationToken token) {

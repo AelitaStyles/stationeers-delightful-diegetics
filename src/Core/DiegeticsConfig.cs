@@ -6,6 +6,8 @@ using BepInEx.Configuration;
 using DelightfulDiegetics.Boards;
 using DelightfulDiegetics.Cartridges;
 using DelightfulDiegetics.Tools;
+using Stationeers.ModKit;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 
 namespace DelightfulDiegetics;
@@ -142,7 +144,7 @@ internal static class DiegeticsConfig {
 	public static ConfigEntry<bool> DiegeticConsoleScreens { get; private set; }
 
 	/// <summary>Whether diegetic UIKit console screens are enabled.</summary>
-	public static bool IsDiegeticConsoleScreensEnabled => DiegeticConsoleScreens?.Value ?? true;
+	public static bool IsDiegeticConsoleScreensEnabled => ConfigHelper.Read(DiegeticConsoleScreens, fallback: true);
 
 	/// <summary>
 	/// When <c>true</c>, plays a brief industrial BIOS boot animation when a display powers on from cold.
@@ -150,7 +152,7 @@ internal static class DiegeticsConfig {
 	public static ConfigEntry<bool> ScreenBootAnimation { get; private set; }
 
 	/// <summary>Whether the industrial power-on BIOS boot animation is enabled for displays.</summary>
-	public static bool IsScreenBootAnimationEnabled => ScreenBootAnimation?.Value ?? true;
+	public static bool IsScreenBootAnimationEnabled => ConfigHelper.Read(ScreenBootAnimation, fallback: true);
 
 	/// <summary>
 	/// When <c>true</c>, airlock Cancel safely returns to the interior side and adds an Emergency Override
@@ -162,7 +164,7 @@ internal static class DiegeticsConfig {
 
 	/// <summary>Whether safe interior-default airlock cancel and emergency override are enabled
 	/// (respects host authority when connected as a multiplayer client).</summary>
-	public static bool IsSafeAirlockCancelEnabled => _serverSafeAirlockCancelOverride ?? (SafeAirlockCancel?.Value ?? true);
+	public static bool IsSafeAirlockCancelEnabled => _serverSafeAirlockCancelOverride ?? ConfigHelper.Read(SafeAirlockCancel, fallback: true);
 
 	/// <summary>
 	/// When <c>true</c>, mounts a monochrome green LCD text box on the handheld Labeller and
@@ -171,13 +173,13 @@ internal static class DiegeticsConfig {
 	public static ConfigEntry<bool> DiegeticLabellerScreen { get; private set; }
 
 	/// <summary>Whether the diegetic handheld Labeller LCD and zoom are enabled.</summary>
-	public static bool IsDiegeticLabellerScreenEnabled => DiegeticLabellerScreen?.Value ?? true;
+	public static bool IsDiegeticLabellerScreenEnabled => ConfigHelper.Read(DiegeticLabellerScreen, fallback: true);
 
 	/// <summary>Enables the Labeller LCD device screw picker (yields to ImprovedLabeller).</summary>
 	public static ConfigEntry<bool> LabellerScrewPicker { get; private set; }
 
 	/// <summary>Whether the Labeller screw picker is enabled.</summary>
-	public static bool IsLabellerScrewPickerEnabled => LabellerScrewPicker?.Value ?? true;
+	public static bool IsLabellerScrewPickerEnabled => ConfigHelper.Read(LabellerScrewPicker, fallback: true);
 
 	/// <summary>
 	/// When <c>true</c>, upgrades supported vanilla utility Tablet Cartridges to UIKit screens
@@ -186,7 +188,7 @@ internal static class DiegeticsConfig {
 	public static ConfigEntry<bool> DiegeticCartridgeScreens { get; private set; }
 
 	/// <summary>Whether diegetic UIKit utility Tablet Cartridge screens are enabled.</summary>
-	public static bool IsDiegeticCartridgeScreensEnabled => DiegeticCartridgeScreens?.Value ?? true;
+	public static bool IsDiegeticCartridgeScreensEnabled => ConfigHelper.Read(DiegeticCartridgeScreens, fallback: true);
 
 	/// <summary>
 	/// When <c>true</c>, mounts read-only monochrome green LCD screens on Cable and Pipe Analysers.
@@ -194,7 +196,7 @@ internal static class DiegeticsConfig {
 	public static ConfigEntry<bool> DiegeticAnalyserScreens { get; private set; }
 
 	/// <summary>Whether diegetic Cable and Pipe Analyser monochrome LCD screens are enabled.</summary>
-	public static bool IsDiegeticAnalyserScreensEnabled => DiegeticAnalyserScreens?.Value ?? true;
+	public static bool IsDiegeticAnalyserScreensEnabled => ConfigHelper.Read(DiegeticAnalyserScreens, fallback: true);
 
 	/// <summary>Applies the host's <see cref="SafeAirlockCancel"/> setting on multiplayer clients.</summary>
 	public static void SetServerSafeAirlockCancelOverride(bool value) {

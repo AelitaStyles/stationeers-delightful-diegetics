@@ -14,6 +14,7 @@ using Assets.Scripts.Util;
 using DelightfulDiegetics.Boards.Ic10;
 using Stationeers.Compiler;
 using Stationeers.ModKit;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using UnityEngine;
 
@@ -85,21 +86,19 @@ internal static class ProgrammableChipRuntimeHelper {
 		ProgrammableChip chip,
 		List<Ic10ScriptEntry> cachedScripts
 	) {
-		Ic10ChipLimitsApi.GetChipLimits(chip, out int maxLines, out _, out int maxStack, out int maxOps);
+		Ic10ChipProfile profile = Ic10ChipLimitsApi.GetChipProfile(chip);
 		return Ic10Compiler.Compile(
 			source,
-			bufferName,
+			rootFileName: bufferName,
+			profile: profile,
 			minify: minify,
 			includeResolver: path => Ic10ScriptLibrary.ResolveInclude(cachedScripts, path),
 			enumResolver: ProgrammableChipEnumLookup.ResolveRuntimeEnum,
-			aggressive: aggressive,
-			targetMaxLines: maxLines,
-			targetStackSize: maxStack,
-			targetOpsPerTick: maxOps
+			aggressive: aggressive
 		);
 	}
 
-	/// <summary>Evaluates buffer line/byte/op budget and syntax validation in fast preview mode.</summary>
+	/// <summary>Evaluates buffer line/byte/op budget and static lint diagnostics in fast preview mode.</summary>
 	public static EditorBudgetSnapshot EvaluateBudget(
 		string source,
 		string bufferName,
@@ -107,29 +106,32 @@ internal static class ProgrammableChipRuntimeHelper {
 		ProgrammableChip chip,
 		List<Ic10ScriptEntry> cachedScripts
 	) {
-		Ic10CompileResult compiled = CompileBuffer(source, bufferName, minify, aggressive: false, chip, cachedScripts);
-		Ic10ChipLimitsApi.GetChipLimits(chip, out int maxLines, out int maxBytes, out int maxStack, out int maxOps);
+		Ic10ChipProfile profile = Ic10ChipLimitsApi.GetChipProfile(chip);
+		Ic10CompileResult compiled = Ic10Compiler.Compile(
+			source,
+			rootFileName: bufferName,
+			profile: profile,
+			minify: minify,
+			includeResolver: path => Ic10ScriptLibrary.ResolveInclude(cachedScripts, path),
+			enumResolver: ProgrammableChipEnumLookup.ResolveRuntimeEnum,
+			aggressive: false
+		);
 
 		if (!compiled.Success) {
 			return new EditorBudgetSnapshot(
 				false, "COMPILE ERR", ScreenTheme.VariantDanger, compiled.ErrorMessage, 4f, -1, null);
 		}
 
-		int synErrLine = -1;
-		string synErrMsg = null;
-		if (!Ic10SyntaxHighlighter.ValidateSyntax(source, out int line, out string msg, maxStack)) {
-			synErrLine = line;
-			synErrMsg = msg;
-		}
+		ProgrammableChipLintHelper.SelectPrimaryDiagnostic(source, bufferName, profile, out int synErrLine, out string synErrMsg);
 
 		int rawLines = Ic10SyntaxHighlighter.CountLines(source);
 		string delta = minify && compiled.LineCount != rawLines
-			? $"MIN {rawLines}->{compiled.LineCount}/{maxLines}L"
-			: $"{compiled.LineCount}/{maxLines}L";
-		bool opsOver = compiled.EstimatedMaxOpsPerTick > maxOps;
-		string opsWarn = opsOver ? $"  !{compiled.EstimatedMaxOpsPerTick}/{maxOps}op" : string.Empty;
-		string budgetText = $"{delta}  {compiled.ByteCount}/{maxBytes}B{opsWarn}";
-		bool over = compiled.LineCount > maxLines || compiled.ByteCount > maxBytes;
+			? $"MIN {rawLines}->{compiled.LineCount}/{profile.MaxLines}L"
+			: $"{compiled.LineCount}/{profile.MaxLines}L";
+		bool opsOver = compiled.EstimatedMaxOpsPerTick > profile.OpsPerTick;
+		string opsWarn = opsOver ? $"  !{compiled.EstimatedMaxOpsPerTick}/{profile.OpsPerTick}op" : string.Empty;
+		string budgetText = $"{delta}  {compiled.ByteCount}/{profile.MaxBytes}B{opsWarn}";
+		bool over = compiled.LineCount > profile.MaxLines || compiled.ByteCount > profile.MaxBytes;
 		Color budgetColor = ResolveBudgetColor(over, opsOver);
 
 		return new EditorBudgetSnapshot(
@@ -230,6 +232,42 @@ internal static class ProgrammableChipRuntimeHelper {
 			return ScreenTheme.VariantDanger;
 		}
 		return opsOver ? ScreenTheme.VariantWarning : ScreenTheme.TextMuted;
+	}
+}
+
+/// <summary>Selects the primary live linter diagnostic for the diegetic IC10 editor.</summary>
+internal static class ProgrammableChipLintHelper {
+	public static void SelectPrimaryDiagnostic(
+		string source,
+		string bufferName,
+		Ic10ChipProfile profile,
+		out int errorLineZeroBased,
+		out string message
+	) {
+		errorLineZeroBased = -1;
+		message = null;
+		List<Ic10Diagnostic> diagnostics = Ic10Linter.Lint(
+			source,
+			bufferName,
+			profile,
+			includeBudgetChecks: false
+		);
+		if (diagnostics == null || diagnostics.Count == 0) {
+			return;
+		}
+		Ic10Diagnostic chosen = null;
+		for (int i = 0; i < diagnostics.Count; i++) {
+			Ic10Diagnostic diag = diagnostics[i];
+			if (diag.Severity == Ic10DiagnosticSeverity.Error) {
+				chosen = diag;
+				break;
+			}
+			chosen ??= diag.Severity == Ic10DiagnosticSeverity.Warning ? diag : null;
+		}
+		if (chosen != null) {
+			errorLineZeroBased = Math.Max(0, chosen.Line - 1);
+			message = $"L{chosen.Line}: {chosen.Message}";
+		}
 	}
 }
 
@@ -378,20 +416,6 @@ internal static class ProgrammableChipHolderHelper {
 		}
 		statusMessage = $"Saved {existing.DisplayName}";
 		return true;
-	}
-
-	/// <summary>Opens the confirmation modal before discarding the current IC10 buffer.</summary>
-	public static void PushClearConfirm(Action onConfirmed) {
-		ConfirmModal.Push(new ConfirmModal.Request {
-			Title = "CLEAR BUFFER",
-			Message = "Discard the current IC10 buffer?",
-			Button1Text = "CLEAR",
-			Button1Style = ButtonStyle.Primary,
-			Button1Action = onConfirmed,
-			Button2Text = "CANCEL",
-			Button2Style = ButtonStyle.Default,
-			CloseOnEscape = true
-		});
 	}
 
 	private static Ic10ScriptEntry FindScriptByDir(List<Ic10ScriptEntry> scripts, string dirName) {

@@ -8,6 +8,7 @@ using Assets.Scripts.Objects.Items;
 using Assets.Scripts.Objects.Motherboards;
 using DelightfulDiegetics.Boards.Ic10;
 using Stationeers.Compiler;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
@@ -49,6 +50,8 @@ internal sealed class ProgrammableChipEditorView {
 	private readonly EditorViewCallbacks _callbacks;
 	/// <summary>Handles budget, error, preview, legend and status display.</summary>
 	private readonly ProgrammableChipStatusController _status;
+	/// <summary>In-screen dialog overlay for Go to Line and Clear Buffer prompts.</summary>
+	private readonly ScreenDialogOverlay _dialog;
 
 	/// <summary>Root object of the editor tab.</summary>
 	private readonly GameObject _root;
@@ -87,6 +90,7 @@ internal sealed class ProgrammableChipEditorView {
 	) {
 		_pcmBoard = pcmBoard;
 		_callbacks = callbacks;
+		_dialog = ScreenDialogOverlay.Create(contentRoot);
 
 		var built = ProgrammableChipEditorBuilder.Build(
 			contentRoot,
@@ -132,13 +136,25 @@ internal sealed class ProgrammableChipEditorView {
 		return _codeInput != null
 			&& _codeInput.MaxLength > 0
 			&& raw.Length > _codeInput.MaxLength
-			&& ScreenInlineTextOps.Sanitise(raw, 0, allowNewlines: true).Length > BufferValue.Length;
+			&& InlineTextOps.Sanitise(raw, 0, allowNewlines: true).Length > BufferValue.Length;
 	}
 
-	/// <summary>Closes any open menu and removes focus from the code input.</summary>
+	/// <summary>Closes any open menu or dialog and removes focus from the code input.</summary>
 	public void CloseMenuAndBlur() {
+		_dialog?.Dismiss();
 		_menuBar?.CloseMenu();
 		_codeInput?.Blur();
+	}
+
+	/// <summary>Shows a diegetic confirmation dialog before discarding the active IC10 buffer.</summary>
+	public void ShowClearConfirm(Action onConfirmed) {
+		_dialog?.ShowConfirm(new ScreenDialogOverlay.ConfirmRequest {
+			Title = "Clear Buffer",
+			Body = "Discard the current IC10 buffer?",
+			ConfirmLabel = "CLEAR",
+			ConfirmVariant = ScreenVariant.Light,
+			OnConfirm = onConfirmed
+		});
 	}
 
 	/// <summary>Shows a temporary status message.</summary>
@@ -255,15 +271,15 @@ internal sealed class ProgrammableChipEditorView {
 		SetStatusMessage("Pasted", 2f);
 	}
 
-	/// <summary>Opens a prompt asking which line to jump to.</summary>
+	/// <summary>Opens a diegetic prompt asking which line to jump to.</summary>
 	internal void OnPromptGoToLine() {
-		TextPromptModal.Show(
-			"Go to Line",
-			string.Empty,
-			submitted => OnManualLineLookup(submitted, _callbacks.GetBufferName()),
-			placeholder: "Line number...",
-			owner: _pcmBoard
-		);
+		_dialog?.ShowPrompt(new ScreenDialogOverlay.PromptRequest {
+			Title = "Go to Line",
+			Placeholder = "Line number...",
+			InitialValue = string.Empty,
+			ConfirmLabel = "GO",
+			OnSubmit = submitted => OnManualLineLookup(submitted, _callbacks.GetBufferName())
+		});
 	}
 
 	/// <summary>Jumps the caret to the line of the current chip error.</summary>

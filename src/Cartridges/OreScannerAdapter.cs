@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Aelita Styles
 // SPDX-License-Identifier: MIT
 
+using DelightfulDiegetics.UI;
 using System;
 using System.Collections.Generic;
 using Assets.Scripts.Objects.Items;
 using Assets.Scripts.Voxel;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;

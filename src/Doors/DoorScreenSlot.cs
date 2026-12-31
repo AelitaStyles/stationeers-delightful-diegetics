@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 using Assets.Scripts.Objects.Structures;
+using DelightfulDiegetics.Api;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using UnityEngine;
 using UnityEngine.UI;
@@ -114,13 +116,17 @@ internal sealed class DoorScreenSlot {
 		_viewB?.Refresh();
 	}
 
-	/// <summary>Returns whether this door's displays should be powered on (via the door itself or its airlock controller).</summary>
+	/// <summary>Returns whether this door's displays should be powered on (via the door itself or its controller).</summary>
 	private bool IsScreenPowered() {
 		if (Door.UnPowered || Door.Powered) {
 			return true;
 		}
 		IDiegeticAirlockController airlock = DiegeticAirlockLookup.Resolve(Door, out _);
-		return airlock != null && airlock.IsControllerPowered;
+		if (airlock != null && airlock.IsControllerPowered) {
+			return true;
+		}
+		DiegeticDoorApi.CustomDoorControllerProvider custom = DiegeticDoorApi.ResolveCustomController(Door);
+		return custom?.IsControllerPowered != null && custom.IsControllerPowered(Door);
 	}
 
 	/// <summary>Applies canvas active state and range-gated raycaster/collider interactivity to one side host.</summary>

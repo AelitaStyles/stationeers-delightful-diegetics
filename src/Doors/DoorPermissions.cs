@@ -124,13 +124,6 @@ public readonly struct DoorPermissionSettings : IEquatable<DoorPermissionSetting
 	/// <summary>Returns whether <paramref name="sideIndex"/> is configured as the side facing inside the airlock chamber.</summary>
 	public bool IsInsideAirlockChamber(int sideIndex) => sideIndex == (AirlockChamberIsSideB ? 1 : 0);
 
-	/// <summary>Returns a copy with the specified side's lock enablement toggled.</summary>
-	public DoorPermissionSettings WithSideToggled(int sideIndex) {
-		return sideIndex == 0
-			? new DoorPermissionSettings(!AllowLockSideA, AllowLockSideB, LockClearance, AirlockChamberIsSideB, AccessMode, AutoClose)
-			: new DoorPermissionSettings(AllowLockSideA, !AllowLockSideB, LockClearance, AirlockChamberIsSideB, AccessMode, AutoClose);
-	}
-
 	/// <summary>Returns a copy with the specified side's lock enablement set explicitly.</summary>
 	public DoorPermissionSettings WithSideLockEnabled(int sideIndex, bool enabled) {
 		return sideIndex == 0
@@ -141,10 +134,6 @@ public readonly struct DoorPermissionSettings : IEquatable<DoorPermissionSetting
 	/// <summary>Returns a copy with <see cref="AirlockChamberIsSideB"/> set so <paramref name="sideIndex"/> faces inside.</summary>
 	public DoorPermissionSettings WithAirlockChamberSide(int sideIndex) =>
 		new(AllowLockSideA, AllowLockSideB, LockClearance, sideIndex != 0, AccessMode, AutoClose);
-
-	/// <summary>Returns a copy with <see cref="AirlockChamberIsSideB"/> flipped between Side A and Side B.</summary>
-	public DoorPermissionSettings WithAirlockChamberSideToggled() =>
-		new(AllowLockSideA, AllowLockSideB, LockClearance, !AirlockChamberIsSideB, AccessMode, AutoClose);
 
 	/// <summary>Returns a copy with <see cref="AccessMode"/> stepped by <paramref name="delta"/>.</summary>
 	public DoorPermissionSettings WithAccessModeStep(int delta) {

@@ -14,18 +14,19 @@ namespace DelightfulDiegetics.Compat;
 /// on the 3D Visor HUD when vanilla's external status panel is hidden.
 /// </summary>
 internal static class CommsModCompat {
-	private static readonly AssemblyProbe _assemblyProbe = new();
-	private static bool _hasBetterChatUi;
-	private static PropertyInfo _pcmInstanceProp;
-	private static MethodInfo _getVoiceModeMethod;
+	private sealed class VoiceHandles {
+		public PropertyInfo InstanceProp;
+		public MethodInfo GetVoiceModeMethod;
+	}
+
+	private static readonly SoftTypeProbe BetterChatProbe = new("BetterChatUI");
+	private static readonly SoftApiBridge<VoiceHandles> VoiceBridge = new(
+		"BrainClock.PlayerComms.PlayerCommunicationsManager",
+		BindVoiceHandles
+	);
 
 	/// <summary>Whether <c>BetterChatUI</c> (JacksonTheMaster) is loaded.</summary>
-	public static bool HasBetterChatUI {
-		get {
-			EnsureProbed();
-			return _hasBetterChatUi;
-		}
-	}
+	public static bool HasBetterChatUI => BetterChatProbe.IsPresent;
 
 	/// <summary>
 	/// Queries the active voice mode label (e.g. <c>NORMAL</c>, <c>WHISPER</c>, <c>SHOUT</c>) from
@@ -33,13 +34,12 @@ internal static class CommsModCompat {
 	/// </summary>
 	public static bool TryGetVoiceModeLabel(out string label) {
 		label = null;
-		EnsureProbed();
-		if (_pcmInstanceProp == null || _getVoiceModeMethod == null) return false;
+		if (!VoiceBridge.TryGet(out VoiceHandles handles)) return false;
 
 		try {
-			object mgr = _pcmInstanceProp.GetValue(null);
+			object mgr = handles.InstanceProp.GetValue(null);
 			if (mgr == null) return false;
-			object mode = _getVoiceModeMethod.Invoke(mgr, null);
+			object mode = handles.GetVoiceModeMethod.Invoke(mgr, null);
 			if (mode == null) return false;
 			label = mode.ToString().ToUpperInvariant();
 			return !string.IsNullOrEmpty(label);
@@ -50,25 +50,19 @@ internal static class CommsModCompat {
 
 	/// <summary>Resets cached reflection handles on prefab teardown or plugin shutdown.</summary>
 	public static void Reset() {
-		_assemblyProbe.Reset();
-		_hasBetterChatUi = false;
-		_pcmInstanceProp = null;
-		_getVoiceModeMethod = null;
+		BetterChatProbe.Reset();
+		VoiceBridge.Reset();
 	}
 
-	/// <summary>
-	/// Resolves reflection handles lazily and re-probes if additional assemblies load later.
-	/// </summary>
-	private static void EnsureProbed() {
-		if (!_assemblyProbe.ShouldProbe()) return;
-
-		if (!_hasBetterChatUi) {
-			_hasBetterChatUi = SoftModCompat.TryFindType("BetterChatUI", out _);
+	private static VoiceHandles BindVoiceHandles(Type pcmType) {
+		PropertyInfo instanceProp = AccessTools.Property(pcmType, "Instance");
+		MethodInfo getVoiceMode = AccessTools.Method(pcmType, "GetCurrentVoiceMode");
+		if (instanceProp == null || getVoiceMode == null) {
+			return null;
 		}
-		if ((_pcmInstanceProp == null || _getVoiceModeMethod == null)
-			&& SoftModCompat.TryFindType("BrainClock.PlayerComms.PlayerCommunicationsManager", out Type pcmType)) {
-			_pcmInstanceProp = AccessTools.Property(pcmType, "Instance");
-			_getVoiceModeMethod = AccessTools.Method(pcmType, "GetCurrentVoiceMode");
-		}
+		return new VoiceHandles {
+			InstanceProp = instanceProp,
+			GetVoiceModeMethod = getVoiceMode
+		};
 	}
 }

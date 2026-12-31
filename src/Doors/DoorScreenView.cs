@@ -4,6 +4,7 @@
 using System;
 using Assets.Scripts.Objects.Structures;
 using Stationeers.ModKit;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
@@ -31,6 +32,7 @@ internal sealed class DoorScreenView {
 	private readonly DoorIconGraphic _normalPermsIcon;
 
 	private readonly DoorAirlockSubView _airlockSubView;
+	private readonly DoorCustomPageSubView _customSubView;
 	private readonly DoorPermissionsSubView _permsSubView;
 
 	private bool _showingPerms;
@@ -64,6 +66,7 @@ internal sealed class DoorScreenView {
 		_normalPage.SetActive(false);
 
 		_airlockSubView = new DoorAirlockSubView(content, door, sideIndex, isBackLabelSide, OnOpenPermsClicked, onStateChanged, ShowFeedback);
+		_customSubView = new DoorCustomPageSubView(content, door, sideIndex, isBackLabelSide, OnOpenPermsClicked, onStateChanged, ShowFeedback);
 		_permsSubView = new DoorPermissionsSubView(content, door, sideIndex, OnClosePermsClicked, onStateChanged);
 	}
 
@@ -80,36 +83,41 @@ internal sealed class DoorScreenView {
 		}
 
 		IDiegeticAirlockController airlock = DiegeticAirlockLookup.Resolve(_door, out bool isExteriorDoor);
-		bool hasPower = HasEffectivePower(airlock);
+		bool customPowered = false;
+		bool hasCustom = airlock == null && _customSubView.TryBind(out customPowered);
+		bool hasPower = HasEffectivePower(airlock, hasCustom && customPowered);
 		if (!hasPower) {
 			_showingPerms = false;
 		}
 
-		_normalPage.SetActive(!_showingPerms && airlock == null);
+		_normalPage.SetActive(!_showingPerms && airlock == null && !hasCustom);
 		_airlockSubView.SetActive(!_showingPerms && airlock != null);
+		_customSubView.SetActive(!_showingPerms && hasCustom);
 		_permsSubView.SetActive(_showingPerms);
 
 		string feedback = Time.unscaledTime < _feedbackUntil ? _feedbackMessage : null;
 		if (_showingPerms) {
-			_permsSubView.Refresh(airlock);
+			_permsSubView.Refresh(airlock, hasCustom);
 		} else if (airlock != null) {
 			_airlockSubView.Refresh(airlock, isExteriorDoor, hasPower, feedback);
+		} else if (hasCustom) {
+			_customSubView.Refresh(hasPower, feedback);
 		} else {
 			RefreshNormalPage(hasPower, feedback);
 		}
 	}
 
-	/// <summary>Returns whether this door display has power from the door itself or its governing airlock controller.</summary>
-	private bool HasEffectivePower(IDiegeticAirlockController airlock) =>
+	/// <summary>Returns whether this door display has power from the door itself or its governing controller.</summary>
+	private bool HasEffectivePower(IDiegeticAirlockController airlock, bool customPowered) =>
 		_door.UnPowered
 		|| (_door.Powered && _door.OnOff)
-		|| (airlock != null && airlock.IsControllerPowered);
+		|| (airlock != null && airlock.IsControllerPowered)
+		|| customPowered;
 
 	private void RefreshNormalPage(bool hasPower, string feedback) {
-		DoorPermissionSettings perms = DoorPermissionsStore.GetDoor(_door.ReferenceId);
 		UpdateNormalHeader(hasPower);
-		UpdateNormalOpenButton(perms, hasPower, feedback);
-		UpdateNormalIconRow(perms, hasPower);
+		UpdateNormalOpenButton(hasPower, feedback);
+		UpdateNormalIconRow(hasPower);
 	}
 
 	/// <summary>Updates the top title bar with this side's door label.</summary>
@@ -119,7 +127,7 @@ internal sealed class DoorScreenView {
 	}
 
 	/// <summary>Updates the standalone open/close primary action pad, flashing denied feedback when active.</summary>
-	private void UpdateNormalOpenButton(DoorPermissionSettings perms, bool hasPower, string feedback) {
+	private void UpdateNormalOpenButton(bool hasPower, string feedback) {
 		if (!string.IsNullOrEmpty(feedback)) {
 			_openCloseBtn.interactable = true;
 			DoorButtonFactory.SetPrimaryActionPadState(_openCloseBtn, ScreenVariant.Danger, feedback, DoorIconKind.Forbidden);
@@ -128,34 +136,14 @@ internal sealed class DoorScreenView {
 
 		// Keep powered locked doors clickable so third-party Door.InteractWith hooks (e.g. custom airlocks)
 		// still receive presses on click without polling InteractWith every refresh.
-		_openCloseBtn.interactable = hasPower;
-
-		var (title, variant, icon) = DescribeNormalOpenPad(perms, hasPower);
-		DoorButtonFactory.SetPrimaryActionPadState(_openCloseBtn, variant, title, icon);
-	}
-
-	private (string Title, ScreenVariant Variant, DoorIconKind? Icon) DescribeNormalOpenPad(
-		DoorPermissionSettings perms,
-		bool hasPower
-	) {
-		if (!hasPower) {
-			return ("OFF", ScreenVariant.Neutral, null);
-		}
-		if (_door.IsLocked) {
-			return ("LOCKED", ScreenVariant.Neutral, DoorIconKind.Locked);
-		}
-		if (_door.IsOpen) {
-			return ("CLOSE", ScreenVariant.Neutral, null);
-		}
-		if (perms.AccessMode == DoorAccessMode.Restricted) {
-			return ("RESTRICTED", ScreenVariant.Accent, DoorIconKind.Locked);
-		}
-		return ("OPEN", ScreenVariant.Light, null);
+		DoorPrimaryPadState state = DoorScreenActions.DescribeNormalOpenPad(_door, hasPower);
+		_openCloseBtn.interactable = state.Interactable;
+		DoorButtonFactory.SetPrimaryActionPadState(_openCloseBtn, state);
 	}
 
 	/// <summary>Updates the horizontal icon row (Lock and Permissions) for this door side.</summary>
-	private void UpdateNormalIconRow(DoorPermissionSettings perms, bool hasPower) {
-		bool sideAllowsLock = perms.CanLockFromSide(_sideIndex);
+	private void UpdateNormalIconRow(bool hasPower) {
+		bool sideAllowsLock = DoorPermissionsStore.GetDoor(_door.ReferenceId).CanLockFromSide(_sideIndex);
 		bool canToggleLock = hasPower && sideAllowsLock;
 		DoorIconKind lockKind = _door.IsLocked ? DoorIconKind.Locked : DoorIconKind.Unlocked;
 		ScreenVariant lockVariant = _door.IsLocked ? ScreenVariant.Warning : ScreenVariant.Neutral;

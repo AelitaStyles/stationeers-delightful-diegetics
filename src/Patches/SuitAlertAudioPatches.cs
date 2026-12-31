@@ -40,17 +40,16 @@ internal static class SuitAlertAudioPatches {
 	[ThreadStatic]
 	private static StatusUpdate _currentStaticStatusUpdate;
 
-	private static GameObject _unwornVoiceHost;
+	private static readonly SingletonHost<SuitVoiceFollower> UnwornVoiceHost = new("DelightfulDiegetics_UnwornSuitVoice");
 	private static AudioSource _unwornVoiceSource;
-	private static SuitVoiceFollower _unwornVoiceFollower;
 
 	/// <summary>
 	/// Clears tracked live suits and stops any in-flight unworn suit voice audio on world unload.
 	/// </summary>
 	internal static void ClearSessionState() {
 		LiveSuits.Clear();
-		if (_unwornVoiceFollower != null) {
-			_unwornVoiceFollower.Target = null;
+		if (UnwornVoiceHost.Instance != null) {
+			UnwornVoiceHost.Instance.Target = null;
 		}
 		if (_unwornVoiceSource != null && _unwornVoiceSource.isPlaying) {
 			_unwornVoiceSource.Stop();
@@ -62,12 +61,8 @@ internal static class SuitAlertAudioPatches {
 	/// </summary>
 	internal static void Shutdown() {
 		ClearSessionState();
-		if (_unwornVoiceHost != null) {
-			UnityEngine.Object.Destroy(_unwornVoiceHost);
-			_unwornVoiceHost = null;
-			_unwornVoiceSource = null;
-			_unwornVoiceFollower = null;
-		}
+		UnwornVoiceHost.Destroy();
+		_unwornVoiceSource = null;
 	}
 
 	/// <summary>
@@ -305,17 +300,16 @@ internal static class SuitAlertAudioPatches {
 		/// so unworn powered suits play environmental voice callouts from their physical location.
 		/// </summary>
 		private static AudioSource PrepareUnwornSuitVoiceSource(AudioSource template2DSource, Transform suitTransform, bool carriedByPlayer) {
-			if (_unwornVoiceHost == null) {
-				_unwornVoiceHost = new GameObject("DelightfulDiegetics_UnwornSuitVoice");
-				UnityEngine.Object.DontDestroyOnLoad(_unwornVoiceHost);
-				_unwornVoiceSource = _unwornVoiceHost.AddComponent<AudioSource>();
+			bool created = !UnwornVoiceHost.IsAlive;
+			SuitVoiceFollower follower = UnwornVoiceHost.GetOrCreate();
+			if (created || _unwornVoiceSource == null) {
+				_unwornVoiceSource = follower.gameObject.AddComponent<AudioSource>();
 				_unwornVoiceSource.playOnAwake = false;
 				_unwornVoiceSource.rolloffMode = AudioRolloffMode.Linear;
 				_unwornVoiceSource.minDistance = 1.6f;
 				_unwornVoiceSource.maxDistance = 22f;
 				_unwornVoiceSource.dopplerLevel = 0f;
-				_unwornVoiceFollower = _unwornVoiceHost.AddComponent<SuitVoiceFollower>();
-				_unwornVoiceFollower.Source = _unwornVoiceSource;
+				follower.Source = _unwornVoiceSource;
 			}
 
 			if (template2DSource != null) {
@@ -325,8 +319,8 @@ internal static class SuitAlertAudioPatches {
 			}
 
 			_unwornVoiceSource.spatialBlend = carriedByPlayer ? 0.35f : 0.92f;
-			_unwornVoiceHost.transform.position = suitTransform.position;
-			_unwornVoiceFollower.Target = suitTransform;
+			follower.transform.position = suitTransform.position;
+			follower.Target = suitTransform;
 			return _unwornVoiceSource;
 		}
 	}

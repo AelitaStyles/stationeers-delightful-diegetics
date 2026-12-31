@@ -8,6 +8,7 @@ using Assets.Scripts.GridSystem;
 using Assets.Scripts.Inventory;
 using DelightfulDiegetics.Compat;
 using Stationeers.ModKit;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using UnityEngine;
 

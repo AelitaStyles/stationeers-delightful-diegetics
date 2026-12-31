@@ -12,6 +12,7 @@ using CharacterCustomisation;
 using DelightfulDiegetics.Compat;
 using Stationeers.ModKit;
 using Stationeers.SensoryKit;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using UnityEngine;
 

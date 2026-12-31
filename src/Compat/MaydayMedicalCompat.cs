@@ -3,9 +3,9 @@
 
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using Assets.Scripts.Objects.Entities;
 using DelightfulDiegetics.Cartridges;
+using LaunchPadBooster.Utils;
 using Stationeers.ModKit;
 
 namespace DelightfulDiegetics.Compat;
@@ -16,8 +16,10 @@ namespace DelightfulDiegetics.Compat;
 /// </summary>
 internal static class MaydayMedicalCompat {
 	private static readonly SoftTypeProbe Probe = new("MaydayMedical.MaydayMedicalPlugin");
-	private static bool _apiProbed;
-	private static MethodInfo _populateConditionsMethod;
+	private static readonly SoftApiBridge<Func<Human, Action<string, float, byte>, bool>> ApiBridge = new(
+		"MaydayMedical.Runtime.MaydayDiagnosticsApi",
+		BindDiagnosticsApi
+	);
 
 	/// <summary>
 	/// Whether Mayday Medical is loaded.
@@ -38,9 +40,7 @@ internal static class MaydayMedicalCompat {
 		if (!IsInstalled() || human == null || injuries == null) {
 			return false;
 		}
-
-		EnsureApiProbed();
-		if (_populateConditionsMethod == null) {
+		if (!ApiBridge.TryGet(out Func<Human, Action<string, float, byte>, bool> populate)) {
 			return false;
 		}
 
@@ -53,8 +53,7 @@ internal static class MaydayMedicalCompat {
 		};
 
 		try {
-			object handled = _populateConditionsMethod.Invoke(null, new object[] { human, emitter });
-			if (handled is true) {
+			if (populate(human, emitter)) {
 				injuries.Sort((a, b) => b.Ratio.CompareTo(a.Ratio));
 				anyInjuries = foundAny;
 				return true;
@@ -71,24 +70,13 @@ internal static class MaydayMedicalCompat {
 	/// </summary>
 	public static void Reset() {
 		Probe.Dispose();
-		_apiProbed = false;
-		_populateConditionsMethod = null;
+		ApiBridge.Dispose();
 	}
 
-	/// <summary>Lazily resolves Mayday Medical's portable diagnostics method once the assembly is loaded.</summary>
-	private static void EnsureApiProbed() {
-		if (_apiProbed) {
-			return;
-		}
-		_apiProbed = true;
-
-		if (SoftModCompat.TryFindType("MaydayMedical.Runtime.MaydayDiagnosticsApi", out Type apiType)) {
-			_populateConditionsMethod = apiType.GetMethod(
-				"PopulatePortableConditions",
-				BindingFlags.Public | BindingFlags.Static
-			);
-		}
-	}
+	private static Func<Human, Action<string, float, byte>, bool> BindDiagnosticsApi(Type apiType) =>
+		CompatUtils.TryMakeDelegate(apiType, "PopulatePortableConditions", out Func<Human, Action<string, float, byte>, bool> fn)
+			? fn
+			: null;
 
 	/// <summary>Maps a Mayday Medical severity band code to <see cref="MedicalSeverity"/>.</summary>
 	private static MedicalSeverity MapSeverity(byte band) {

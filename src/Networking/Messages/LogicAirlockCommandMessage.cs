@@ -10,6 +10,7 @@ using DelightfulDiegetics.Api;
 using DelightfulDiegetics.Doors;
 using LaunchPadBooster.Networking;
 using Stationeers.ModKit;
+using Stationeers.ModKit.Networking;
 
 namespace DelightfulDiegetics.Networking.Messages;
 
@@ -94,7 +95,9 @@ public sealed class LogicAirlockCommandMessage : INetworkMessage {
 			return;
 		}
 
-		Human sender = Client.Find(clientId)?.RegisteredHuman;
+		if (!HeldItemValidation.TryResolveAliveSender(clientId, out Human sender)) {
+			return;
+		}
 		if (cmd == LogicAirlockCommand.Cycle && !CanSenderCycle(controller, sender, FromExterior, fromInsideChamber: State != 0)) {
 			return;
 		}

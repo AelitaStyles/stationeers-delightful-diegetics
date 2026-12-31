@@ -5,12 +5,13 @@ using System;
 using System.Collections.Generic;
 using Assets.Scripts.UI;
 using DelightfulDiegetics.Compat;
+using Stationeers.ScreenKit;
 using Stationeers.UiKit;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace DelightfulDiegetics.StationpediaUi;
+namespace DelightfulDiegetics.StationpediaUI;
 
 /// <summary>Renders the single-pane Stationpedia Home landing screen.</summary>
 internal static class StationpediaHomeViewRenderer {
