@@ -23,28 +23,8 @@ namespace DelightfulDiegetics.Boards;
 /// <summary>Shared UI widget helpers and formatting for <see cref="CommsMotherboardAdapter"/> panels.</summary>
 internal static class CommsUiHelpers {
 	/// <summary>Creates a 5-bar signal strength meter widget.</summary>
-	public static (GameObject Root, Image[] Bars) CreateSignalStrengthBars(Transform parent) {
-		GameObject container = UiPrimitives.CreateChild(parent, "SignalBars", typeof(RectTransform), typeof(LayoutElement));
-		UiPrimitives.SetFixedSize(container.GetComponent<LayoutElement>(), 26f, 16f);
-
-		Image[] bars = new Image[5];
-		const float barWidth = 3.5f;
-		const float gap = 1.8f;
-		for (int i = 0; i < bars.Length; i++) {
-			float h = 4f + i * 2.5f;
-			GameObject barGo = UiPrimitives.CreateChild(container.transform, $"Bar_{i}", typeof(RectTransform), typeof(Image));
-			Image img = UiPrimitives.ConfigureSlicedImage(
-				barGo.GetComponent<Image>(), ScreenAssets.FlatFill, UiTheme.WithAlpha(ScreenTheme.PanelBorder, 0.35f), raycastTarget: false);
-			RectTransform rt = barGo.GetComponent<RectTransform>();
-			rt.anchorMin = Vector2.zero;
-			rt.anchorMax = Vector2.zero;
-			rt.pivot = Vector2.zero;
-			rt.anchoredPosition = new Vector2(i * (barWidth + gap), 1f);
-			rt.sizeDelta = new Vector2(barWidth, h);
-			bars[i] = img;
-		}
-		return (container, bars);
-	}
+	public static (GameObject Root, Image[] Bars) CreateSignalStrengthBars(Transform parent) =>
+		ScreenDisplayBuilder.CreateSignalBars(parent, barCount: 5, barWidth: 3.5f, gap: 1.8f);
 
 	/// <summary>Creates a horizontal progress bar with a dark track and coloured fill rect.</summary>
 	public static (GameObject Track, RectTransform FillRect, Image FillImg) CreateProgressBar(

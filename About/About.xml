@@ -6,7 +6,7 @@
 	<ModID>stationeers-delightful-diegetics</ModID>
 	<Name>Delightful Diegetics</Name>
 	<Author>Snowy</Author>
-	<Version>1.3.1</Version>
+	<Version>1.3.2</Version>
 	<Description>[h1]Delightful Diegetics[/h1]
 
 		Moves Stationeers' popups, menus, and HUD panels into the world around you on physical screens, helmet visors, and sensory cues.
@@ -46,6 +46,11 @@
 		[b]AI Disclosure:[/b] Designed and tested by me with human-made assets; AI is only used for C# coding assistance and every line is reviewed. If it breaks, yell at me and I'll fix it.
 	</Description>
 	<ChangeLog>
+		[h3]Version 1.3.2:[/h3]
+		[list]
+		[*]Minor backend changes
+		[/list]
+
 		[h3]Version 1.3.1:[/h3]
 		[list]
 		[*]Added VT10 support to the in-world IC10 editor so long STR("...") strings highlight and validate without false warnings
