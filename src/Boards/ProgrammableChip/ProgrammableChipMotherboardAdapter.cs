@@ -440,7 +440,7 @@ internal sealed class ProgrammableChipLauncherView {
 		if (_previewCodeLabel != null) {
 			_previewCodeLabel.text = string.IsNullOrEmpty(code)
 				? "<color=#7D9482># Empty script</color>"
-				: Ic10SyntaxHighlighter.Highlight(code);
+				: Ic10SyntaxHighlighter.Highlight(code, allowLongStrings: Vt10Compat.IsInstalled);
 		}
 		if (_budgetLabel != null) {
 			int lines = Ic10SyntaxHighlighter.CountLines(code);

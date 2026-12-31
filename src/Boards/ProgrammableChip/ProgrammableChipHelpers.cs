@@ -12,6 +12,7 @@ using Assets.Scripts.Objects.Motherboards;
 using Assets.Scripts.Objects.Pipes;
 using Assets.Scripts.Util;
 using DelightfulDiegetics.Boards.Ic10;
+using DelightfulDiegetics.Compat;
 using Stationeers.Compiler;
 using Stationeers.ModKit;
 using Stationeers.ScreenKit;
@@ -213,7 +214,7 @@ internal static class ProgrammableChipRuntimeHelper {
 		if (!compiled.Success) {
 			return $"<color=#E06C6C># Error:\n# {compiled.ErrorMessage}</color>";
 		}
-		string highlighted = Ic10SyntaxHighlighter.Highlight(compiled.Code);
+		string highlighted = Ic10SyntaxHighlighter.Highlight(compiled.Code, allowLongStrings: Vt10Compat.IsInstalled);
 		string[] lines = highlighted.Split('\n');
 		StringBuilder sb = new(highlighted.Length + lines.Length * 24);
 		sb.Append("<mspace=0.60em>");
@@ -250,7 +251,8 @@ internal static class ProgrammableChipLintHelper {
 			source,
 			bufferName,
 			profile,
-			includeBudgetChecks: false
+			includeBudgetChecks: false,
+			allowLongStrings: Vt10Compat.IsInstalled
 		);
 		if (diagnostics == null || diagnostics.Count == 0) {
 			return;

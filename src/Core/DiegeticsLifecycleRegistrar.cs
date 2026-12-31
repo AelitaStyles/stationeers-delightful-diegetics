@@ -188,6 +188,7 @@ internal static class PrefabAndCompatLifecycleRegistrar {
 		lifecycle.OnClearPrefabs(CctvCompat.Reset);
 		lifecycle.OnClearPrefabs(SignageCompat.Reset);
 		lifecycle.OnClearPrefabs(Ic10EditorCompat.Reset);
+		lifecycle.OnClearPrefabs(Vt10Compat.Reset);
 		lifecycle.OnClearPrefabs(DynamicStormsCompat.Reset);
 		lifecycle.OnClearPrefabs(CommsModCompat.Reset);
 		lifecycle.OnClearPrefabs(StationpediaDataAdapter.ClearCaches);
@@ -201,6 +202,7 @@ internal static class PrefabAndCompatLifecycleRegistrar {
 		lifecycle.OnShutdown(CctvCompat.Reset);
 		lifecycle.OnShutdown(SignageCompat.Reset);
 		lifecycle.OnShutdown(Ic10EditorCompat.Reset);
+		lifecycle.OnShutdown(Vt10Compat.Reset);
 		lifecycle.OnShutdown(DynamicStormsCompat.Reset);
 		lifecycle.OnShutdown(Ic10ChipLimitsApi.Clear);
 		lifecycle.OnShutdown(CommsModCompat.Reset);

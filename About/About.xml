@@ -6,7 +6,7 @@
 	<ModID>stationeers-delightful-diegetics</ModID>
 	<Name>Delightful Diegetics</Name>
 	<Author>Snowy</Author>
-	<Version>1.3.0</Version>
+	<Version>1.3.1</Version>
 	<Description>[h1]Delightful Diegetics[/h1]
 
 		Moves Stationeers' popups, menus, and HUD panels into the world around you on physical screens, helmet visors, and sensory cues.
@@ -27,6 +27,7 @@
 		[*][b][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3408132778]Large Consoles[/url], [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3856386266]More Large Consoles[/url] &amp; [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3755414853]Modular Consoles Reloaded[/url]:[/b] Circuitboards adapt automatically to wide, tall, and modular displays.
 		[*][b][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3592775931]StationeersIC10Editor[/url]:[/b] Switches the IC10 motherboard to a clean launcher screen when installed.
 		[*][b][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3856781483]More Microprocessors[/url]:[/b] Matches the in-world IC10 editor's line and size limits to each chip tier.
+		[*][b][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3867287695]VT10[/url]:[/b] Highlights and validates VT10's long STR("...") strings in the in-world IC10 editor.
 		[*][b][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3634225688]Stationpedia Ascended[/url]:[/b] Shows extended pages and categories on the Stationpedia cartridge and console.
 		[*][b][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3847450807]Signage[/url]:[/b] Edits plain Signage text signs directly on the Labeller LCD while leaving custom Signage editors untouched.
 		[*][b][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3404482913]CCTV[/url]:[/b] Full-bleed camera feeds with readable overlays and config screens.
@@ -45,6 +46,11 @@
 		[b]AI Disclosure:[/b] Designed and tested by me with human-made assets; AI is only used for C# coding assistance and every line is reviewed. If it breaks, yell at me and I'll fix it.
 	</Description>
 	<ChangeLog>
+		[h3]Version 1.3.1:[/h3]
+		[list]
+		[*]Added VT10 support to the in-world IC10 editor so long STR("...") strings highlight and validate without false warnings
+		[/list]
+
 		[h3]Version 1.3.0:[/h3]
 		[list]
 		[*]Added an in-world Labeller LCD screw picker for selecting devices on logic screws, sorted by distance (with Modular Consoles support and a config toggle; yields to ImprovedLabeller)

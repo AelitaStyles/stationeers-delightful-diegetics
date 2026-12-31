@@ -3,6 +3,7 @@
 
 using Assets.Scripts.Objects.Electrical;
 using DelightfulDiegetics.Boards.Ic10;
+using DelightfulDiegetics.Compat;
 using Stationeers.Compiler;
 using Stationeers.ScreenKit;
 using Stationeers.UiKit;
@@ -282,7 +283,7 @@ internal static class ProgrammableChipEditorBuilder {
 		codeInput.RevertOnEscape = false;
 		codeInput.CaptureTabKey = true;
 		codeInput.UseMonospaceSpacing = true;
-		codeInput.SyntaxHighlighter = Ic10SyntaxHighlighter.Highlight;
+		codeInput.SyntaxHighlighter = code => Ic10SyntaxHighlighter.Highlight(code, allowLongStrings: Vt10Compat.IsInstalled);
 		codeInput.OnScrollChanged = view.SyncLineGutterScroll;
 		codeInput.OnCaretLineChanged = _ => view.RefreshLineNumbers();
 		codeInput.OnSaveShortcut = callbacks.OnQuickSave;

@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using Assets.Scripts.Objects.Items;
 using Assets.Scripts.Objects.Motherboards;
 using DelightfulDiegetics.Boards.Ic10;
+using DelightfulDiegetics.Compat;
 using Stationeers.Compiler;
 using Stationeers.ScreenKit;
 using Stationeers.UiKit;
@@ -140,7 +141,7 @@ internal sealed class ProgrammableChipFilesPreviewPane {
 		} else {
 			_lineNumbers.text = Ic10SyntaxHighlighter.BuildLineNumbers(code);
 			_code.color = ScreenTheme.TextPrimary;
-			_code.text = "<mspace=0.56em>" + Ic10SyntaxHighlighter.Highlight(code) + "</mspace>";
+			_code.text = "<mspace=0.56em>" + Ic10SyntaxHighlighter.Highlight(code, allowLongStrings: Vt10Compat.IsInstalled) + "</mspace>";
 		}
 		if (_scroll != null) {
 			_scroll.verticalNormalizedPosition = 1f;

@@ -8,6 +8,7 @@ using Assets.Scripts.Objects.Items;
 using Assets.Scripts.Objects.Pipes;
 using DelightfulDiegetics.Boards;
 using DelightfulDiegetics.Boards.Ic10;
+using DelightfulDiegetics.Compat;
 using Stationeers.Compiler;
 using DelightfulDiegetics.Cartridges;
 using Stationeers.ScreenKit;
@@ -128,7 +129,7 @@ public static class DiegeticEmbedApi {
 
 	/// <summary>Highlights IC10 source code into safe TextMeshPro rich text for preview panes.</summary>
 	public static string HighlightIc10(string source) =>
-		Ic10SyntaxHighlighter.Highlight(source ?? string.Empty);
+		Ic10SyntaxHighlighter.Highlight(source ?? string.Empty, allowLongStrings: Vt10Compat.IsInstalled);
 
 	/// <summary>Embeds the diegetic IC10 code editor and local scripts library inside <paramref name="parent"/>.</summary>
 	public static DiegeticIc10EditorEmbed CreateIc10EditorEmbed(
